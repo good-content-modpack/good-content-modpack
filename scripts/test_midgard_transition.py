@@ -70,6 +70,19 @@ class MidgardTransition(unittest.TestCase):
         self.assertEqual(len(selected),17)
         self.assertTrue(selected <= all_ids)
 
+    def test_tectonic_height_limits_target_active_overworld_generator(self):
+        # Tectonic's built-in modifier targets minecraft:overworld, not Midgard's copy.
+        overworld = read(PACK_DATA/'world_preset/normal.json')['dimensions']['minecraft:overworld']
+        modifier = PACK_DATA.parents[1]/'kubejs/lithostitched/worldgen_modifier/midgard_height_limits.json'
+        self.assertEqual(read(modifier), {
+            'type': 'tectonic:set_height_limits',
+            'dimension_type': overworld['type'],
+            'noise_settings': overworld['generator']['settings'],
+        })
+        self.assertEqual(self.index[modifier.relative_to(ROOT).as_posix()], hashlib.sha256(modifier.read_bytes()).hexdigest())
+        terrain = read(ROOT/'config/tectonic.json')['global_terrain']
+        self.assertEqual((terrain['min_y'], terrain['max_y']), (-128, 512))
+
     def test_native_climate_and_stair_models(self):
         jar = self.jar('midgard-fork-overworld-biomes')
         def resource(path):

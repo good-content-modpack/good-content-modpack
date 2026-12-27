@@ -1,6 +1,6 @@
 {
   "speciesId": "dtfruitsdelight:durian",
-  "habit": "EVERGREEN",
+  "habit": "UNCHANGED",
   "requiredMods": [
     "dynamictrees"
   ],
@@ -11,8 +11,8 @@
   "leafOutDuration": 0,
   "shedStart": 0,
   "shedEnd": 0,
-  "bloomStart": 2.8,
-  "bloomEnd": 3.85,
+  "bloomStart": 0,
+  "bloomEnd": 0,
   "autumnColor": "#FFFFFF",
-  "bloomVisual": "durian"
+  "bloomVisual": "none"
 }

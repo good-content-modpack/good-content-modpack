@@ -41,3 +41,14 @@ val lineageFixtureJar by tasks.registering(Jar::class) {
     from(lineageFixture.output)
 }
 reobf { create("lineageFixtureJar") }
+
+// Standalone, disposable Overworld survey only. Never included in the pack.
+val wildernessFixture by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().compileClasspath
+}
+val wildernessFixtureJar by tasks.registering(Jar::class) {
+    archiveFileName.set("wilderness-fixture.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("wilderness-fixture"))
+    from(wildernessFixture.output)
+}
+reobf { create("wildernessFixtureJar") }

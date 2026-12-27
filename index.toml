@@ -2666,7 +2666,7 @@ hash = "865c7ea2d2ba65ad63fc5db52b0f5ca59eb34f4f393b3df950df1e3204bbefa2"
 
 [[files]]
 file = "config/lootr-common.toml"
-hash = "67a6571c1a4b6a371507cca4a71dceb710b8842d9aa1318a63751b4cf042d0a2"
+hash = "096d5ce20ad52882d23b7d6067fe32727bfeef313f193d18f8aca5c4b6838ee6"
 
 [[files]]
 file = "config/malum-client.toml"
@@ -3286,7 +3286,7 @@ hash = "84aa0f2a16ceb4a368e01fbf0fc6afc36eb06869e5327d629193a08a0ebeb645"
 
 [[files]]
 file = "config/structurify.json"
-hash = "386e9544555d8e2f161ce2d24167647597763ff1bf0150e40355cc39085acf25"
+hash = "9b314ee04afe00f23ff447fe280d656c06f882bd619c4898d9d4a0fe7f0029c4"
 
 [[files]]
 file = "config/subwild-common.toml"
@@ -4257,6 +4257,398 @@ file = "datapacks/tinker_missing_addons/pack.mcmeta"
 hash = "90c6fef7c516971b7a70f6df8e69d1a141e6e74844e2536ad080a65c534e3b3f"
 
 [[files]]
+file = "datapacks/wilderness_finds/data/ars_elemental/tags/worldgen/biome/has_structure/starbuncle_shrine.json"
+hash = "8a30f9151345434ef97e3e9c3c9685aa4a4404d217a08c13e594b6667bad035c"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/forgottenruins/tags/worldgen/biome/jungle.json"
+hash = "7a2641bee4f43ed19b197983b4caae72cfbecea431d04c48345b24af111f82b0"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/black_assembly.json"
+hash = "26c16e2a6ff8e066f35784dbe4dd81eec0ce01046791a3be889c28b1b1f82c64"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/blighted_shack.json"
+hash = "923adb9144cf0b982e4b77c20d4f8798935eaaf8138592800090699e3e7d0904"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/dark_manor.json"
+hash = "fefc738288e49b6eb70cc1cfd4ef97212010c3029d208c147ff2e668b510a738"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/graveyard.json"
+hash = "26c16e2a6ff8e066f35784dbe4dd81eec0ce01046791a3be889c28b1b1f82c64"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/ominous_blacksmith.json"
+hash = "846b3042f15012538a86bcd0340f872dac0f3fee50eb2d13bf61bceef7679d3b"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/royal_tribute.json"
+hash = "26c16e2a6ff8e066f35784dbe4dd81eec0ce01046791a3be889c28b1b1f82c64"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/sorcerous_keep.json"
+hash = "fefc738288e49b6eb70cc1cfd4ef97212010c3029d208c147ff2e668b510a738"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/goety/tags/worldgen/biome/has_structure/wind_shrine.json"
+hash = "379991497d5f45b571aebf776efb5a848e065d146d7d6a12ffd09bcde57f19cf"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/apiary_1.nbt"
+hash = "253b55c1f932e25d7897718e37aa6994002b0c029231917386d39322c4873129"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/apiary_2.nbt"
+hash = "66c25c7bd4efdfe3cef0f3b2ac08c3f0021ed5216f690fb71dd9dee064664c4f"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/bivouac_1.nbt"
+hash = "fa1a80ba3fc4338bf2060653919511f6ef2421671874360c3ce26463c2ea9278"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/bivouac_2.nbt"
+hash = "91995c80643717198149329a36d9005551c8d22f50196e0d8f25184de1e2fcbd"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/bivouac_3.nbt"
+hash = "582402a583a8c9bdb63d7df735d67a094cf542999b179ad3a014c16b9e654268"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/blind_1.nbt"
+hash = "93d5d276e0bc27dc97f3549daaba278f1a778b5d26bbdacec4f931711bf6ea78"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/blind_2.nbt"
+hash = "a8e5c5740c4b690f955d914bdeccef01efad00ae988ccf5615c8ed42f40d3ae0"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/cellar_1.nbt"
+hash = "08327b2e190188f54e07e686411047e14f8306ffc5dc5c702e689cafc4b86642"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/cellar_2.nbt"
+hash = "cabd049d27232c133a4a13c69cb37c7d86264bbf5fe939553df5abe913980e2e"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/charcoal_1.nbt"
+hash = "fea14dc9121370275b2aafd4745ddad0f62e0d436380dca5eddc2a37a9f17402"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/charcoal_2.nbt"
+hash = "92f6b9e3f1b854f99e2c806ce28e1c9aa14290e8162e234e4c23f6783877d878"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/fishing_1.nbt"
+hash = "0e6652b92dd1edd3ffc5a72fb7aca48a2a717b1c7a728898ef008e94bc88ab02"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/fishing_2.nbt"
+hash = "9e3ec7d5d3aa1bbacf58d688303bfdb441b66607325e75b95d52b4ace016c116"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/forager_1.nbt"
+hash = "b57a546c9de13025970731b59c9a2b26851d00cd81085b707ec4748488f38a4e"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/forager_2.nbt"
+hash = "145c03cf20d5eb3d5565250f928da6fd00520a39bd177dc92f0fcfad826c1e91"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/forager_3.nbt"
+hash = "05b38e2aa8fb938351114c0b37c351680c69823c60b5dde3494f80407e65c3ca"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/handcart_1.nbt"
+hash = "b5f0762ec674d8a62ae4547f4f38bf68806ab2996b5a81695e2ad2cbd8f4d82d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/handcart_2.nbt"
+hash = "5dfe8a45d5d6a3c67ecb7763014005384a3ad7a70a4c37dca7bb53038a61fc49"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/handcart_3.nbt"
+hash = "c2aac912ee77a58358868af40af884fef95f84764d5de23a24f782f5874042a2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/prospector_1.nbt"
+hash = "d426e434d43cef4536060e9e019cadd855946e10fffb22e87388d08ab1b44743"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/prospector_2.nbt"
+hash = "3fb9ea05e3d28f4c54055d6fc92535463bf82bdaad652eede3d41434a241ab6a"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/prospector_3.nbt"
+hash = "a81eecd1d6bf8a488fbeef024718a350500aef8b348868659aff656ba9993ffc"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/shrine_1.nbt"
+hash = "16cdb217d0ce1b85a0d2a4aea0e1a2ac4b4a38dc15d57d385c6684ac30a1ae15"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/shrine_2.nbt"
+hash = "c2f87b0f95b25ec4aabbd8724e0c95c5f21dfc091be248548eb81a9366f20d32"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/shrine_3.nbt"
+hash = "476ea907173e7fdc2d920cf2c34a34fe3a0e67af2c3bf2dc3b773ed96ec74c1d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/supplies_1.nbt"
+hash = "9b7f13e8ca5e8ee06dffd8e53745d8751ec2f4e7d9b4badb095ab8e94aaa0804"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/supplies_2.nbt"
+hash = "f4dce52ee4c0de3f10bc175e99d479e0eb7a3afa476d87725198c6236a018a0d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/woodcutters_1.nbt"
+hash = "57996c1ed7a086ee61116384b45d8c559dc900523f3c78cc75ee2e3c0a2c741f"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/woodcutters_2.nbt"
+hash = "01adc24ae1ad26e12f67fc67245b1e1497c2e7bc36b1cbdf295e805e9e830379"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/woodcutters_3.nbt"
+hash = "61fc31e1af93a5310277bd1d1485df6a722b8da2982fdd6a62ec4f9921e699cd"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/apiary.json"
+hash = "710f7718da2f40f9b08b29b3412cebc082122ed4a18400710a7b7293d02fa161"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/bivouac.json"
+hash = "10d4a2bd06770f0f244ee7c25b58551f7dde66cdd5b53088c9129380e07250cc"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/blind.json"
+hash = "a1c1399ab8bbd654a66e768267c359d4ae8b2ba31bbef4748e2de98be3ea6227"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/cellar.json"
+hash = "bc602aad28e891bb985997ad23187ed92dd8074277a83aa66ea4e4a6058d8f55"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/charcoal.json"
+hash = "a1f2b38793b9d82087f28222e568076f6d91b2f31ad243fde37b975259369d60"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/fishing.json"
+hash = "660337b92dc4219e4911bc6f8db54a05ef7dff80e839832b3620ea142d8c03c0"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/forager.json"
+hash = "d34ba295c29a46f4c977065f026924dc0eedc3859b570e5c1882006236f6ccd3"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/handcart.json"
+hash = "13358dad64cbe004f0fa05b3b0e7a63648a467442d22aa70264847696bb24b64"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/prospector.json"
+hash = "ce4ee3f8a3e40b2c04b437f986603b0dab2b0b85652a47d17ae792ff707c438d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/shrine.json"
+hash = "3b52be7b18c7a3a29b0e35a7f601e98daa73ec225a8cf1198e7c79e392161726"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/supplies.json"
+hash = "b9764b0e703691acae6a9ad3efe5121cdfd120958c9b63bb7f6a1684fd631b93"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/woodcutters.json"
+hash = "56ef3504001676bd91672ddeeb78df07eabb675881ffd0e2407655e824b9e268"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/wilderness/remnants.json"
+hash = "0d8548939b8481068f907159f38c1a2fc7b60757c53f2c0f1d1c7067ad28c36d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/wilderness/stores.json"
+hash = "410f705fff99f898f2fe9a51ba0a2e4f00b02b9bbb9a7a1cb7fc6059e7e5377d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/wilderness/travel.json"
+hash = "1e237451643296c39866ef5eb837c4667d568f0eec11fd20efb653c970677ea3"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/apiary.json"
+hash = "facc39f5c789da7a6c32a2110f0752313726fdca95ecb7198376c96bb6049eb7"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/bivouac.json"
+hash = "3e6e0fea4fa015a6c0a10ff4c036cb71d1a3cf05b3f1626c1433153273d097e2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/blind.json"
+hash = "a8c1a229aeabfe22de6b9e27ae432ca46ea84ff478ce87646cdb09642d55c6db"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/cellar.json"
+hash = "f679a8afb88cb04244717df5a41aebc90c3850b442d5287f81b34de177bd0a50"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/charcoal.json"
+hash = "41e4212ed6e923808601b13a7cbfcbec3ff947904bfe6ba2f15f206c6a9bac3c"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/fishing.json"
+hash = "fa57bd8548d680139acb7930c4e99783fa61298b05a4399359774794dd4f4fee"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/forager.json"
+hash = "b931c45017ab752c3dadcdd891083968ccfacdb907b749796db55a63d71b38da"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/handcart.json"
+hash = "b260de0fd198270bdd96e12b1b664eca7ec449876e12f1f40076e8196d876ddf"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/prospector.json"
+hash = "420003ba61b64ce170fbd41773fe2248be0bc4babc0d952dd85b444ed2c2701b"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/shrine.json"
+hash = "5252812cbe15653a6a3e1dd88527ddd5ae8df99b563bb021ecedc655200b47d2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/supplies.json"
+hash = "80408fc1664685ab60dadface92b6a3d929631fd0f4411f46f4b40ed15ab363f"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/woodcutters.json"
+hash = "63dd599452a4d9397b1fd2d76b48f8e9d064079ed9cd81d762febf55394b7cd7"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/minecraft/tags/worldgen/biome/has_structure/igloo.json"
+hash = "fefc738288e49b6eb70cc1cfd4ef97212010c3029d208c147ff2e668b510a738"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/minecraft/tags/worldgen/biome/has_structure/jungle_temple.json"
+hash = "7a2641bee4f43ed19b197983b4caae72cfbecea431d04c48345b24af111f82b0"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/minecraft/tags/worldgen/biome/has_structure/pillager_outpost.json"
+hash = "fd498e26548a128706a9c6674db552b5be9c4688ed14cf14bcc214368ba7b9cd"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/minecraft/tags/worldgen/biome/has_structure/village_plains.json"
+hash = "398053598b222fb5b3102814a5446153f152cdd025b7338a01855e07c84ac2f2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/minecraft/tags/worldgen/biome/has_structure/village_taiga.json"
+hash = "a85ddc548141d8e7860f36c5f0a09350826a6fb104fe051c2a6939a3c731023f"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/pillager_campsite.json"
+hash = "7241a644d281d56aa74891d7844783df9b9b909a4841e517a024693c5ed69cb2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/pillager_structure.json"
+hash = "26c16e2a6ff8e066f35784dbe4dd81eec0ce01046791a3be889c28b1b1f82c64"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/pillager_temple.json"
+hash = "379991497d5f45b571aebf776efb5a848e065d146d7d6a12ffd09bcde57f19cf"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_campsite.json"
+hash = "40600ffa370d1affc4603a488fbef927da76f77abdbd83c7259e963ad59df035"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_totem_inland.json"
+hash = "6d52004a00ba4d54ea3dd43608952f100ac7dd7e31a21cbe102e909bfe486a49"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_totem_mountain.json"
+hash = "379991497d5f45b571aebf776efb5a848e065d146d7d6a12ffd09bcde57f19cf"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_totem_shore.json"
+hash = "729b4204f01dfe3b14fd47c304dc216ae460e982cb04a9d92ee77014e47bd8b2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_beach.json"
+hash = "729b4204f01dfe3b14fd47c304dc216ae460e982cb04a9d92ee77014e47bd8b2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_birch_forest.json"
+hash = "b145066a0c5773a819a4903281a793b5808e556760d77afd6dadb3b87057a8d6"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_forest.json"
+hash = "f10cb6ce9dbb9570ed1496296c02662e1c418ba000880a2b9d0a4ab072c41089"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_jungle.json"
+hash = "7a2641bee4f43ed19b197983b4caae72cfbecea431d04c48345b24af111f82b0"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_meadow.json"
+hash = "f161c692aac2e969552d83fa4f40ace040c6ed5650020842bb9e44fc3c3b4b4d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_old_growth_taiga.json"
+hash = "db2c7a7e3fec835780be13e619f81d6340236c14c16c62ad8099cdb2497d7f89"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_savanna.json"
+hash = "398053598b222fb5b3102814a5446153f152cdd025b7338a01855e07c84ac2f2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_savanna_plateau.json"
+hash = "6d20a7080e154570f4ea5caaad225c31a926c75df981d058f657b6376b8029c2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_snowy_slopes.json"
+hash = "fefc738288e49b6eb70cc1cfd4ef97212010c3029d208c147ff2e668b510a738"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_beach_lighthouse.json"
+hash = "729b4204f01dfe3b14fd47c304dc216ae460e982cb04a9d92ee77014e47bd8b2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_birch_forest_romanian.json"
+hash = "b145066a0c5773a819a4903281a793b5808e556760d77afd6dadb3b87057a8d6"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_forest_ruins.json"
+hash = "f10cb6ce9dbb9570ed1496296c02662e1c418ba000880a2b9d0a4ab072c41089"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_jungle_tribal.json"
+hash = "7a2641bee4f43ed19b197983b4caae72cfbecea431d04c48345b24af111f82b0"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_meadow_swiss.json"
+hash = "f161c692aac2e969552d83fa4f40ace040c6ed5650020842bb9e44fc3c3b4b4d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_old_growth_taiga_polish.json"
+hash = "db2c7a7e3fec835780be13e619f81d6340236c14c16c62ad8099cdb2497d7f89"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_savanna_plateau_ramshackled.json"
+hash = "398053598b222fb5b3102814a5446153f152cdd025b7338a01855e07c84ac2f2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_snowy_slopes_inn.json"
+hash = "fefc738288e49b6eb70cc1cfd4ef97212010c3029d208c147ff2e668b510a738"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/village_wooded_badlands_tipi.json"
+hash = "6d20a7080e154570f4ea5caaad225c31a926c75df981d058f657b6376b8029c2"
+
+[[files]]
+file = "datapacks/wilderness_finds/pack.mcmeta"
+hash = "d9808f77e1fa8cc299de0d902be006dbccfd7796bbf2ae0268bc7355ede60a87"
+
+[[files]]
 file = "datapacks/worldgen_compat_fixes/MIDGARD-LICENSE.txt"
 hash = "4afd2dfbf42633c811c7dceb3f87c8a36452459cfb7117d172ecdb77d329fd45"
 
@@ -4283,6 +4675,10 @@ hash = "06434999809cd2f75928ff3503223c11855d5fb573f0922caf9ea2f68dfced75"
 [[files]]
 file = "datapacks/worldgen_compat_fixes/data/kubejs/forge/biome_modifier/remove_vanilla_overworld_ores.json"
 hash = "d5f9c5114b5b9e84bc41b7749feac4a608834259ea7888b03caa71766c2815ea"
+
+[[files]]
+file = "datapacks/worldgen_compat_fixes/data/kubejs/lithostitched/worldgen_modifier/midgard_height_limits.json"
+hash = "5a4e1532e5ca4dbda9f595c145606a23f583a5214b5f3b25b8f3704c72078677"
 
 [[files]]
 file = "datapacks/worldgen_compat_fixes/data/kubejs/tags/worldgen/biome/no_biomes.json"
@@ -10293,8 +10689,12 @@ file = "kubejs/data/bloodmagic/tags/items/arc/tool.json"
 hash = "0c615d27d6e7932dab70603593b0d4b2098f06e605c17c7e8549a677ec84ef94"
 
 [[files]]
+file = "kubejs/data/born_in_chaos_v1/structures/clown_caravan.nbt"
+hash = "312c536a4ee1afc5d6cb7ae2ea932361d43b2ed0875398d8b966a5fd0991e23d"
+
+[[files]]
 file = "kubejs/data/born_in_chaos_v1/structures/lookout_tower.nbt"
-hash = "8a41cbb5f6dc7263155a1c7766896d32730245544cf6f4b723a85c0521aaaded"
+hash = "9517fb170329bf814aa64415904994f7e1daa9ac5129725d5a497ce9cba96771"
 
 [[files]]
 file = "kubejs/data/c/tags/blocks/farmland.json"
@@ -12006,31 +12406,31 @@ hash = "eadbab7852651763bc0104d2dc6860fb2eeaba17c825258c5fdf8b087f93e16b"
 
 [[files]]
 file = "kubejs/data/farmersdelight/loot_tables/blocks/wild_beetroots.json"
-hash = "7eca714e0813b70cf0386f8eae1cea3d859b0b566b44bc53ff28f7416a8312c9"
+hash = "5c958ec406db876414c774978249e2d03b9a755d61f882212809a152e92172aa"
 
 [[files]]
 file = "kubejs/data/farmersdelight/loot_tables/blocks/wild_cabbages.json"
-hash = "7d9b7fcca1c68a3c70db57ebdddf1fb2bf936ab99b742eafda7e533fe110dd03"
+hash = "86cf8c517671aa904b078e632baf407c1fd5676b43588940bdc829946b05da04"
 
 [[files]]
 file = "kubejs/data/farmersdelight/loot_tables/blocks/wild_carrots.json"
-hash = "0a862bfd0a6f2b04ce73da0665bf88bdedeaf63fc20ed7c407fbbf32fc40d851"
+hash = "ec69e7e06036b2f73ee4a398bd90e9e22cb9ac651e6dd2da397feaddec1b88f7"
 
 [[files]]
 file = "kubejs/data/farmersdelight/loot_tables/blocks/wild_onions.json"
-hash = "d20efc7e8a95d2f7b00e001650f96da9cf5bffcb643ae7aafacd3871dad09bbb"
+hash = "2324e2d45d75dc3cfdf1c91cbad867a887e5946126f26316dd54a863b7c40bb0"
 
 [[files]]
 file = "kubejs/data/farmersdelight/loot_tables/blocks/wild_potatoes.json"
-hash = "107e6d593356b239d5bde5090e2d9e97986a12defe28f7f85b7954f82d43269f"
+hash = "8a6aa35195269595947d101c21e94a9f2f819bb435d7952800b83dd027d17dc9"
 
 [[files]]
 file = "kubejs/data/farmersdelight/loot_tables/blocks/wild_rice.json"
-hash = "4fb1ddeeef1cb1548bf523e40dbe9e8518fa465d5e3bf2f61b6c7c8be902e213"
+hash = "0ee1d17a97184197ff5d9701b3013fa0374ab13f9334923f87234316943cc978"
 
 [[files]]
 file = "kubejs/data/farmersdelight/loot_tables/blocks/wild_tomatoes.json"
-hash = "d5502a7cfec47ebda26726f15b74b1b2ae82c93d7226bab1ee43fd40df3579ce"
+hash = "71a179f5f95a52da9fa421dbe96817e7f6e9cb241e4a205d4825bf778535d862"
 
 [[files]]
 file = "kubejs/data/farmersdelight/tags/items/cabinets.json"
@@ -13058,7 +13458,7 @@ hash = "567b14dc1a0fb74370bf6d4fd253f63de784e333f9cbbea6bbac012eec986e2f"
 
 [[files]]
 file = "kubejs/data/kaleidoscope_cookery/worldgen/processor_list/crop_replace.json"
-hash = "0d2a9cbaa8a83155b8437aa60e5368e6aade289624c21cd8c09329515ffac12c"
+hash = "569eacdcdaeab9d64f680498ff4285cadfd4867bfe022160cedf257ce87e0b8c"
 
 [[files]]
 file = "kubejs/data/kubejs/forge/biome_modifier/beehemoth_common_biomes.json"
@@ -13110,7 +13510,7 @@ hash = "0a652ffdb1df7f2ea029dcdbe6df268fe3a04be8c58973226d0b8c8853d4409e"
 
 [[files]]
 file = "kubejs/data/kubejs/forge/biome_modifier/forage/tomatoes.json"
-hash = "f74fc00c4672805df65695ad070aacc42a64fc9996c09581771627ebc7ab226f"
+hash = "a75d5d611e58e3c80bbf0244f82a8a8351c4e8c4aa0f3a1c56da5343aa6d5ae5"
 
 [[files]]
 file = "kubejs/data/kubejs/forge/biome_modifier/midgard/desert_bees.json"
@@ -15170,47 +15570,51 @@ hash = "5f648bfc6cb0d0343694d3fa37d861fde68d4f0f7cd38dd05f8680e23c5c1084"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__bayberry.json"
-hash = "0c49cdd7884f9c9aeb4dc60998fb93633a5c64a5feda85b8c88508b07cbe3623"
+hash = "f8887a5d95b22f7e3ff7ef45b0f7980f10e09e3498aca10981fb8a50124bf7de"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__durian.json"
-hash = "abba4a1ffa0a3fd17d80989c1efe181081a13e6a689dce55630cffcb954b2bb3"
+hash = "ce5f702c2174b27bba632d715f33d7a928fbbff1e6e60e2d8a4c8ed0bd040d45"
+
+[[files]]
+file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__fig.json"
+hash = "f460d178804d3c5247f80dc06e3cfd46e5aad00a18ff3476101e7833ae023a9b"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__hawberry.json"
-hash = "ace9e873ac90db50ce0d36ff26fbd23f653b99b67acd83bae94232a1038ffa49"
+hash = "1456eefda51aba05612a3852bb61dfee68c78a0c6071b17e91e36e5ace7a345e"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__kiwi.json"
-hash = "825579aa1bdfbf37b4555f58007c7c12dc3ff5bbcf95d549f454aaee97a5aa83"
+hash = "f0855a86d27b13d3e732ba43361286a7a926ebed1139767bd1ceb587812fad73"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__lychee.json"
-hash = "4bf71d685322bc2d3c69306b224098eae3fb0e8167d0ebf40fc4e95b9d9fc84f"
+hash = "13a2562967605294c477ab7206a770745b39ce6b13af7a6fb726c10295281dbb"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__mango.json"
-hash = "fb47d7955853ce5fb2320c81982c9118e2b3b7dc846abb33473aac944f0f7fd2"
+hash = "77277a2806af2019254d9698f07d140c2b14bfd36601e8455a7d0c33242e2db8"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__mangosteen.json"
-hash = "be1ab2f29a29ef8b2bd19d090bc04a58fde9de1e6972e1f8dfabb79de57b9113"
+hash = "59d9f7be21b155ea4fbb442cfa4071f8cc2f3d2b2ba1825971888d81e695ba09"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__orange.json"
-hash = "8fe3d064b8c91a4584775cc931085d6e9d2d43b33af5d22e0f59b55d4c5e90ef"
+hash = "cd8d4aa448788a14eb1f6e343f5b0c0cbd8b0b2fb481a46eff915605374147da"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__peach.json"
-hash = "89f5dd4ecd6f0b47e929bd5fe2ad83e6eb22e5e6b85b6ec6c655aff10eb1be5e"
+hash = "9d1b81b30b04be5e7dd3368cad3a15cbfb5e93d8a8d391ea6e6ae0f0f49b0d3e"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__pear.json"
-hash = "71ffac0051e477fe36333802ea35891bd96c3ba9c1d98042ccffa2b2693a6161"
+hash = "80a5c55dcef8aa5b85ea9a4692d98781a46bb619cb1418c0dbbbe20e3338cdd4"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dtfruitsdelight__persimmon.json"
-hash = "0240eb6081f0d29a7ac6df6238ad5eb3d23503f8d54335f6e80245e2cb90076b"
+hash = "db0fda01d0cae59dd389315d4dc3c7949485975389d007c7b2e8da86d6d18533"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dthexerei__mahogany.json"
@@ -15270,7 +15674,7 @@ hash = "57d03b8ce1b8e35fb0b4caa39ecde11089b4eb6dbf0382a3ac51fe65b0cf7b3f"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dynamictrees__apple_oak.json"
-hash = "335dc4756228f3e688f3d36be73604e78dbab91bdc0dfa5a4836675984eefc31"
+hash = "0d58d7fa52aef9268fa33e72ede97bad7f9f48443f3e7d610b16a1f4f3e8f515"
 
 [[files]]
 file = "kubejs/data/seasonal_foliage/seasonal_trees/dynamictrees__azalea.json"
@@ -16938,7 +17342,7 @@ hash = "ec0c1a31bd6131f6a4cdd78687e3c83ae917376a21d6fb35bef1ed28764428e5"
 
 [[files]]
 file = "kubejs/server_scripts/policy/global_loot_progression.js"
-hash = "38f66c8e3f763d0d9e666303ce9991e2899636e9da5dc6f26ad69be358f8ef66"
+hash = "e102ee74029094dee462d0e77b3340a1a128e66d688247df1199f4f9c9825614"
 
 [[files]]
 file = "kubejs/server_scripts/policy/native_material_cost_prewarm.js"
@@ -17339,11 +17743,11 @@ metafile = true
 
 [[files]]
 file = "mods/auto-fading-survival-hud-1.0.0.jar"
-hash = "e6446f462e15a7e71ae39d25ae142e9db0df78c4314260186a4379a27641d8a1"
+hash = "3cc41bfdf6d5d75de315ef97a91b17de2fd26ebad7fe4859eacd1a8bd74cc6be"
 
 [[files]]
 file = "mods/automated-excavation-fuel-0.1.0.jar"
-hash = "24c0e565ca4ff9a3086dc2d8b2b9d8a63ebabb608a41b0603b568ac7ac4c6af1"
+hash = "4bf7803cddbeacb4c64a443417560dedb3bf19d162ce7a60078ad1928744ea04"
 
 [[files]]
 file = "mods/balm.pw.toml"
@@ -17377,7 +17781,7 @@ metafile = true
 
 [[files]]
 file = "mods/bouquet-designer-0.1.0.jar"
-hash = "d91cba5883445fb2c07ffded57dac9aeb53b022a06fb2ddb68970a3c646f3600"
+hash = "dc0549082d7e03b5df730ee338dd9b255f3ce4a0b76d68818262fb9231214e7d"
 
 [[files]]
 file = "mods/brewin-and-chewin.pw.toml"
@@ -17421,7 +17825,7 @@ metafile = true
 
 [[files]]
 file = "mods/complicated-bees-visible-foraging-0.1.0.jar"
-hash = "e39e731338c57150d025db254a15df5c1193e179c948189d52ce8e1ddec40782"
+hash = "67810e368c3b5a28c9adcf603906fa3a962c7739c5243781c1d093135d2e22ed"
 
 [[files]]
 file = "mods/complicated-bees.pw.toml"
@@ -17490,7 +17894,7 @@ metafile = true
 
 [[files]]
 file = "mods/create-heat-pipes-and-coolant-loops-0.1.0.jar"
-hash = "61580c4b1f74192535d4d852237833fd335eafdd3e1816aa7f912fcae844d6ee"
+hash = "f3acbbee05640f248f02e4cda0b25c0d3e179c80c6ce37776ad2ac8d8805a2f3"
 
 [[files]]
 file = "mods/create-horse-power.pw.toml"
@@ -17509,11 +17913,11 @@ metafile = true
 
 [[files]]
 file = "mods/create-speed-based-train-fuel-use-0.1.0.jar"
-hash = "c8338d7fd3a1e6212b67262740770d307fe0727b49909d8517b29593dc713e42"
+hash = "b3e16b66bbf78ddab2ddc6d64b61bb5dbdab39887b66bd55a23fde2fae344af6"
 
 [[files]]
 file = "mods/create-transmission-losses-0.1.0.jar"
-hash = "9ff7e4c19772604c5029a8ee4b7debafef04805c0678fa6b4e7393e9a6ba2474"
+hash = "05d85169b6d8feab85b0eefdf4e5e305039f90a6e99cdb71d9a666654c7a9fdc"
 
 [[files]]
 file = "mods/create.pw.toml"
@@ -17532,7 +17936,7 @@ metafile = true
 
 [[files]]
 file = "mods/cross-mod-fixes-and-tweaks-0.1.9.jar"
-hash = "5fba5c2581e487e70b0c134217f569e9b0a5c60f06ad08853ed748949359e980"
+hash = "625af2031e120c1b7dec1ff5e407f87e491a8c57e22350b9de363ec3b01a0b8d"
 
 [[files]]
 file = "mods/curios.pw.toml"
@@ -17546,15 +17950,15 @@ metafile = true
 
 [[files]]
 file = "mods/deaths-door-injuries-and-treatment-1.0.0.jar"
-hash = "2fc7888a64caac7dd0fe6391ba2997a8a3d64a955bf7066b7871fb290644bbd5"
+hash = "215e32b4eb36f45441cf304208dba9423e4deaffb288070be4296d9ea9e9cb43"
 
 [[files]]
 file = "mods/depth-scaled-cave-encounters-0.2.1.jar"
-hash = "919f44c732601debb93f8dcc52aee31307725aa3902f217d87a7ecd38c9ecfe8"
+hash = "d2e709e840a249eed51e8477c85317a3e8eb934f2a4e95fa5eba0e7c9c99bd3e"
 
 [[files]]
 file = "mods/diet-nutrition-and-metabolism-0.1.1.jar"
-hash = "0fa9b271233011f01ba1e274a8ae4c86a8677c3724efc467c9c044a60d4af602"
+hash = "9f13fb6ac1310f0c53c8d48bfe1261ba231eb3aa1869466985c6b88fd89f588d"
 
 [[files]]
 file = "mods/diet.pw.toml"
@@ -17578,11 +17982,11 @@ metafile = true
 
 [[files]]
 file = "mods/dynamic-trees-and-fruits-delight-wild-fruit-trees-and-berry-bushes-0.1.1.jar"
-hash = "af3688c1fdb4ae1cb5e1bff3b81e34f18d39918da0429b4bb13ffd353764a55a"
+hash = "43742c201121966d3846e20f9d055adb177e90c42947ac8b7996828eb74bc478"
 
 [[files]]
 file = "mods/dynamic-trees-and-serene-seasons-seasonal-foliage-0.1.0.jar"
-hash = "0daf62116a73d66bb69234497429c07e1c42ec0860d06d8dc8a9f4b5e05d6be0"
+hash = "78a9b95aa7702d1313f35f3bc588ad7605570cd00c506fb46e50b2fb9e1e0db0"
 
 [[files]]
 file = "mods/dynamic-trees-ars-nouveau.pw.toml"
@@ -17591,15 +17995,15 @@ metafile = true
 
 [[files]]
 file = "mods/dynamic-trees-for-goety-1.0.0.jar"
-hash = "6c1dcc8e76866852d09fa191c094c7736287586a48ad888dab664f7a9565158c"
+hash = "b141fe714cddbb640d81722731f35fa168cc7cfd048bd33989484252aab775ff"
 
 [[files]]
 file = "mods/dynamic-trees-for-hexerei-1.0.1.jar"
-hash = "8b05bcc351451060148030ad3b16deb65e007a6926050401160d417e97f2a6bc"
+hash = "252a4d6e6de8a644382bd9e881d8eb5a63fe975ec21bdb7d5f62bc221120764a"
 
 [[files]]
 file = "mods/dynamic-trees-for-malum-1.0.1.jar"
-hash = "a5260ff8f8b865273d1ba2776a5598e2ac6d3214746f576566b652a79657d194"
+hash = "c7816e25b1d63c13fbdf67122a66ab427e7b48cbc0b7fe7527934e0ae32424ee"
 
 [[files]]
 file = "mods/dynamic-trees-fruits-delight.pw.toml"
@@ -17743,7 +18147,7 @@ metafile = true
 
 [[files]]
 file = "mods/farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning-0.1.0.jar"
-hash = "955f0bdf1c7139d8a57620631650270ef835139ce4dc67e45935b891b27ec0fe"
+hash = "294fa0962aa71dacb55d94cdcfb55ee585899272b479a7fc270a9bea02b923e4"
 
 [[files]]
 file = "mods/farmers-delight.pw.toml"
@@ -17782,7 +18186,7 @@ metafile = true
 
 [[files]]
 file = "mods/first-person-particle-culling-1.0.0.jar"
-hash = "c5927eccc8e85218ab8132ec09bdf678e671240b3e1f34ab0e8083100b3efcb3"
+hash = "3b80aebb3058786369265ea83e46ac0242d136efd080faf1f82cb41a5033223a"
 
 [[files]]
 file = "mods/forgeendertech.pw.toml"
@@ -17891,7 +18295,7 @@ metafile = true
 
 [[files]]
 file = "mods/hud-notification-library-1.0.1.jar"
-hash = "4b5251df4102b6cc6b3d89d70948985b6dc35cee8edd90777724070b94856b42"
+hash = "172da7645697f051d9f3e39ce60430d9cbca69a82a9cc2dbfc080f7139f49ec3"
 
 [[files]]
 file = "mods/hyle.pw.toml"
@@ -17905,7 +18309,7 @@ metafile = true
 
 [[files]]
 file = "mods/immersive-weathering-chunk-catch-up-0.1.0.jar"
-hash = "3d942608fe15ad1cb18415bdf602516b9d197370f706f80087b359055010d42b"
+hash = "0a7e95c7f228f463dfc4c89787b1c14818810a47ec4ed99666b9879bc26ba927"
 
 [[files]]
 file = "mods/immersive-weathering-forge.pw.toml"
@@ -17929,7 +18333,7 @@ metafile = true
 
 [[files]]
 file = "mods/inventory-and-status-journal-0.1.0.jar"
-hash = "0145ad51152c71d13ef53d26f252b3b2d18edcae12504692795df46e5515e139"
+hash = "74a395c41e0de30ac930e3a5531f2c448874b9311018998795042cb675f5eb44"
 
 [[files]]
 file = "mods/it-takes-a-pillage.pw.toml"
@@ -18008,7 +18412,7 @@ metafile = true
 
 [[files]]
 file = "mods/lineage-world-succession-and-inheritance-0.1.0.jar"
-hash = "1da88f36445486850f226f3b59e2fd5bd04e3865f0d02dfb38f1c939c6d7b913"
+hash = "efb750b420dc1ff55824cf0970f4edc13d4a3922fdf8c1d5d699b7207d6b058b"
 
 [[files]]
 file = "mods/lithostitched.pw.toml"
@@ -18047,11 +18451,11 @@ metafile = true
 
 [[files]]
 file = "mods/low-and-high-yield-tnt-0.1.0.jar"
-hash = "8ba2b0d4e3d9d5fdd28f5c19fb6249b4f1cef79e5bf5540b6727ff0749acb3b1"
+hash = "f1c39914e74dc266050ad270b84ddfbb3703372dcc7a61914f8e6303fda4c173"
 
 [[files]]
 file = "mods/malum-spirit-shard-trading-1.0.1.jar"
-hash = "ac31067780e4fa21b97fc8038c3cb63c107a9234c9039b3640c4cd0e634de5d8"
+hash = "24f5381d45d221f704ea397874217061b1e45b2f8b574d59ccee5e8e75f9f247"
 
 [[files]]
 file = "mods/malum.pw.toml"
@@ -18085,7 +18489,7 @@ metafile = true
 
 [[files]]
 file = "mods/midgard-fork-overworld-biomes-1.3.1.jar"
-hash = "376810093be27c078b6328d895d882443c39d446f4186438dd974aa6bf7dae86"
+hash = "60702ff1ed20046792bc652cebc9c2723e9739392d66616a8002b299e53449f5"
 
 [[files]]
 file = "mods/modernfix.pw.toml"
@@ -18134,15 +18538,15 @@ metafile = true
 
 [[files]]
 file = "mods/nuclearcraft-neohaul-fork-create-fission-reactors-and-turbines-0.1.0.jar"
-hash = "d22599dfab2d8cfff555506287f74d17f039719f7e89169785e62d55b07e214e"
+hash = "ff91c2a8d7b340029d9345799a73fce0fe9cc86c95c48ff693a8bd70cd6152c2"
 
 [[files]]
 file = "mods/oc2r-create-machine-controls-0.1.0.jar"
-hash = "7a29309ef13aa619b84b069a632293557decdeb1252bc7c6ceb98f99d35a9c93"
+hash = "28035246cb63b83a7d155fb406c3da8d2f420c9c2b3f493c0faec8517a18beb1"
 
 [[files]]
 file = "mods/oc2r-wireless-cards-and-relays-1.0.0.jar"
-hash = "326aaaa9c061c62ad6cd9c5df25b84636028bd52131b3dd0d7d857642bd3f94d"
+hash = "e6a6af77a6a9383f34f1459115727921d67645cf318c571d9798a671d82cd310"
 
 [[files]]
 file = "mods/oc2r.pw.toml"
@@ -18166,7 +18570,7 @@ metafile = true
 
 [[files]]
 file = "mods/ore-deposits-and-surface-samples-0.3.0.jar"
-hash = "a1c181a57601e6098c0ba200084b8b81ff008411de5be2740797328ce2d156ad"
+hash = "87d78246a68eb12c53bade349dfaca5cc1973117f79ed603ad1dadcb14987245"
 
 [[files]]
 file = "mods/parcool.pw.toml"
@@ -18185,11 +18589,11 @@ metafile = true
 
 [[files]]
 file = "mods/per-life-rpg-stats-1.0.1.jar"
-hash = "e479f183f79e2f833c2230bbf111b9888bfffcbf4ede801f76e78cb8a62a7e13"
+hash = "a89f42763cbe655c7eaab6e2267b7f7de8686083ccbf1b9029ce222848372500"
 
 [[files]]
 file = "mods/pillager-scouts-and-hunting-parties-0.5.4.jar"
-hash = "31798eb9e895da815146a621b75fa76a3a22b7ab7c275fdb9e463dcdf416b1b5"
+hash = "4b838c4f97909de05c8f92068307a56f2d3b5de4ac921a91877b31c8122239c9"
 
 [[files]]
 file = "mods/ping-wheel.pw.toml"
@@ -18203,7 +18607,7 @@ metafile = true
 
 [[files]]
 file = "mods/player-footprints-and-death-echoes-0.1.0.jar"
-hash = "c38a2a96efcf93ffa24f61c67a75017c6a5b0e13f37555171c8b03571f021fc6"
+hash = "d5bc33d21ee12f17f8dde2405a5ead1aa4895f670b06518a9ca369e4a2f93e2c"
 
 [[files]]
 file = "mods/playeranimator.pw.toml"
@@ -18242,7 +18646,7 @@ metafile = true
 
 [[files]]
 file = "mods/powered-chunk-loaders-0.1.0.jar"
-hash = "c64387666e39916c19efbbb46b22b2e55109cb9a646851583c5afa2dbc065dae"
+hash = "fd50a7db485497922aa01e03b4b76b62a96531b7b10ca1222badc4bd6ec2f599"
 
 [[files]]
 file = "mods/presence-footsteps-forge.pw.toml"
@@ -18276,7 +18680,7 @@ metafile = true
 
 [[files]]
 file = "mods/rail-beetle-automatic-track-layer-0.1.0.jar"
-hash = "1e83797c0696159478626110a3dbf55255b091b499e79925d7b41b61c65b2f1a"
+hash = "3bfdcd06e5245b68a94d5ddbb3580910217e047d12909073ab1df9ebfd5668cb"
 
 [[files]]
 file = "mods/rats.pw.toml"
@@ -18295,11 +18699,11 @@ metafile = true
 
 [[files]]
 file = "mods/recipe-exports-and-server-tick-monitor-0.1.0.jar"
-hash = "00bef2a47177619676c748327569d267bf9445809f692f847de601d153f7c225"
+hash = "854a054f6ed14da81e9c18bb4fcdc945627cf6393e7945c79cc85f6ce3f9c7f7"
 
 [[files]]
 file = "mods/rehooked-starter-hooks-and-mob-grappling-0.1.0.jar"
-hash = "90534183d0863ba67d8e4d57b8d55b097da1fa088957578b43944babfa0144cf"
+hash = "76f3b98e2d170db5716333afbc17db64d066e1d90f76405968b92ef72aa6adab"
 
 [[files]]
 file = "mods/rehooked.pw.toml"
@@ -18328,7 +18732,7 @@ metafile = true
 
 [[files]]
 file = "mods/rotavision-realistic-block-physics-and-realistic-physics-block-support-preview-0.1.0.jar"
-hash = "345d7f8b8af059962db20b8597f5252146f286ef8383fb3d920a5794fbd1b2ac"
+hash = "2f2759770d11415e477ae32bbff4cc71a7074578bc0a9f7b2f4ff9325259825c"
 
 [[files]]
 file = "mods/rotavision.pw.toml"
@@ -18347,7 +18751,7 @@ metafile = true
 
 [[files]]
 file = "mods/scout-your-spawn-1.0.0.jar"
-hash = "9ffb96f622c2e603e1b9d601d24638d6a429e0b1a8c2c13b1ab44efcbab28ebc"
+hash = "c6be59b2c6898658ea3714b8eefeee5318225456aeff77eb12583aecd42df1d7"
 
 [[files]]
 file = "mods/searchables.pw.toml"
@@ -18361,7 +18765,7 @@ metafile = true
 
 [[files]]
 file = "mods/serene-seasons-blooms-and-cut-flowers-0.1.0.jar"
-hash = "998ec5d77a2add8238b9557e58a58746cbf255a9df072d29bea89ec1778ed304"
+hash = "cf4a1fc3e089435dc9da740e1377e1509f02bf026fa42b82c2f0eb98ab989c95"
 
 [[files]]
 file = "mods/serene-seasons.pw.toml"
@@ -18385,7 +18789,7 @@ metafile = true
 
 [[files]]
 file = "mods/smoldering-and-charred-blocks-0.1.0.jar"
-hash = "a1917fd0fc8d09f59cc09ed9a19bc3587b4996c2396c80eee16dc9a75c61a2d3"
+hash = "576841db46db625ff3b54bf8c531110d2fad2e68a3db20e39c4ed1861403ed10"
 
 [[files]]
 file = "mods/sodium-options-api.pw.toml"
@@ -18424,7 +18828,7 @@ metafile = true
 
 [[files]]
 file = "mods/staaaaaaaaaaaack-fork-dynamic-item-load-management-0.1.0.jar"
-hash = "8c2e17a30bf59d4cc1fb07d52f30cce51054fb41b97ce45fad916cf7e58c3b47"
+hash = "a3f36e6514ad631c8c2534e0a33d8a0ff44e16e5a33badf1815c8dc78a84d93d"
 
 [[files]]
 file = "mods/starcatcher.pw.toml"
@@ -18478,7 +18882,7 @@ metafile = true
 
 [[files]]
 file = "mods/the-bumblezone-seed-nurseries-0.1.0.jar"
-hash = "f3a347177eb2d5394ea6454cb7a428921f22d52dfddb7cc1e4b9da933cd16aa9"
+hash = "4e3a4daa925bd4937f9473b1b7810d5a05f0b2c604c343a7bcf132a9bde23a7f"
 
 [[files]]
 file = "mods/the-bumblezone.pw.toml"
@@ -18487,7 +18891,7 @@ metafile = true
 
 [[files]]
 file = "mods/the-deep-void-the-sleeper-0.1.0.jar"
-hash = "55f309fdaf4331490e1a60808fe7a675739882b5025c6baf6c88095909e98806"
+hash = "768c2ac5559ebbd78b94374eb74dedbcfc2571a91884ed1b0e7a8246d3216895"
 
 [[files]]
 file = "mods/the-deep-void.pw.toml"
@@ -18506,7 +18910,7 @@ metafile = true
 
 [[files]]
 file = "mods/thirst-was-taken-water-collection-and-purification-1.1.0.jar"
-hash = "df602218e7cfd29c6d057f6f64357b71caa5eb03ccabbb253572624ebc627526"
+hash = "3392f7a2dcf54b7c33c13159d04c0123df04ce044fa845945282ff9fdcba9a6e"
 
 [[files]]
 file = "mods/thirst-was-taken.pw.toml"
@@ -18515,11 +18919,11 @@ metafile = true
 
 [[files]]
 file = "mods/threads-discovery-cards-and-lessons-1.0.0.jar"
-hash = "483944e632974fac6bd75b698aa14227044f4797d7fd0b886a8f0972c9dba2aa"
+hash = "8f1209512d30a23139d2c01c69c440a0cb269b08c8252f064f63ec946c1e995e"
 
 [[files]]
 file = "mods/timed-dimensional-expeditions-1.0.0.jar"
-hash = "923810cb212b1a0e76ba4c6977f3c0c5b5076761cd12eda88e97856bb7707c21"
+hash = "e327a278628b1e7a76aa4dfcb13d2f785f6e4731e2b0beacac73b50943aadd67"
 
 [[files]]
 file = "mods/timeless-and-classics-zero.pw.toml"
@@ -18543,11 +18947,11 @@ metafile = true
 
 [[files]]
 file = "mods/tinkers-construct-and-create-machine-parts-and-performance-0.1.0.jar"
-hash = "72b3ffc6041d74a39e3a8de0c4df92fd7377eef758e1b59e01dc339f05806947"
+hash = "4a9a337fb95cb9d7880b623460722d8961b9b4ca391aa3fac161a3f4d357af6b"
 
 [[files]]
 file = "mods/tinkers-construct-part-affixes-and-reforging-1.0.0.jar"
-hash = "25cedf60f21c7ecf52af0bf65dbacccbc5e149077310c0d64eedc1e5729bdd77"
+hash = "ee9b73f049b999c30c43c9b017dadb170b9005bbc981ab3cfd461b5d782f73d0"
 
 [[files]]
 file = "mods/tinkers-construct.pw.toml"
@@ -18626,11 +19030,11 @@ metafile = true
 
 [[files]]
 file = "mods/underwater-city-dimension-0.1.0.jar"
-hash = "a8bae37dbb8764d7e129f0bdfcb1666ae6feebdce62bf02f4f3b84fb3767bbe2"
+hash = "3638c477e19ce58b818ed7ec49cf634eb33bc1772abddab03ae4a1aa3c57d3ec"
 
 [[files]]
 file = "mods/unearthed-tillable-regolith-0.1.0.jar"
-hash = "0574ef3cef5699ab3596ea4b708c541a2722f79041d387d426f89833f75cfecc"
+hash = "2d20241caf6baaec0fcf8c01fe3e757176df1f53f50132b19e96d2d1f82030fc"
 
 [[files]]
 file = "mods/unearthed.pw.toml"
@@ -18644,7 +19048,7 @@ metafile = true
 
 [[files]]
 file = "mods/unsolicited-advice-0.1.0.jar"
-hash = "b2f147303ebb1e3cdc605c990123c4ca753a3b4f1b573e0f991c24e6d4c3293b"
+hash = "96bfd7ab9ef83734a29c10f4568fe33635796a6c06b20184656157ab00adb71f"
 
 [[files]]
 file = "mods/untamed-wilds-au-naturel.pw.toml"
@@ -18668,7 +19072,7 @@ metafile = true
 
 [[files]]
 file = "mods/village-walls-and-gates-1.0.0.jar"
-hash = "8937255bf0db225a522c54d675f19ffb5d53a7a09454511e166ec90b95e170a1"
+hash = "bd2a534962cf1b44ad90412f0fc41893153e1f4ea89851d3c3eff31ab7da4861"
 
 [[files]]
 file = "mods/wares.pw.toml"

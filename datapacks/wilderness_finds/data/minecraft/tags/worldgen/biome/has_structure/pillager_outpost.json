@@ -1,0 +1,11 @@
+{
+  "replace": false,
+  "values": [
+    "midgard:boreal_forest",
+    "midgard:forest_edge",
+    "midgard:pine_forest",
+    "midgard:snowy_windswept_hills",
+    "midgard:sparse_pine_forest",
+    "midgard:xeric_shrubland"
+  ]
+}

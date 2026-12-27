@@ -1,0 +1,26 @@
+{
+  "structures": [
+    {
+      "structure": "good_content:wilderness/bivouac",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:wilderness/handcart",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:wilderness/blind",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:wilderness/fishing",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "salt": 8325171,
+    "spacing": 9,
+    "separation": 2
+  }
+}

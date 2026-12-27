@@ -24,6 +24,10 @@
               }
             }
           }
+        },
+        {
+          "chance": 0.8,
+          "condition": "minecraft:random_chance"
         }
       ],
       "entries": [
@@ -62,6 +66,10 @@
               }
             }
           }
+        },
+        {
+          "chance": 0.8,
+          "condition": "minecraft:random_chance"
         }
       ],
       "entries": [

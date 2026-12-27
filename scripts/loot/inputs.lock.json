@@ -4,7 +4,7 @@
     "other_loot_scripts": {
       "kubejs/server_scripts/compat/retained/check__10_overworld_block_drops.js": "34ea47bd461f5f5239187f4a4ac23694245130979738ac1dd49db6209ac7398a",
       "kubejs/server_scripts/compat/retained/check__12_unearthed_regolith_identity.js": "7b6f993ab92b919019dcd09b191add597ba5290f21155325e84673e48027eb6f",
-      "kubejs/server_scripts/policy/global_loot_progression.js": "38f66c8e3f763d0d9e666303ce9991e2899636e9da5dc6f26ad69be358f8ef66",
+      "kubejs/server_scripts/policy/global_loot_progression.js": "e102ee74029094dee462d0e77b3340a1a128e66d688247df1199f4f9c9825614",
       "kubejs/server_scripts/policy/ore_raw_material_loot.js": "55201463d214109e85a2ff6cf76525f90bdb4ae377dc35b0631d72c3442600ff"
     },
     "other_pack_data": {
@@ -38,6 +38,36 @@
       "kubejs/data/tconstruct/mantle/loot_injectors/piglin_bartering.json": "61effd98c1c37a5f19c72ea4ada13b4536d2c5f8c8a8fb50edf506a5bfffd4c0",
       "datapacks/epic_tinkers_construct_v9.zip": "d71d4e1797bb978831fbbddb3be24c330319f6b0d7147d29a09e5c7554a9782a",
       "datapacks/optional_tag_source_filter/data/occultism/loot_tables/blocks/lighted_air.json": "c5136aa448e075fee48767938e8a718a805a7ec8fc678aa8b46298b83fe8c9ff",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/apiary_1.nbt": "253b55c1f932e25d7897718e37aa6994002b0c029231917386d39322c4873129",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/apiary_2.nbt": "66c25c7bd4efdfe3cef0f3b2ac08c3f0021ed5216f690fb71dd9dee064664c4f",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/bivouac_1.nbt": "fa1a80ba3fc4338bf2060653919511f6ef2421671874360c3ce26463c2ea9278",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/bivouac_2.nbt": "91995c80643717198149329a36d9005551c8d22f50196e0d8f25184de1e2fcbd",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/bivouac_3.nbt": "582402a583a8c9bdb63d7df735d67a094cf542999b179ad3a014c16b9e654268",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/blind_1.nbt": "93d5d276e0bc27dc97f3549daaba278f1a778b5d26bbdacec4f931711bf6ea78",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/blind_2.nbt": "a8e5c5740c4b690f955d914bdeccef01efad00ae988ccf5615c8ed42f40d3ae0",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/cellar_1.nbt": "08327b2e190188f54e07e686411047e14f8306ffc5dc5c702e689cafc4b86642",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/cellar_2.nbt": "cabd049d27232c133a4a13c69cb37c7d86264bbf5fe939553df5abe913980e2e",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/charcoal_1.nbt": "fea14dc9121370275b2aafd4745ddad0f62e0d436380dca5eddc2a37a9f17402",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/charcoal_2.nbt": "92f6b9e3f1b854f99e2c806ce28e1c9aa14290e8162e234e4c23f6783877d878",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/fishing_1.nbt": "0e6652b92dd1edd3ffc5a72fb7aca48a2a717b1c7a728898ef008e94bc88ab02",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/fishing_2.nbt": "9e3ec7d5d3aa1bbacf58d688303bfdb441b66607325e75b95d52b4ace016c116",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/forager_1.nbt": "b57a546c9de13025970731b59c9a2b26851d00cd81085b707ec4748488f38a4e",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/forager_2.nbt": "145c03cf20d5eb3d5565250f928da6fd00520a39bd177dc92f0fcfad826c1e91",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/forager_3.nbt": "05b38e2aa8fb938351114c0b37c351680c69823c60b5dde3494f80407e65c3ca",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/handcart_1.nbt": "b5f0762ec674d8a62ae4547f4f38bf68806ab2996b5a81695e2ad2cbd8f4d82d",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/handcart_2.nbt": "5dfe8a45d5d6a3c67ecb7763014005384a3ad7a70a4c37dca7bb53038a61fc49",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/handcart_3.nbt": "c2aac912ee77a58358868af40af884fef95f84764d5de23a24f782f5874042a2",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/prospector_1.nbt": "d426e434d43cef4536060e9e019cadd855946e10fffb22e87388d08ab1b44743",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/prospector_2.nbt": "3fb9ea05e3d28f4c54055d6fc92535463bf82bdaad652eede3d41434a241ab6a",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/prospector_3.nbt": "a81eecd1d6bf8a488fbeef024718a350500aef8b348868659aff656ba9993ffc",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/shrine_1.nbt": "16cdb217d0ce1b85a0d2a4aea0e1a2ac4b4a38dc15d57d385c6684ac30a1ae15",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/shrine_2.nbt": "c2f87b0f95b25ec4aabbd8724e0c95c5f21dfc091be248548eb81a9366f20d32",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/shrine_3.nbt": "476ea907173e7fdc2d920cf2c34a34fe3a0e67af2c3bf2dc3b773ed96ec74c1d",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/supplies_1.nbt": "9b7f13e8ca5e8ee06dffd8e53745d8751ec2f4e7d9b4badb095ab8e94aaa0804",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/supplies_2.nbt": "f4dce52ee4c0de3f10bc175e99d479e0eb7a3afa476d87725198c6236a018a0d",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/woodcutters_1.nbt": "57996c1ed7a086ee61116384b45d8c559dc900523f3c78cc75ee2e3c0a2c741f",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/woodcutters_2.nbt": "01adc24ae1ad26e12f67fc67245b1e1497c2e7bc36b1cbdf295e805e9e830379",
+      "datapacks/wilderness_finds/data/good_content/structures/wilderness/woodcutters_3.nbt": "61fc31e1af93a5310277bd1d1485df6a722b8da2982fdd6a62ec4f9921e699cd",
       "datapacks/worldgen_compat_fixes/data/minecraft/structures/village/common/animals/chickens_1.nbt": "cfd07a787435d95e84d6e4abee5533039dd42b81a866e472c4c42318e541aa92",
       "datapacks/worldgen_compat_fixes/data/minecraft/structures/village/common/animals/cows_1.nbt": "d60b6e9ce4ed579aa9a2299e1485d20a37c734f27ae6f3f68f7f2966f02eadfd",
       "datapacks/worldgen_compat_fixes/data/minecraft/structures/village/common/animals/cows_2.nbt": "8396c92cb6244e20834f6ac5737cdc628adcd813a8cac5d6ff4a3dad2a5cc907",
@@ -52,6 +82,7 @@
       "config/dcm.json": [
         "\"generateChestLoot\": false,"
       ],
+      "config/lootr-common.toml": "096d5ce20ad52882d23b7d6067fe32727bfeef313f193d18f8aca5c4b6838ee6",
       "config/quark-common.toml": [
         "\"Loot Tables\" = [\"minecraft:chests/stronghold_library,20\", \"minecraft:chests/simple_dungeon,20\", \"minecraft:chests/bastion_treasure,25\", \"minecraft:chests/woodland_mansion,15\", \"minecraft:chests/nether_bridge,0\", \"minecraft:chests/underwater_ruin_big,0\", \"minecraft:chests/underwater_ruin_small,0\", \"minecraft:chests/ancient_city,4\", \"quark:misc/monster_box,5\"]"
       ],
@@ -64,11 +95,10 @@
       "server-config/config-overrides/quark-common.toml": [
         "\"Loot Tables\" = [\"minecraft:chests/stronghold_library,20\", \"minecraft:chests/simple_dungeon,20\", \"minecraft:chests/bastion_treasure,25\", \"minecraft:chests/woodland_mansion,15\", \"minecraft:chests/nether_bridge,0\", \"minecraft:chests/underwater_ruin_big,0\", \"minecraft:chests/underwater_ruin_small,0\", \"minecraft:chests/ancient_city,4\", \"quark:misc/monster_box,5\"]"
       ],
-      "config/lootr-common.toml": "67a6571c1a4b6a371507cca4a71dceb710b8842d9aa1318a63751b4cf042d0a2",
       "kubejs/config/quarantined_items.json": "606d300aa31cd86877200573ac5df6ffd1f673bdc21d2a44cc28b30bd18dff51",
       "kubejs/config/crafting_policy.json#families": "3dd2cde6068822d3ae3799e745b0a1ac2cf238cd596f135d8975101742830111"
     },
-    "placement_rules": "6cbd0a17f5fe6a226347f5c6196a898faafd9ffa95842ff738779460e2242f84",
+    "placement_rules": "3d599da6a1462890dff425bf8b795e891daf7dfa3e03f0c05adcb640fc1509e2",
     "bindings": "2795d007179e89ea170a09af66c00349ed57a1bb1f3ff19f9b315a2fd435eb77",
     "matched": {
       "locations/aether/bronze.json": "c2e6b31a446283f6da0994ed819e0eb46eb91ad103d12d48ec62f229817fab6a",
@@ -139,7 +169,7 @@
       "create-diesel-generators.pw.toml": "09fe2fa870f458fbada18e925f63cdb99c1b50e2a91bce04e304119abaefb0df",
       "create-heat-pipes-and-coolant-loops-0.1.0.jar": "f5430e5a81ad8b7b0da41f6a43970a05a9ffacf046b9b955e5c8f9740165fdc1",
       "create.pw.toml": "46b4eec08a28a613593e47323a6a6c2af83f1f5dbdb17631972157ffc6cb9940",
-      "cross-mod-fixes-and-tweaks-0.1.9.jar": "8ab163fc44eec061b53dc7c6ac3acd91e799f5ff95083984f9129fc6beec2d0f",
+      "cross-mod-fixes-and-tweaks-0.1.9.jar": "72146301154d2f85c2814c15b921e287248733730b9115f37a75eb4090ec7cf1",
       "dynamic-trees-and-fruits-delight-wild-fruit-trees-and-berry-bushes-0.1.1.jar": "3f7b50bfdf9c7d85596bd93a5458ac0c6d6dbe34f522b3095c5cc5c8ce44f3d4",
       "dynamic-trees-quark.pw.toml": "f76f533946d5ec9800b33be3dd476ab4c64bd3d676ed98848565656185eae1ed",
       "dynamic-trees-the-twilight-forest.pw.toml": "9333da51cef42ad166086c057b717b5adfc565ff35163b8286786c68bc108b17",
@@ -203,7 +233,7 @@
     "modifiers": "7fc03acc5ed2171bf6c0bf640e4ae0ebf309d4667ab39160ee49c063220c4245",
     "selectors": "7fa8bdd214a01e3fdddaf7b9c884313c84f829ff83d144f7e5ca6dd741e5fbea",
     "worldgen": "6207fb1438de64d8224259279e177cbb85576edc283551a5f806d7d672077df3",
-    "placements": "c7edcc061232db96cf5307ff6b035ba23a850847fd984a5a848b86e1aa9aa5cd",
+    "placements": "c8f6c0585b55e172192d64aee92da4095efe27c3f0bdc60c822c43867aa754b7",
     "markers": "ad4ca7a536f906d57987d61b6bc1abbb93e63253c3e7d6e1434a66c738a6ce8d",
     "prefilled": "f55feb3ce7a2f5fa711a36b6d9c0f91ad6cfaeffa49f334f305b0b21a045e8bb"
   }

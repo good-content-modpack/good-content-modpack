@@ -1,7 +1,26 @@
 {
   "ars_nouveau:wilden_den_bottom": {"provider": "ars-nouveau.pw.toml", "sha256": "b5a0b3a833ceea299aaef20898d8c06033a47138f164d36bb4ca521e6dee35c0", "changes": [{"pos": [28, 5, 12], "block": "ars_nouveau:archwood_chest", "from": "minecraft:chests/simple_dungeon", "to": "good_content:expeditions/wilden_den"}]},
   "bloodmagic:standard/challenge_tower_2": {"provider": "blood-magic.pw.toml", "sha256": "1c5048ab3b1f229cda45a2d41a2591616d383f0aff5d15b5261212b1ef195b66", "changes": [{"pos": [12, 6, 1], "block": "minecraft:chest", "from": "bloodmagic:chests/standard_dungeon/great_loot", "to": "good_content:expeditions/challenge_tower"}, {"pos": [12, 6, 23], "block": "minecraft:chest", "from": "bloodmagic:chests/standard_dungeon/great_loot", "to": "good_content:expeditions/challenge_tower"}, {"pos": [20, 8, 9], "block": "minecraft:chest", "from": "bloodmagic:chests/standard_dungeon/great_loot", "to": "good_content:expeditions/challenge_tower"}, {"pos": [20, 8, 15], "block": "minecraft:chest", "from": "bloodmagic:chests/standard_dungeon/great_loot", "to": "good_content:expeditions/challenge_tower"}]},
-  "born_in_chaos_v1:lookout_tower": {"provider": "born-in-chaos.pw.toml", "sha256": "19f08659932c30a2761d5da21b4267584f646de25935abc0501f30a0502034d8", "changes": [{"pos": [4, 34, 5], "block": "minecraft:chest", "from": "minecraft:chests/basic_chest", "to": "good_content:expeditions/lookout"}]},
+  "born_in_chaos_v1:clown_caravan": {
+    "provider": "born-in-chaos.pw.toml", "sha256": "0e034a77539f23248f419492371add94806abbe41c2b7f81ab1fc0d3f005af02", "changes": [],
+    "remove_barrel_seeds": [
+      {"pos": [7,1,25], "seeds": {"minecraft:pumpkin_seeds": [[0,1],[1,2],[2,1],[6,1],[7,1],[8,1],[10,1],[11,1],[16,1],[17,1],[19,1],[24,1],[25,1]]}}
+    ]
+  },
+  "born_in_chaos_v1:lookout_tower": {
+    "provider": "born-in-chaos.pw.toml", "sha256": "19f08659932c30a2761d5da21b4267584f646de25935abc0501f30a0502034d8",
+    "changes": [{"pos": [4, 34, 5], "block": "minecraft:chest", "from": "minecraft:chests/basic_chest", "to": "good_content:expeditions/lookout"}],
+    "remove_barrel_seeds": [
+      {"pos": [3,1,9], "seeds": {"minecraft:pumpkin_seeds": [[2,1],[3,1],[4,1],[5,1],[11,1],[12,1],[13,1],[14,1],[15,1],[22,1],[23,1]], "minecraft:wheat_seeds": [[17,1],[25,1],[26,1]]}},
+      {"pos": [4,1,9], "seeds": {"minecraft:pumpkin_seeds": [[1,1],[2,1],[3,1],[4,1],[10,1],[11,1],[20,1]], "minecraft:wheat_seeds": [[12,1],[13,1],[14,1],[15,1],[22,1],[23,1],[24,1]]}},
+      {"pos": [8,1,9], "seeds": {"minecraft:wheat_seeds": [[0,1],[1,1],[2,1],[9,1],[10,1],[18,1]], "minecraft:pumpkin_seeds": [[12,1],[13,1],[14,1],[15,1],[16,1],[22,1],[23,1],[24,1],[25,1]]}},
+      {"pos": [9,1,9], "seeds": {"minecraft:melon_seeds": [[9,1],[10,1],[11,1],[12,1],[13,1],[18,1],[19,1],[20,1]], "minecraft:wheat_seeds": [[14,1],[15,1],[16,1],[23,1],[24,1],[25,1],[26,1]]}},
+      {"pos": [9,2,9], "seeds": {"minecraft:wheat_seeds": [[3,1],[4,1],[9,1],[10,1],[11,1],[12,1],[13,1],[18,1],[19,1]], "minecraft:pumpkin_seeds": [[21,1],[22,1],[23,1],[24,1]]}},
+      {"pos": [2,25,8], "seeds": {"minecraft:wheat_seeds": [[9,1],[10,1],[11,1],[12,1],[13,1],[14,1],[15,1],[19,1],[20,1],[25,1],[26,1]]}},
+      {"pos": [2,25,9], "seeds": {"minecraft:pumpkin_seeds": [[7,1],[16,1],[25,1],[26,1]], "minecraft:wheat_seeds": [[10,1],[11,2],[12,1],[13,1],[14,1],[20,1],[21,1],[22,1],[23,1]]}},
+      {"pos": [2,26,9], "seeds": {"minecraft:pumpkin_seeds": [[10,1],[11,1],[12,1],[13,1],[21,1],[22,1],[23,1],[24,1]]}}
+    ]
+  },
   "fallout_wastelands_:defense_center_01": {"provider": "fallout-wastelands.pw.toml", "sha256": "576cb8391dd5e43b51702804c292c4cf8f7653d289de6537aee6afaad11a7877", "changes": [{"pos": [19, 16, 43], "block": "fallout_wastelands_:locker", "from": "fallout_wastelands_:chests/militarytier_1", "to": "good_content:expeditions/garrison"}]},
   "fallout_wastelands_:defense_center_correc1_01": {"provider": "fallout-wastelands.pw.toml", "sha256": "90abdff173a8d0058dd511257fdfd9b53003e87a722635c8c364fe01edef3f26", "changes": [{"pos": [19, 10, 43], "block": "fallout_wastelands_:locker", "from": "fallout_wastelands_:chests/militarytier_1", "to": "good_content:expeditions/garrison"}]},
   "fallout_wastelands_:lobotomite_base_01": {"provider": "fallout-wastelands.pw.toml", "sha256": "63eeb83032a4989621959645234dc9b04a66813504356b8275cb2a98e4d39f73", "changes": [{"pos": [32, 7, 14], "block": "fallout_wastelands_:metal_box", "from": "fallout_wastelands_:chests/industrialtier_1", "to": "good_content:expeditions/lab_reserve"}]},

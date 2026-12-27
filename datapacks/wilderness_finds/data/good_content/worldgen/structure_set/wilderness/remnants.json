@@ -1,0 +1,26 @@
+{
+  "structures": [
+    {
+      "structure": "good_content:wilderness/shrine",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:wilderness/cellar",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:wilderness/woodcutters",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:wilderness/charcoal",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "salt": 8325173,
+    "spacing": 12,
+    "separation": 3
+  }
+}

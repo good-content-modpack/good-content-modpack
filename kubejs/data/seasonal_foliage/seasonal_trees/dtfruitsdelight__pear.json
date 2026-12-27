@@ -1,18 +1,18 @@
 {
   "speciesId": "dtfruitsdelight:pear",
-  "habit": "TEMPERATE",
+  "habit": "UNCHANGED",
   "requiredMods": [
     "dynamictrees"
   ],
   "optionalMods": [
     "dtfruitsdelight"
   ],
-  "leafOutStart": 0.56,
-  "leafOutDuration": 0.3333333333333333,
-  "shedStart": 8,
-  "shedEnd": 9,
-  "bloomStart": 0.58,
-  "bloomEnd": 1.3,
-  "autumnColor": "#C6A846",
-  "bloomVisual": "pear"
+  "leafOutStart": 0,
+  "leafOutDuration": 0,
+  "shedStart": 0,
+  "shedEnd": 0,
+  "bloomStart": 0,
+  "bloomEnd": 0,
+  "autumnColor": "#FFFFFF",
+  "bloomVisual": "none"
 }

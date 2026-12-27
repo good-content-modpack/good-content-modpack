@@ -52,9 +52,13 @@ class PackSpaceCompositionTest {
             "better-mining-lamp" to "better_mining_lamp"
         )
         val shared = mods.filterNot { it.path("repository").asText() == "first-person-particle-culling" }
-        assertEquals(50, shared.size)
-        assertEquals(49, shared.count { it.path("repository").asText() != "the-deep-void-the-sleeper" })
-        assertEquals(51, mods.size())
+        assertEquals(51, shared.size)
+        assertEquals(50, shared.count { it.path("repository").asText() != "the-deep-void-the-sleeper" })
+        assertEquals(52, mods.size())
+        val excavation = shared.single { it.path("repository").asText() == "automated-excavation-fuel" }
+        assertEquals("automated_excavation_fuel", excavation.path("modId").asText())
+        assertEquals("automated-excavation-fuel-0.1.0.jar", excavation.path("artifact").asText())
+        assertEquals(listOf("verifyFull", "stageRuntimeJar"), excavation.path("tasks").map { it.asText() })
         assertTrue(shared.any { it.path("modId").asText() == "unsolicited_advice" })
         val classifications = jacksonObjectMapper().readTree(root.resolve("kubejs/config/crafting_policy.json").toFile()).path("namespaces")
         for (mod in mods) {

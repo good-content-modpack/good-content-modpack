@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -121,6 +122,19 @@ class Projections(unittest.TestCase):
         self.assertEqual({'to': 'minecraft:gold_nugget', 'preserve': True}, captured['conversions'][ids[2]])
         self.assertIn('BC_LOOT_POTIONS.WATER', captured['potion_predicate'])
 
+    def test_overworld_chests_filter_food_seeds_not_food_or_special_seeds(self):
+        kitchen = items(self.owners['kaleidoscope_cookery:chest/village_chest']['table'])
+        seeds = {item for item in kitchen if item.endswith(('_seed', '_seeds'))}
+        extra = {'kaleidoscope_cookery:chili_seed', 'seed_nurseries:farmersdelight_rice_seeds'}
+        self.assertTrue(extra <= seeds)
+        keep = (kitchen - seeds) | {'born_in_chaos_v1:seedof_chaos', 'goety:quick_growing_seed',
+                                    'tconstruct:earth_slime_grass_seeds', 'tconstruct:sky_slime_grass_seeds'}
+        captured = json.loads(subprocess.check_output(['node', ROOT / SOURCE / 'filters.js'], cwd=ROOT,
+                                                      input=json.dumps(sorted(seeds | keep)), text=True))
+        self.assertEqual(extra, set(captured['overworld_chest']))
+        self.assertEqual(seeds - extra, set(captured['chest_context']))
+        self.assertFalse((seeds | keep).intersection(captured['all']))
+
     def test_native_guards_and_independent_lootjs_actions(self):
         js = r'''
 const vm = require('node:vm'), fs = require('node:fs')
@@ -221,6 +235,38 @@ class Rewards(unittest.TestCase):
         cls.sites = read(source / 'placements.json')
         cls.owners, files, excluded = load_owners(source)
         rewards.expand_variants(cls.design, cls.owners, files, excluded)
+
+    def test_lootr_shares_stock_not_treasure(self):
+        policy = tomllib.loads((ROOT / 'config/lootr-common.toml').read_text())
+        self.assertFalse(policy['disable'])
+        self.assertTrue(policy['randomise_seed'])
+        for key in ('loot_modid_blacklist', 'dimension_whitelist', 'dimension_blacklist',
+                    'modid_dimension_blacklist', 'modid_dimension_whitelist'):
+            self.assertEqual([], policy[key], key)
+        for key, value in policy.items():
+            if key.startswith(('refresh_', 'decay_')) and not key.endswith('_value'):
+                self.assertFalse(value, key)
+
+        shared = set(policy['loot_table_blacklist'])
+        self.assertEqual(len(shared), len(policy['loot_table_blacklist']))
+        roots = {k for k, v in self.owners.items() if v['kind'] == 'container'}
+        self.assertFalse(shared - roots, shared - roots)
+        common = {k for k in roots if k.startswith(('minecraft:chests/village/', 'kaisyn:village/',
+                  'takesapillage:chests/villager_campsite/', 'takesapillage:chests/pillager_campsite/'))}
+        common.update({SHIP, 'artifacts:chests/campsite_barrel', 'minecraft:chests/ancient_city_ice_box',
+                       'goety:chests/ruined_monastery_barrel', 'bloodmagic:chests/simple_dungeon/food',
+                       'good_content:expeditions/village_trade'})
+        self.assertFalse(common - shared, common - shared)
+        personal = {k for k in roots if self.owners[k]['reward']['role'] == 'unique'}
+        personal.update({'minecraft:chests/simple_dungeon', 'minecraft:chests/shipwreck_treasure',
+                         'twilightforest:chests/darktower_boss', 'twilightforest:chests/stronghold_boss',
+                         'kaisyn:outpost/common/armory', 'bloodmagic:chests/standard_dungeon/enchanting_loot',
+                         # Different roots on opposite halves of the same chest must stay together.
+                         'bloodmagic:chests/mines/decent_loot', 'bloodmagic:chests/mines/food_loot',
+                         'bloodmagic:chests/mines/mine_key_loot', 'minecraft:chests/pillager_outpost',
+                         'takesapillage:chests/bastille/center', 'the_deep_void:chests/void_chest_treasure',
+                         'good_content:expeditions/void_workshop', 'good_content:expeditions/penitentiary'})
+        self.assertFalse(personal - (roots - shared), personal - (roots - shared))
 
     def test_field_tools_are_single_assembled_finds_at_land_sites(self):
         axe, pick, knife = 'tconstruct:hand_axe', 'tconstruct:pickaxe', 'additionalweaponry:butcher_knife'
@@ -490,6 +536,32 @@ console.log(JSON.stringify(Object.fromEntries(Object.entries(rules).map(([id,g])
             placements.patch(base, {'changes': spec['changes'] * 2})
         self.assertEqual(spec['changes'], self.sites[tower + '_overgrown']['changes'])
         self.assertEqual(1, len(spec['changes']))
+
+    def test_fixed_food_seed_removal_preserves_other_slots_and_tower_redirect(self):
+        for name, barrels, removed in [('clown_caravan', 1, 14), ('lookout_tower', 8, 104)]:
+            key = 'born_in_chaos_v1:' + name
+            spec = self.sites[key]
+            data = gzip.decompress((ROOT / placements.DATA / placements.template_path(key)).read_bytes())
+            original = placements.patch(data, spec, reverse=True)
+            self.assertEqual(spec['sha256'], placements.digest(original))
+            self.assertEqual(data, placements.patch(original, spec))
+            expected = placements.NbtReader(original).root()
+            total = changed = 0
+            for block in expected['blocks']:
+                tag = block.get('nbt', {})
+                if 'Items' in tag:
+                    before = tag['Items']
+                    tag['Items'] = [s for s in before if not s['id'].endswith('_seeds')]
+                    changed += before != tag['Items']
+                    total += sum(s['Count'] for s in before if s not in tag['Items'])
+                if name == 'lookout_tower' and block['pos'] == [4, 34, 5]:
+                    tag['LootTable'] = 'good_content:expeditions/lookout'
+            self.assertEqual((barrels, removed), (changed, total))
+            self.assertEqual(expected, placements.NbtReader(data).root())
+            wrong = deepcopy(spec)
+            wrong['remove_barrel_seeds'][0]['seeds']['minecraft:pumpkin_seeds'][0][1] += 1
+            with self.assertRaisesRegex(ValueError, 'barrel contents drift'):
+                placements.patch(original, wrong)
 
     def test_repeated_ingredient_progress(self):
         for item, (goal, _) in expeditions.CASES.items():

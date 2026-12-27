@@ -8,6 +8,10 @@ const root = path.join(__dirname, '..')
 const rules = []
 const builder = matches => ({
   removeLoot: id => rules.push({ id, matches }),
+  anyDimension(dimension) {
+    assert.equal(dimension, 'minecraft:overworld')
+    return this
+  },
   apply: () => {}, // separate potion delivery predicate
 })
 vm.runInNewContext(fs.readFileSync(path.join(root, 'kubejs/server_scripts/policy/global_loot_progression.js'), 'utf8'), {

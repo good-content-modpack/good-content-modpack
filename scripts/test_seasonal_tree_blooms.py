@@ -111,12 +111,20 @@ class SeasonalTreeBlooms(unittest.TestCase):
         self.assertEqual(self.species['dynamictrees:spruce']['habit'], 'UNCHANGED')
         for species in ('dynamictrees:spruce', 'dtfruitsdelight:fig'):
             self.assertEqual(self.species[species]['bloomVisual'], 'none')
-        orchard = ['dynamictrees:apple_oak'] + ['dtfruitsdelight:' + n for n in
-                    ('hawberry', 'pear', 'peach', 'kiwi', 'orange', 'persimmon', 'bayberry')]
-        self.assertEqual(len({self.visuals['visuals'][self.species[s]['bloomVisual']] for s in orchard}), len(orchard))
+        orchard = ['dynamictrees:apple_oak'] + [s for s in self.species if s.startswith('dtfruitsdelight:')]
+        self.assertEqual(len(orchard), 13)
+        for s in orchard:
+            with self.subTest(species=s):
+                p = self.species[s]
+                self.assertEqual(p['habit'], 'UNCHANGED')
+                self.assertEqual(p['bloomVisual'], 'none')
+                for key in ('leafOutStart', 'leafOutDuration', 'shedStart', 'shedEnd', 'bloomStart', 'bloomEnd'):
+                    self.assertEqual(p[key], 0, key)
+        for s in ('dynamictrees:oak', 'dynamictrees:birch'):
+            self.assertEqual(self.species[s]['habit'], 'TEMPERATE')
         for s in ('spices_and_seasoning:clove', 'spices_and_seasoning:cinnamon', 'dynamictrees:mangrove'):
             self.assertEqual(self.species[s]['habit'], 'EVERGREEN')
-        for s in ('dtmidgard:red_maple', 'dtmidgard:aspen', 'dtfruitsdelight:peach'):
+        for s in ('dtmidgard:red_maple', 'dtmidgard:aspen'):
             self.assertLess(self.species[s]['bloomStart'], self.species[s]['leafOutStart'])
 
 

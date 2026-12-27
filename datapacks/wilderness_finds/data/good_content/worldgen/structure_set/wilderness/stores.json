@@ -1,0 +1,26 @@
+{
+  "structures": [
+    {
+      "structure": "good_content:wilderness/supplies",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:wilderness/prospector",
+      "weight": 4
+    },
+    {
+      "structure": "good_content:wilderness/forager",
+      "weight": 4
+    },
+    {
+      "structure": "good_content:wilderness/apiary",
+      "weight": 4
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "salt": 8325172,
+    "spacing": 10,
+    "separation": 2
+  }
+}

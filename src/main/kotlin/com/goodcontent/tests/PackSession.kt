@@ -131,6 +131,11 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private val displayNumber = freePort() - 6000
     private val displayAddress = "127.0.0.1:$displayNumber"
     private val authority = fixture.resolve("Xauthority")
+    private val clientMain = System.getenv("BC_TEST_CLIENT_MAIN")?.let(Path::of)
+        ?: Path.of(System.getProperty("user.home"), ".cache/bc/client-launcher")
+    private val displayEnvironment = mapOf("DISPLAY" to displayAddress, "XAUTHORITY" to authority.toString(),
+        "LIBGL_ALWAYS_SOFTWARE" to "1", "MESA_GL_VERSION_OVERRIDE" to "4.6", "MESA_GLSL_VERSION_OVERRIDE" to "460",
+        "ALSOFT_DRIVERS" to "null")
     private val startupTimeout = Duration.ofMinutes(20)
     private val responseTimeout = Duration.ofSeconds(60)
 
@@ -231,16 +236,21 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         // TCP + an explicit cookie avoids X11 sockets/lock files in /tmp.
         val resolution = "1280x720"
         display = ManagedProcess("display", listOf("Xvfb", ":$displayNumber", "-screen", "0", "${resolution}x24",
-            "-nolisten", "unix", "-listen", "tcp", "-nolock", "-auth", authority.toString()), fixture,
+            "-nolisten", "unix", "-listen", "tcp", "-nolock", "-noreset", "-auth", authority.toString()), fixture,
             evidence.directory.resolve("display.log"))
         Thread.sleep(1000)
         check(display!!.alive) { "Xvfb failed; see display.log" }
+        // Warm Mesa on this display before Forge starts its short game-window timer.
+        // On a cold launcher cache PortableMC still has to download GLFW first.
+        if (Files.isRegularFile(clientMain.resolve("libraries/org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1-natives-linux.jar"))) {
+            Commands.run(listOf("python3", root.resolve("scripts/lineage_checks/display.py").toString(), clientMain.toString()),
+                fixture, evidence.directory.resolve("display-preflight.log"), displayEnvironment, Duration.ofSeconds(90))
+        }
         client = launchClient(clientRoot, username, clientLog, resolution)
         evidence.event("client_started", launchIdentity(client!!) + mapOf("username" to username))
     }
 
     private fun launchClient(clientRoot: Path, username: String, clientLog: Path, resolution: String): ManagedProcess {
-        val main = System.getenv("BC_TEST_CLIENT_MAIN") ?: Path.of(System.getProperty("user.home"), ".cache/bc/client-launcher").toString()
         val manifest = jacksonObjectMapper().readTree(fixture.resolve("client-manifest.json").toFile())
         val mc = manifest.path("minecraft").path("version").asText()
         val loader = manifest.path("minecraft").path("modLoaders").single { it.path("primary").asBoolean() }.path("id").asText()
@@ -253,11 +263,10 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             (if (heat != null) " -Dbc.heat.fixture=true" else "")
         val launcher = listOf("pipx", "run", "--spec", "portablemc==4.4.1", "portablemc")
         return ManagedProcess(if (username == "HeatPeer") "heat-peer" else "client", launcher + listOf(
-            "--main-dir", main, "--work-dir", clientRoot.toString(), "--timeout", "120", "start", "--jvm", java.toString(),
+            "--main-dir", clientMain.toString(), "--work-dir", clientRoot.toString(), "--timeout", "120", "start", "--jvm", java.toString(),
             "--jvm-args=$jvm", "--resolution", resolution, "-u", username, "-i", offlineId,
             "-s", "127.0.0.1", "-p", port.toString(), "forge:$mc-${loader.removePrefix("forge-")}"), clientRoot, clientLog,
-            mapOf("DISPLAY" to displayAddress, "XAUTHORITY" to authority.toString(), "LIBGL_ALWAYS_SOFTWARE" to "1",
-                "MESA_GL_VERSION_OVERRIDE" to "4.6", "MESA_GLSL_VERSION_OVERRIDE" to "460", "ALSOFT_DRIVERS" to "null"))
+            displayEnvironment)
     }
 
     override fun awaitClientJoined() {

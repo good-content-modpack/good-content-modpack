@@ -203,4 +203,9 @@ LootJS.modifiers(function (event) {
     for (var j = 0; j < BC_CHEST_LOOT_REMOVE_SEEDS.length; j++) {
         if (bcLootItemExists(BC_CHEST_LOOT_REMOVE_SEEDS[j])) chestLoot.removeLoot(BC_CHEST_LOOT_REMOVE_SEEDS[j])
     }
+
+    // Village kitchens also roll chili and rice. Don't touch produce, harvests or nursery loot.
+    var overworldChests = event.addLootTypeModifier(BC_LOOT_CHEST_TYPE).anyDimension('minecraft:overworld')
+    if (bcLootItemExists('kaleidoscope_cookery:chili_seed')) overworldChests.removeLoot('kaleidoscope_cookery:chili_seed')
+    if (bcLootItemExists('seed_nurseries:farmersdelight_rice_seeds')) overworldChests.removeLoot('seed_nurseries:farmersdelight_rice_seeds')
 })

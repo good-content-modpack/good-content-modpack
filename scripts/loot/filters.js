@@ -4,8 +4,14 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const ids = JSON.parse(fs.readFileSync(0, 'utf8'))
 const known = new Set(ids)
-const policies = { all: [], chest_context: [], conversions: {}, predicates: [] }
+const policies = { all: [], chest_context: [], overworld_chest: [], conversions: {}, predicates: [] }
 const capture = scope => ({
+  anyDimension(...dims) {
+    if (scope !== 'chest_context' || dims.length !== 1 || dims[0] !== 'minecraft:overworld') {
+      throw new Error('Review new dimension filter: ' + scope + ' ' + dims)
+    }
+    return capture('overworld_chest')
+  },
   removeLoot(id) { policies[scope].push(id) },
   replaceLoot(from, to, preserve) { policies.conversions[from] = {to, preserve} },
   apply(predicate) { policies.predicates.push(String(predicate)) }

@@ -1,0 +1,19 @@
+{
+  "replace": false,
+  "values": [
+    "midgard:aspen_forest",
+    "midgard:autumnal_aspen_forest",
+    "midgard:autumnal_maple_forest",
+    "midgard:boreal_forest",
+    "midgard:forest_edge",
+    "midgard:maple_forest",
+    "midgard:monsoon_forest",
+    "midgard:pine_forest",
+    "midgard:riverbank",
+    "midgard:sparse_aspen_forest",
+    "midgard:sparse_autumnal_aspen_forest",
+    "midgard:sparse_pine_forest",
+    "midgard:steppe",
+    "midgard:xeric_shrubland"
+  ]
+}

@@ -78,7 +78,7 @@ def attach_filters(report):
                             input=encode(sorted(known)), text=True, stdout=subprocess.PIPE, check=True)
     filters = report['filters'] = json.loads(result.stdout)
     index = report['filter_targets'] = {}
-    for scope in ('all', 'chest_context'):
+    for scope in ('all', 'chest_context', 'overworld_chest'):
         for item in filters[scope]:
             index.setdefault(item, {})[scope] = 'remove'
     for item, rule in filters['conversions'].items():

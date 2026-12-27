@@ -67,6 +67,18 @@ public final class Peer {
                 yield mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND,
                     new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false)).name();
             }
+            case "loot-slots", "take-loot" -> {
+                if (!(player.containerMenu instanceof ChestMenu menu)) yield "closed";
+                int occupied = 0;
+                for (int slot = 0; slot < menu.getRowCount() * 9; ++slot) {
+                    if (!menu.getSlot(slot).hasItem()) continue;
+                    ++occupied;
+                    if (args[1].equals("take-loot")) {
+                        mc.gameMode.handleInventoryMouseClick(menu.containerId, slot, 0, ClickType.QUICK_MOVE, player);
+                    }
+                }
+                yield Integer.toString(occupied);
+            }
             case "count" -> {
                 if (!(player.containerMenu instanceof ChestMenu menu)) yield "closed";
                 var stack = menu.getSlot(0).getItem();
