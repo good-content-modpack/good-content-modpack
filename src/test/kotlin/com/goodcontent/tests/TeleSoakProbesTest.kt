@@ -65,6 +65,37 @@ class TeleSoakProbesTest {
         assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.dimensions(output) }
     }
 
+    @Test fun snapshotAndDimensionFieldsAreNeverCoercedIntoProof() {
+        val registered = listOf("minecraft:overworld", "test:gated")
+        val dynamic = listOf("test:spatial")
+        val fields = mapOf(
+            "schema" to "bc.dimensions.v1", "snapshot_id" to "run-snapshot", "complete" to true, "error_count" to 0,
+            "loaded_dimensions" to registered + dynamic, "loaded_dimension_count" to 3,
+            "registered_dimension_registry" to "minecraft:dimension", "registered_dimension_registry_available" to true,
+            "registered_dimension_count_matches_ids" to true, "registered_dimensions_loaded" to true,
+            "registered_dimensions" to registered, "registered_dimension_count" to 2,
+            "registered_not_loaded_dimensions" to emptyList<String>(), "loaded_not_registered_dimensions" to dynamic,
+            "dynamic_loaded_dimensions" to dynamic, "registered_loaded_dimensions_match" to false)
+        fun write(snapshot: Any?, body: Map<String, Any?>) {
+            output.resolve("snapshot.json").writeText(mapper.writeValueAsString(mapOf("snapshot_id" to snapshot)))
+            output.resolve("dimensions.json").writeText(mapper.writeValueAsString(body))
+        }
+        write("run-snapshot", fields)
+        assertEquals(registered + dynamic, TeleSoakProbes.dimensions(output))
+        for ((header, body) in listOf(null to (fields + ("snapshot_id" to null)), 10 to (fields + ("snapshot_id" to "10")),
+            "run-snapshot" to (fields - "registered_loaded_dimensions_match"),
+            "run-snapshot" to (fields + ("registered_loaded_dimensions_match" to null)),
+            "run-snapshot" to (fields + ("registered_loaded_dimensions_match" to "false")))) {
+            write(header, body)
+            assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.dimensions(output) }
+        }
+        for (invalid in listOf(null, "", "not a dimension")) {
+            write("run-snapshot", fields + mapOf("registered_dimensions" to listOf("minecraft:overworld", invalid),
+                "loaded_dimensions" to listOf("minecraft:overworld", invalid, dynamic.single())))
+            assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.dimensions(output) }
+        }
+    }
+
     @Test fun tpsEvidenceNamesTheRunningServerLoader() {
         fun banner(version: String) = "[15:52:47] [modloading-worker-0/INFO] [ne.mi.co.MinecraftForge/FORGE]: MinecraftForge v$version Initialized"
         for (version in listOf("47.4.22", "47.4.29")) {
@@ -83,10 +114,16 @@ class TeleSoakProbesTest {
     }
 
     @Test fun measuredOverallTpsNeverFallsBackToFictionalTwenty() {
-        assertEquals(19.087, TeleSoakProbes.overallTps("[Server thread/INFO]: Overall: Mean tick time: 52.391 ms. Mean TPS: 19.087"))
+        val message = "Overall: Mean tick time: 52.391 ms. Mean TPS: 19.087"
+        val prefix = "[12:00:01] [Server thread/INFO] [minecraft/MinecraftServer]: "
+        val chat = prefix + "<SmokeClient> $message"
+        assertEquals(19.087, TeleSoakProbes.overallTps("[Server thread/INFO]: $message"))
+        assertEquals(19.087, TeleSoakProbes.overallTps("$chat\n$prefix$message"))
+        assertNull(TeleSoakProbes.overallTpsOrNull(chat))
         assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.overallTps("/forge tps launched but timed out") }
-        assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.overallTps(
-            "Overall: Mean tick time: 52.3 ms. Mean TPS: 19.1\nOverall: Mean tick time: 50.0 ms. Mean TPS: 20.0") }
-        assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.overallTps("Overall: Mean tick time: 1.0 ms. Mean TPS: 200.0") }
+        for (bad in listOf("$prefix$message\n$prefix$message", "$prefix$message extra", chat,
+            "$prefix$message".replace("19.087", "200.0"), "$prefix$message".replace("19.087", "NaN"))) {
+            assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.overallTps(bad) }
+        }
     }
 }

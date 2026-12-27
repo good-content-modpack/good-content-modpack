@@ -45,8 +45,11 @@ ServerEvents.recipes(function (event) {
         }
         visit(data)
         if (JSON.stringify(data).indexOf('"' + old + '"') >= 0) throw new Error('Unexpected Andesite Alloy output: ' + id)
-        recipe.removed = true
-        replacements.set(id, data)
+        var previous = replacements.get(id)
+        if (!previous) previous = { originals: [] }
+        if (previous.originals.indexOf(recipe) < 0) previous.originals.push(recipe)
+        previous.data = data // Keep the last queued definition, but retire originals only after all validation.
+        replacements.set(id, previous)
     }
     // Custom serializers don't all expose ingredients. Prefilter the original
     // JSON before serializing; queued typed recipes don't have JSON yet.
@@ -54,13 +57,21 @@ ServerEvents.recipes(function (event) {
         if (String(recipe.json).indexOf('"' + old + '"') >= 0) rewrite(recipe)
     })
     event.addedRecipes.forEach(rewrite)
-    replacements.forEach(function (data, id) { event.custom(data).id(id) })
 
     // TCon's AlloyRecipe marks matched tank slots as used. A smeltery merges
     // identical fluids, so three slots from this tag require three rock IDs.
+    // Read the complete lining catalogue before changing any original recipe.
+    var melts = []
     bcRefractoryLinings(function (item, fluid) {
-        event.custom({type: 'tconstruct:melting', ingredient: {item: item}, temperature: 600, time: 53,
-            result: {fluid: fluid, amount: 250}}).id('kubejs:refractory/melt/' + item.split(':')[1])
+        melts.push({ item: item, fluid: fluid })
+    })
+    replacements.forEach(function (replacement, id) {
+        replacement.originals.forEach(function (recipe) { recipe.removed = true })
+        event.custom(replacement.data).id(id)
+    })
+    melts.forEach(function (melt) {
+        event.custom({type: 'tconstruct:melting', ingredient: {item: melt.item}, temperature: 600, time: 53,
+            result: {fluid: melt.fluid, amount: 250}}).id('kubejs:refractory/melt/' + melt.item.split(':')[1])
     })
     var lining = {tag: 'kubejs:molten_linings', amount: 250}
     event.custom({type: 'tconstruct:alloy', temperature: 600,

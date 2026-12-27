@@ -38,10 +38,19 @@ fun validateWorldSave(path: Path) {
                         val child = input.readUnsignedByte()
                         if (child == 0) break
                         val name = input.readUTF()
-                        val data = depth == 0 && name == "Data" && child == 10
-                        if (data) hasData = true
-                        if (worldData && name == "Time" && child == 4) hasTime = true
-                        if (worldData && name == "LevelName" && child == 8) hasName = true
+                        val data = depth == 0 && name == "Data"
+                        if (data) {
+                            check(!hasData && child == 10) { "level.dat has duplicate or invalid root Data tag" }
+                            hasData = true
+                        }
+                        if (worldData && name == "Time") {
+                            check(!hasTime && child == 4) { "level.dat has duplicate or invalid Data.Time tag" }
+                            hasTime = true
+                        }
+                        if (worldData && name == "LevelName") {
+                            check(!hasName && child == 8) { "level.dat has duplicate or invalid Data.LevelName tag" }
+                            hasName = true
+                        }
                         payload(child, depth + 1, data)
                     }
                 }

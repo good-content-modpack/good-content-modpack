@@ -3,7 +3,9 @@ package com.goodcontent.tests
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.io.BufferedWriter
 import java.net.ServerSocket
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -96,14 +98,33 @@ object ZipContracts {
     }
 }
 
+private fun createEvidenceDirectory(root: Path, directory: Path) {
+    val base = root.toAbsolutePath().normalize()
+    require(base.toRealPath() == base && Files.isDirectory(base, NOFOLLOW_LINKS)) { "evidence root must be a real directory: $base" }
+    var parent = base
+    for (part in base.relativize(directory.parent)) {
+        parent = parent.resolve(part)
+        try {
+            Files.createDirectory(parent)
+        } catch (_: FileAlreadyExistsException) {
+            require(Files.isDirectory(parent, NOFOLLOW_LINKS)) { "linked or non-directory evidence ancestor: $parent" }
+        }
+    }
+    require(parent.toRealPath() == parent) { "evidence parent redirected: $parent" }
+    // Reusing an old run must never overwrite a previous pass or masquerade as fresh evidence.
+    Files.createDirectory(directory)
+    require(directory.toRealPath() == directory) { "evidence directory redirected: $directory" }
+}
+
 /** Events and a single terminal result; logs/worlds are never pruned by the runner. */
 class SessionEvidence(val root: Path, val runId: String, val tier: String, val pair: CandidatePair,
     val diagnostic: Boolean = false, ownedDirectory: Path? = null,
     private val eventContext: Map<String, Any?> = emptyMap()) {
     private val mapper = jacksonObjectMapper()
-    val directory = (ownedDirectory ?: root.resolve("generated/test-evidence/$runId/$tier${if (diagnostic) "-diagnostic" else ""}"))
+    private val runDirectory = root.resolve("generated/test-evidence/$runId").toAbsolutePath().normalize()
+    val directory = (ownedDirectory ?: runDirectory.resolve("$tier${if (diagnostic) "-diagnostic" else ""}"))
         .toAbsolutePath().normalize().also {
-            require(it.startsWith(root.resolve("generated/test-evidence").toAbsolutePath().normalize())) { "evidence escapes owned tree" }
+            require(it != runDirectory && it.startsWith(runDirectory)) { "evidence must be a new directory under its own run" }
         }
     val fixture = directory.resolve("fixture")
     private val started = Instant.now()
@@ -113,11 +134,10 @@ class SessionEvidence(val root: Path, val runId: String, val tier: String, val p
 
     init {
         require(runId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"))) { "unsafe run ID" }
+        require(tier.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) { "unsafe evidence tier" }
         require(eventContext.keys.none { it in setOf("type", "time") })
-        directory.parent.createDirectories()
-        // Reusing an old run must never overwrite a previous pass or masquerade as fresh evidence.
-        Files.createDirectory(directory)
-        fixture.createDirectories()
+        createEvidenceDirectory(root, directory)
+        Files.createDirectory(fixture)
         event("session_started", mapOf("tier" to tier, "candidates" to pair.document()))
         summary("running", null)
     }
@@ -176,8 +196,9 @@ class ManagedProcess(
             .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
         builder.environment().putAll(environment)
         process = builder.start()
-        input = process.outputStream.bufferedWriter()
-        tracker = ProcessTracker(process.toHandle())
+        val (writer, owner) = initialiseStartedProcess(process) { it.outputStream.bufferedWriter() }
+        input = writer
+        tracker = owner
     }
 
     val alive: Boolean get() = process.isAlive

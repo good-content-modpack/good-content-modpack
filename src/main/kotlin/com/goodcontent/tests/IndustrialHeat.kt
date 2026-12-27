@@ -62,10 +62,8 @@ internal object HeatContract {
         val (minimum, labels) = cases.getValue(id)
         require(row.path("status").asText() == "passed" && !row.has("error")) { "$id: ${row.path("error")}" }
         val samples = row.path("samples")
-        val elapsed = row.path("end").asLong() - row.path("start").asLong()
-        require(row.path("start").isIntegralNumber && row.path("end").isIntegralNumber && elapsed >= minimum &&
-            samples.isArray && samples.all { it.path("tick").isIntegralNumber && it.path("tick").asLong() in 0..elapsed && it.size() > 2 } &&
-            samples.last().path("tick").asLong() == elapsed &&
+        val ticks = HeatReceipt.verifyTicks(row, minimum)
+        require(samples.all { it.isObject && it.size() > 2 } &&
             samples.map { it.path("label").asText() }.toSet() == labels.split(' ').toSet()) { "$id missing control or tick evidence" }
         // Recheck the highest-risk ledgers from the raw measurements, independent of the fixture's verdict.
         when (id) {
@@ -106,12 +104,8 @@ internal object HeatContract {
                 verifyState(samples[1].path("state"))
                 require(samples[2].path("resident").isBoolean && !samples[2].path("resident").asBoolean())
             }
-            val before = samples[samples.size()-2]
-            val after = samples.last()
-            require(before.measure("source") == 280.0 && before.measure("sink") == 100.0 &&
-                after.measure("source") < 280 && after.measure("sink") > 100 &&
-                kotlin.math.abs(after.measure("source") + after.measure("pipe") + after.measure("sink") - 480.0) < .02)
-            verifyState(after.path("state"))
+            HeatReceipt.verifyPersistence(id, samples, ticks)
+            verifyState(samples.last().path("state"))
         }
     }
 }
@@ -181,14 +175,12 @@ internal class HeatSession(private val evidence: SessionEvidence) {
         server.waitUntil(Duration.ofMinutes(12),"$phase heat report") {
             checkConnection(); Files.isRegularFile(report)
         }
-        val data = mapper.readTree(Files.copy(report,dir.resolve(report.fileName)).toFile())
-        require(data.path("phase").asText() == phase && data.path("seed").asLong() == 424242L)
-        val loaded = data.path("mods")
-        require(HeatContract.mods.all { loaded.path(it).asText().isNotBlank() }) { "missing mods: ${HeatContract.mods.filterNot(loaded::has)}" }
+        val retained = Files.copy(report, dir.resolve(report.fileName))
+        val (data, reportHash) = HeatReceipt.readRetained(retained, mapper)
+        val loaded = HeatReceipt.mods(data, phase, HeatContract.mods)
         if (phase == "qualify") mods = loaded else require(mods == loaded) { "mod roster changed on restart" }
         val rows = data.path("cases")
         HeatContract.verifyRoster(phase, rows)
-        val reportHash = Hashes.sha256(report)
         val projection = serverRoot.resolve("kubejs/config/world_axioms_runtime.json")
         val hearth = Files.isRegularFile(projection) && mapper.readTree(projection.toFile()).path("selected").any {
             it.asText() == "captive_hearth"

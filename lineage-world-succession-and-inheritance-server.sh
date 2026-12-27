@@ -2,6 +2,8 @@
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+# Forge's argument files, mods and world directory are relative to its cwd.
+cd -- "$SCRIPT_DIR"
 STATE_DIR="$SCRIPT_DIR/.lineage"
 LEGACY_STATE_DIR="$SCRIPT_DIR/.prestige"
 CONTROL_DIR="$STATE_DIR/control"
@@ -15,6 +17,9 @@ SUCCESSOR_FILE="$CONTROL_DIR/successor-request-v5.tsv"
 HEALTH_FILE="$CONTROL_DIR/health-result-v5.tsv"
 SHUTDOWN_FILE="$CONTROL_DIR/shutdown-request-v5.tsv"
 ACTIVE_PROCESS_FILE="$CONTROL_DIR/active-successor-process-v2.tsv"
+LAUNCH_INTENT_FILE="$CONTROL_DIR/successor-launch-intent-v1.tsv"
+SOURCE_RUN_FILE="$CONTROL_DIR/source-forge-run-v1.tsv"
+SOURCE_EXIT_FILE="$CONTROL_DIR/source-clean-reset-exit-v1.tsv"
 PERK_DRAFT_FILE="$CONTROL_DIR/perk-draft-v2.tsv"
 PERK_STAGED_FILE="$CONTROL_DIR/staged-perks-v2.tsv"
 PERK_RESET_FILE="$CONTROL_DIR/reset-perks-v2.tsv"
@@ -138,10 +143,11 @@ load_allowed_biomes() {
 atomic_write() {
   local target="$1"; shift
   local partial="${target}.partial"
-  [[ ! -e "$partial" ]] || die "partial contract already exists: $partial"
-  (umask 077; printf '%s\n' "$@" > "$partial")
-  sync -f -- "$partial"
-  mv -T -- "$partial" "$target"
+  [[ ! -e "$partial" && ! -L "$partial" ]] || die "partial contract already exists: $partial"
+  # Callers may run in an if/while condition, where Bash ignores errexit.
+  (umask 077; printf '%s\n' "$@" > "$partial") || return 1
+  sync -f -- "$partial" || return 1
+  mv -T -- "$partial" "$target" || return 1
   sync -f -- "$(dirname -- "$target")"
 }
 
@@ -172,10 +178,11 @@ server_property() {
 
 set_server_seed() {
   local seed="$1" properties="$SCRIPT_DIR/server.properties" partial="$CONTROL_DIR/server.properties.partial"
-  rm -f -- "$partial"
+  rm -f -- "$partial" || die "could not prepare level-seed update"
   awk -v seed="$seed" 'BEGIN{found=0} /^level-seed=/{if(found++)exit 40;print "level-seed="seed;next}{print} END{if(!found)print "level-seed="seed}' \
     "$properties" > "$partial" || { rm -f -- "$partial"; die "could not update level-seed"; }
-  mv -T -- "$partial" "$properties"
+  sync -f -- "$partial" && mv -T -- "$partial" "$properties" && sync -f -- "$SCRIPT_DIR" \
+    || die "could not durably publish level-seed"
 }
 
 random_seed() {
@@ -212,7 +219,7 @@ parse_reset() {
 }
 
 parse_reset_perks() {
-  load_contract "$PERK_RESET_FILE" 'BC_PRESTIGE_RESET_PERKS_V2' 9
+  load_contract "${1:-$PERK_RESET_FILE}" 'BC_PRESTIGE_RESET_PERKS_V2' 9
   PERK_LINEAGE="$(contract_value 1 lineage)"
   PERK_BASE_GENERATION="$(contract_value 2 base_generation)"
   PERK_TARGET_GENERATION="$(contract_value 3 target_generation)"
@@ -279,15 +286,16 @@ write_phase() {
     attempt-1-running:attempt-2-prepared|attempt-2-running:attempt-3-prepared|attempt-3-running:attempt-4-prepared|\
     attempt-4-running:attempt-5-prepared|attempt-5-running:attempt-6-prepared|attempt-6-running:attempt-7-prepared|attempt-7-running:attempt-8-prepared|\
     attempt-[1-8]-running:health-verified|health-verified:health-verified|health-verified:lineage-committed) ;;
-    world-staged:rolled-back) ;;
-    attempt-[1-8]-running:rolled-back|attempt-[1-8]-prepared:rolled-back)
+    world-staged:rollback-pending|rollback-pending:rolled-back) ;;
+    attempt-[1-8]-running:rollback-pending|attempt-[1-8]-prepared:rollback-pending)
       [[ "$current" == "attempt-$MAX_ATTEMPTS-running" || "$current" == "attempt-$MAX_ATTEMPTS-prepared" ]] \
         || die "rollback attempted before the final authorized successor attempt" ;;
     *) die "illegal transaction phase transition: ${current:-none} -> $next" ;;
   esac
-  rm -f -- "$PHASE_FILE.partial"
+  rm -f -- "$PHASE_FILE.partial" || die "could not prepare transaction phase: $next"
   atomic_write "$PHASE_FILE" 'BC_PRESTIGE_TRANSACTION_PHASE_V2' \
-    "transaction"$'\t'"$REQUEST_TRANSACTION" "phase"$'\t'"$next"
+    "transaction"$'\t'"$REQUEST_TRANSACTION" "phase"$'\t'"$next" \
+    || die "could not durably publish transaction phase: $next"
   CURRENT_PHASE="$next"
   event INFO "transaction=$REQUEST_TRANSACTION phase=$next"
   if [[ "${PRESTIGE_TEST_INTERRUPT_AT:-}" == "$next" ]]; then
@@ -300,7 +308,7 @@ read_phase() {
   load_contract "$PHASE_FILE" 'BC_PRESTIGE_TRANSACTION_PHASE_V2' 3
   [[ "$(contract_value 1 transaction)" == "$REQUEST_TRANSACTION" ]] || die "transaction phase identity mismatch"
   CURRENT_PHASE="$(contract_value 2 phase)"
-  [[ "$CURRENT_PHASE" =~ ^(request-recorded|world-staged|archive-verified|health-verified|lineage-committed|rolled-back|attempt-[1-8]-(prepared|running))$ ]] \
+  [[ "$CURRENT_PHASE" =~ ^(request-recorded|world-staged|archive-verified|health-verified|lineage-committed|rollback-pending|rolled-back|attempt-[1-8]-(prepared|running))$ ]] \
     || die "unknown transaction phase: $CURRENT_PHASE"
 }
 
@@ -321,15 +329,14 @@ verify_archive_against_world() {
 }
 
 create_verified_archive() {
-  local input="$1" final="$2" partial="${2%.zip}.partial.zip" manifest="$1/lineage-world-succession-and-inheritance-archive-manifest-v1.tsv" digest
+  local input="$1" final="$2" partial="${2%.zip}.partial.zip" manifest="$1/lineage-world-succession-and-inheritance-archive-manifest-v1.tsv"
   [[ ! -L "$input" && ! -L "$ARCHIVE_DIR" ]] || die "unsafe archive path"
   [[ -f "$manifest" && ! -L "$manifest" ]] || generate_archive_manifest "$input/world" "$manifest"
   if [[ -f "$final" ]]; then
     [[ ! -L "$final" ]] || die "published archive is a symlink"
     verify_archive_against_world "$final" "$manifest"
-    chmod 0444 -- "$final"
-    sync -f -- "$final"
-    ensure_archive_checksum "$final"
+    chmod 0444 -- "$final" && sync -f -- "$final" && ensure_archive_checksum "$final" \
+      || die "could not retain verified archive and checksum: $final"
     return
   fi
   [[ ! -e "${final}.sha256" ]] || die "archive checksum evidence exists without its immutable archive"
@@ -341,29 +348,30 @@ create_verified_archive() {
     else
       local rejected
       rejected="$TRANSACTION_ROOT/rejected-archive-partial-$(date +%s%N).zip"
-      mv -T -- "$partial" "$rejected"
-      sync -f -- "$TRANSACTION_ROOT"
+      mv -T -- "$partial" "$rejected" && sync -f -- "$TRANSACTION_ROOT" \
+        || die "could not preserve rejected partial archive"
     fi
   fi
   if [[ ! -f "$partial" ]]; then
     event INFO "transaction=$REQUEST_TRANSACTION creating archive=$partial"
-    (cd -- "$input" && { printf '%s\0' lineage-world-succession-and-inheritance-archive-manifest-v1.tsv; find world -type f -print0; } | xargs -0 zip -q "$partial")
-    sync -f -- "$partial"
+    (cd -- "$input" && { printf '%s\0' lineage-world-succession-and-inheritance-archive-manifest-v1.tsv; find world -type f -print0; } | xargs -0 zip -q "$partial") \
+      || die "could not build source archive: $partial"
+    sync -f -- "$partial" || die "could not sync source archive: $partial"
   fi
   verify_archive_against_world "$partial" "$manifest"
-  chmod 0444 -- "$partial"
-  sync -f -- "$partial"
-  mv -T -- "$partial" "$final"
-  sync -f -- "$ARCHIVE_DIR"
-  digest="$(sha256sum -- "$final" | cut -d' ' -f1)"
-  atomic_write "${final}.sha256" "$digest  $(basename -- "$final")"
-  event INFO "transaction=$REQUEST_TRANSACTION published archive=$final sha256=$digest"
+  chmod 0444 -- "$partial" && sync -f -- "$partial" || die "could not prepare verified archive for publication"
+  mv -T --no-clobber -- "$partial" "$final" || die "could not publish verified archive: $final"
+  [[ ! -e "$partial" && -f "$final" && ! -L "$final" ]] || die "verified archive publication did not install the archive: $final"
+  sync -f -- "$ARCHIVE_DIR" && ensure_archive_checksum "$final" \
+    || die "could not durably publish the archive and its checksum: $final"
+  event INFO "transaction=$REQUEST_TRANSACTION published archive=$final checksum=${final}.sha256"
 }
 
 ensure_archive_checksum() {
   local archive="$1" evidence="${1}.sha256" digest expected
-  digest="$(sha256sum -- "$archive" | cut -d' ' -f1)"
-  if [[ ! -e "$evidence" ]]; then
+  digest="$(sha256sum -- "$archive" | cut -d' ' -f1)" || die "could not hash archive: $archive"
+  [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || die "invalid archive checksum: $archive"
+  if [[ ! -e "$evidence" && ! -L "$evidence" ]]; then
     atomic_write "$evidence" "$digest  $(basename -- "$archive")"
     return
   fi
@@ -374,20 +382,29 @@ ensure_archive_checksum() {
   [[ "${CONTRACT_LINES[0]}" == "$expected" ]] || die "archive checksum evidence does not match the immutable archive"
 }
 
-write_successor_request() {
+successor_request_lines() {
   local attempt="$1" seed="$2"
-  rm -f -- "$SUCCESSOR_FILE.partial"
-  atomic_write "$SUCCESSOR_FILE" 'BC_PRESTIGE_SUCCESSOR_V5' \
+  printf '%s\n' 'BC_PRESTIGE_SUCCESSOR_V5' \
     "lineage"$'\t'"$REQUEST_LINEAGE" "base_generation"$'\t'"$BASE_GENERATION" \
     "target_generation"$'\t'"$TARGET_GENERATION" "transaction"$'\t'"$REQUEST_TRANSACTION" \
     "successor_seed"$'\t'"$seed" "biome_1"$'\t'"$REQUEST_BIOME_1" \
     "biome_2"$'\t'"$REQUEST_BIOME_2" "biome_3"$'\t'"$REQUEST_BIOME_3" "attempt"$'\t'"$attempt"
 }
 
+write_successor_request() {
+  local attempt="$1" seed="$2"; local -a lines
+  rm -f -- "$SUCCESSOR_FILE.partial" || die "could not prepare successor request"
+  mapfile -t lines < <(successor_request_lines "$attempt" "$seed")
+  atomic_write "$SUCCESSOR_FILE" "${lines[@]}" || die "could not durably publish successor request"
+}
+
 health_is_valid() {
   local expected_attempt="$1" expected_seed="$2" actual_biome resolved_biome
-  [[ -f "$HEALTH_FILE" && ! -L "$HEALTH_FILE" ]] || return 1
-  mapfile -t CONTRACT_LINES < "$HEALTH_FILE"
+  local health_file="${3:-$HEALTH_FILE}" perk_file="${4:-$PERK_HEALTH_FILE}" axiom_file="${5:-$AXIOM_HEALTH_FILE}"
+  local request_file="${6:-$SUCCESSOR_FILE}"
+  [[ -f "$request_file" && ! -L "$request_file" ]] && cmp -s -- "$request_file" <(successor_request_lines "$expected_attempt" "$expected_seed") || return 1
+  [[ -f "$health_file" && ! -L "$health_file" ]] || return 1
+  mapfile -t CONTRACT_LINES < "$health_file" || return 1
   [[ "${#CONTRACT_LINES[@]}" -eq 17 && "${CONTRACT_LINES[0]}" == BC_PRESTIGE_HEALTH_V5 ]] || return 1
   [[ "${CONTRACT_LINES[1]}" == "lineage"$'\t'"$REQUEST_LINEAGE" && "${CONTRACT_LINES[2]}" == "base_generation"$'\t'"$BASE_GENERATION" ]] || return 1
   [[ "${CONTRACT_LINES[3]}" == "target_generation"$'\t'"$TARGET_GENERATION" && "${CONTRACT_LINES[4]}" == "transaction"$'\t'"$REQUEST_TRANSACTION" ]] || return 1
@@ -405,10 +422,11 @@ health_is_valid() {
   [[ "$actual_biome" == "$resolved_biome" ]] || return 1
   [[ "${CONTRACT_LINES[12]}" == "attempt"$'\t'"$expected_attempt" && "${CONTRACT_LINES[13]}" == "world"$'\t'"$REQUEST_WORLD" ]] || return 1
   [[ "${CONTRACT_LINES[14]}" == "level_dat"$'\t''true' && "${CONTRACT_LINES[15]}" == "fresh_players"$'\t''true' && "${CONTRACT_LINES[16]}" == "status"$'\t''healthy' ]] || return 1
-  [[ -f "$SCRIPT_DIR/$REQUEST_WORLD/level.dat" ]] || return 1
+  [[ -d "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" && -s "$ACTIVE_WORLD/level.dat" && -f "$ACTIVE_WORLD/level.dat" \
+     && ! -L "$ACTIVE_WORLD/level.dat" ]] || return 1
 
-  [[ -f "$PERK_HEALTH_FILE" && ! -L "$PERK_HEALTH_FILE" ]] || return 1
-  mapfile -t CONTRACT_LINES < "$PERK_HEALTH_FILE"
+  [[ -f "$perk_file" && ! -L "$perk_file" ]] || return 1
+  mapfile -t CONTRACT_LINES < "$perk_file" || return 1
   [[ "${#CONTRACT_LINES[@]}" -eq 10 && "${CONTRACT_LINES[0]}" == BC_PRESTIGE_PERK_HEALTH_V3 ]] || return 1
   [[ "${CONTRACT_LINES[1]}" == "lineage"$'\t'"$REQUEST_LINEAGE" && "${CONTRACT_LINES[2]}" == "base_generation"$'\t'"$BASE_GENERATION" ]] || return 1
   [[ "${CONTRACT_LINES[3]}" == "target_generation"$'\t'"$TARGET_GENERATION" && "${CONTRACT_LINES[4]}" == "transaction"$'\t'"$REQUEST_TRANSACTION" ]] || return 1
@@ -417,13 +435,39 @@ health_is_valid() {
   [[ "${CONTRACT_LINES[7]}" =~ ^spawn_x$'\t'-?[0-9]+$ \
       && "${CONTRACT_LINES[8]}" =~ ^spawn_y$'\t'-?[0-9]+$ \
       && "${CONTRACT_LINES[9]}" =~ ^spawn_z$'\t'-?[0-9]+$ ]] || return 1
-  verify_successor_axioms
+  verify_successor_axioms "$axiom_file"
+}
+
+health_binding() {
+  local path hash
+  for path in "$@"; do
+    [[ -f "$path" && ! -L "$path" ]] || return 1
+    hash="$(sha256sum < "$path")" || return 1
+    printf '%s\n' "${hash%% *}"
+  done
+}
+
+retain_success_evidence() {
+  local source="$1" target="$2" temp
+  [[ -f "$source" && ! -L "$source" ]] || die "unsafe success evidence: $source"
+  if [[ -e "$target" || -L "$target" ]]; then
+    [[ -f "$target" && ! -L "$target" ]] && cmp -s -- "$source" "$target" \
+      || die "retained success evidence changed: $target"
+    return
+  fi
+  temp="$(mktemp "$TRANSACTION_ROOT/.success-evidence.XXXXXXXX")" || die "cannot reserve success evidence"
+  if ! cp -- "$source" "$temp" || ! sync -f -- "$temp" || ! mv -T --no-clobber -- "$temp" "$target" \
+    || [[ -e "$temp" ]]; then
+    rm -f -- "$temp"
+    die "could not publish success evidence: $target"
+  fi
 }
 
 request_successor_shutdown() {
   local transaction="$1"
-  rm -f -- "$SHUTDOWN_FILE" "$SHUTDOWN_FILE.partial"
-  atomic_write "$SHUTDOWN_FILE" 'BC_PRESTIGE_SHUTDOWN_V5' "transaction"$'\t'"$transaction"
+  rm -f -- "$SHUTDOWN_FILE" "$SHUTDOWN_FILE.partial" || die "could not prepare successor shutdown request"
+  atomic_write "$SHUTDOWN_FILE" 'BC_PRESTIGE_SHUTDOWN_V5' "transaction"$'\t'"$transaction" \
+    || die "could not durably request successor shutdown; preserving the world"
 }
 
 stop_console_relay() {
@@ -455,16 +499,47 @@ load_process_contract() {
 }
 
 process_contract_is_live() {
-  local path="$1" actual raw rest state
-  [[ -f "$path" && ! -L "$path" ]] || return 1
+  local path="$1" actual raw rest state status
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
+    [[ -z "${WRITER_PID:-}" && ! -e "$LAUNCH_INTENT_FILE" && ! -L "$LAUNCH_INTENT_FILE" \
+       && ! -e "$LAUNCH_INTENT_FILE.partial" && ! -L "$LAUNCH_INTENT_FILE.partial" \
+       && ! -e "$path.partial" && ! -L "$path.partial" ]] \
+      || die "successor writer status unknown: missing active process contract; preserving the world and launch evidence"
+    return 1
+  fi
   load_process_contract "$path"
-  kill -0 "$PROCESS_PID" 2>/dev/null || return 1
-  actual="$(process_start_ticks "$PROCESS_PID" 2>/dev/null || true)"
-  [[ "$actual" == "$PROCESS_START" ]] || return 1
-  raw="$(cat -- "/proc/$PROCESS_PID/stat" 2>/dev/null)" || return 1
+  if [[ -n "${WRITER_PID:-}" ]]; then
+    [[ "$PROCESS_PID:$PROCESS_START:$PROCESS_LINEAGE:$PROCESS_TRANSACTION:$PROCESS_ATTEMPT" == "$WRITER_IDENTITY" ]] \
+      || die "successor writer identity changed; preserving the world and launch evidence"
+  else
+    WRITER_PID="$PROCESS_PID"
+    WRITER_IDENTITY="$PROCESS_PID:$PROCESS_START:$PROCESS_LINEAGE:$PROCESS_TRANSACTION:$PROCESS_ATTEMPT"
+  fi
+  if ! raw="$(cat -- "/proc/$WRITER_PID/stat" 2>/dev/null)"; then
+    # kill -0 from Bash cannot distinguish a missing PID from denied access.
+    # Only ESRCH proves the process is gone when /proc cannot be read.
+    if python3 - "$WRITER_PID" <<'PY'
+import os, sys
+try:
+    os.kill(int(sys.argv[1]), 0)
+except ProcessLookupError:
+    sys.exit(1)
+except OSError:
+    sys.exit(2)
+PY
+    then
+      status=0
+    else
+      status=$?
+    fi
+    [[ "$status" == 1 ]] && return 1
+    die "successor writer status unknown: cannot read /proc/$WRITER_PID/stat; preserving the world"
+  fi
   rest="${raw##*) }"
-  state="$(awk '{print $1}' <<<"$rest")"
-  [[ "$state" != Z ]]
+  read -r state actual < <(awk 'NF >= 20 { print $1, $20 }' <<<"$rest") \
+    || die "cannot parse successor process identity from /proc/$WRITER_PID/stat"
+  [[ "$actual" =~ ^[1-9][0-9]*$ ]] || die "invalid successor process start time from /proc/$WRITER_PID/stat"
+  [[ "$actual" == "$PROCESS_START" && "$state" != Z && "$state" != X ]]
 }
 
 stop_failed_server() {
@@ -482,17 +557,19 @@ stop_failed_server() {
 }
 
 clear_active_process() {
-  rm -f -- "$ACTIVE_PROCESS_FILE" "$ACTIVE_PROCESS_FILE.partial" "$SHUTDOWN_FILE" "$SHUTDOWN_FILE.partial"
-  sync -f -- "$CONTROL_DIR"
+  rm -f -- "$ACTIVE_PROCESS_FILE" "$ACTIVE_PROCESS_FILE.partial" "$SHUTDOWN_FILE" "$SHUTDOWN_FILE.partial" \
+    || die "could not retire stopped successor process evidence"
+  rm -f -- "$LAUNCH_INTENT_FILE" "$LAUNCH_INTENT_FILE.partial" || die "could not retire successor launch intent"
+  sync -f -- "$CONTROL_DIR" || die "could not sync retired successor launch evidence"
+  WRITER_PID='' WRITER_IDENTITY=''
 }
 
 reconcile_active_process() {
-  [[ -e "$ACTIVE_PROCESS_FILE" ]] || return 0
   if process_contract_is_live "$ACTIVE_PROCESS_FILE"; then
     event WARN "stopping orphaned successor process pid=$PROCESS_PID transaction=$PROCESS_TRANSACTION"
     stop_failed_server
   fi
-  clear_active_process
+  if [[ -n "${WRITER_PID:-}" ]]; then clear_active_process; fi
 }
 
 restart_supervisor() {
@@ -511,7 +588,8 @@ test_interrupt() {
 handle_signal() {
   trap - INT TERM HUP
   stop_console_relay
-  if [[ -f "$ACTIVE_PROCESS_FILE" ]]; then stop_failed_server; clear_active_process; fi
+  stop_failed_server
+  if [[ -n "${WRITER_PID:-}" ]]; then clear_active_process; fi
   exit 130
 }
 trap handle_signal INT TERM HUP
@@ -574,17 +652,26 @@ axiom_cli() {
   python3 "$AXIOM_TOOL" "$command" "$SCRIPT_DIR" "$ACTIVE_WORLD" "$@"
 }
 
+verify_remaining_reset_companion() {
+  local live="$1" frozen="$2"
+  [[ -f "$frozen" && ! -L "$frozen" ]] || die "transaction lacks a regular frozen reset companion: $frozen"
+  if [[ -e "$live" || -L "$live" ]]; then
+    [[ -f "$live" && ! -L "$live" ]] && cmp -s -- "$live" "$frozen" || die "transaction reset companion changed: $live"
+  else
+    [[ "$CURRENT_PHASE" == lineage-committed || "$CURRENT_PHASE" == rolled-back ]] \
+      || die "reset companion missing before terminal cleanup: $live"
+  fi
+}
+
 verify_frozen_axioms() {
-  [[ -f "$AXIOM_RESET_FILE" && ! -L "$AXIOM_RESET_FILE" ]] || die "missing regular committed World Axiom contract"
-  [[ -f "$FROZEN_AXIOMS" && ! -L "$FROZEN_AXIOMS" ]] || die "transaction lacks immutable World Axiom evidence"
-  cmp -s -- "$AXIOM_RESET_FILE" "$FROZEN_AXIOMS" || die "transaction World Axiom snapshot changed"
+  verify_remaining_reset_companion "$AXIOM_RESET_FILE" "$FROZEN_AXIOMS"
   axiom_cli validate "$FROZEN_AXIOMS" || die "frozen World Axiom identity/checksum rejected"
 }
 
 verify_successor_axioms() {
   [[ -f "$ACTIVE_WORLD/$AXIOM_SNAPSHOT_REL" && ! -L "$ACTIVE_WORLD/$AXIOM_SNAPSHOT_REL" ]] || return 1
   cmp -s -- "$ACTIVE_WORLD/$AXIOM_SNAPSHOT_REL" "$FROZEN_AXIOMS" || return 1
-  axiom_cli health
+  axiom_cli health "$@"
 }
 
 retain_axiom_evidence() {
@@ -614,60 +701,151 @@ cleanup_axiom_controls() {
     "$AXIOM_HEALTH_FILE" "$AXIOM_HEALTH_FILE.partial"
 }
 
+require_committed_successor_save() {
+  [[ -d "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" && -s "$ACTIVE_WORLD/level.dat" && -f "$ACTIVE_WORLD/level.dat" \
+     && ! -L "$ACTIVE_WORLD/level.dat" ]] \
+    || die "committed lineage lacks a regular canonical successor level.dat; retaining the staged world and control evidence"
+  [[ -f "$ACTIVE_WORLD/$AXIOM_SNAPSHOT_REL" && ! -L "$ACTIVE_WORLD/$AXIOM_SNAPSHOT_REL" ]] \
+    && cmp -s -- "$ACTIVE_WORLD/$AXIOM_SNAPSHOT_REL" "$FROZEN_AXIOMS" \
+    || die "committed successor World Axiom snapshot is missing or changed; retaining recovery evidence"
+}
+
 cleanup_committed_transaction() {
+  require_committed_successor_save
+  # The promoted process can accept the next reset as soon as this one is
+  # released. Give that writer a new generation-bound exit-proof identity.
+  arm_source_writer
   rm -f -- "$SUCCESSOR_FILE" "$HEALTH_FILE" "$PERK_HEALTH_FILE" "$SHUTDOWN_FILE" \
     "$STAGED_FILE" "$DRAFT_FILE" "$PERK_STAGED_FILE" "$PERK_DRAFT_FILE"
   cleanup_axiom_controls
   if [[ -d "$ARCHIVE_INPUT/world" ]]; then rm -rf -- "$ARCHIVE_INPUT/world"; fi
   sync -f -- "$ARCHIVE_INPUT"
   sync -f -- "$CONTROL_DIR"
-  [[ -d "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" ]] || die "committed lineage lacks canonical successor world"
-  test_interrupt committed-cleanup-before-reset-release
-  rm -f -- "$RESET_FILE" "$RESET_FILE.partial" "$PERK_RESET_FILE" "$PERK_RESET_FILE.partial" \
-    "$AXIOM_RESET_FILE" "$AXIOM_RESET_FILE.partial"
+  release_terminal_reset committed
+}
+
+release_terminal_reset() {
+  local terminal="$1" companion
+  test_interrupt "$terminal-cleanup-before-reset-release"
+  # The primary request is the startup latch until every companion unlink is durable.
+  for companion in "$RESET_FILE.partial" "$PERK_RESET_FILE" "$PERK_RESET_FILE.partial" \
+    "$AXIOM_RESET_FILE" "$AXIOM_RESET_FILE.partial"; do
+    rm -f -- "$companion"
+    sync -f -- "$CONTROL_DIR"
+    test_interrupt "$terminal-cleanup-after-$(basename -- "$companion")"
+  done
+  rm -f -- "$RESET_FILE"
   sync -f -- "$CONTROL_DIR"
+  test_interrupt "$terminal-cleanup-after-$(basename -- "$RESET_FILE")"
 }
 
 cleanup_rolled_back_transaction() {
+  local expected actual
+  load_contract "$ROLLBACK_FILE" 'BC_PRESTIGE_ROLLBACK_INTENT_V1' 3
+  [[ "$(contract_value 1 transaction)" == "$REQUEST_TRANSACTION" ]] || die "rollback intent transaction mismatch during cleanup"
+  expected="$(contract_value 2 source_dev_inode)"
+  actual="$(source_world_identity "$ACTIVE_WORLD")" || die "could not validate restored rollback source for cleanup"
+  [[ "$expected" == "$actual" ]] || die "canonical world no longer matches the restored rollback source"
   restore_normal_axioms
   rm -f -- "$SUCCESSOR_FILE" "$HEALTH_FILE" "$PERK_HEALTH_FILE" "$SHUTDOWN_FILE" \
     "$STAGED_FILE" "$DRAFT_FILE" "$PERK_STAGED_FILE" "$PERK_DRAFT_FILE"
   cleanup_axiom_controls
   sync -f -- "$CONTROL_DIR"
-  [[ -d "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" ]] || die "rolled-back transaction lacks the restored canonical world"
-  test_interrupt rolled-back-cleanup-before-reset-release
-  rm -f -- "$RESET_FILE" "$RESET_FILE.partial" "$PERK_RESET_FILE" "$PERK_RESET_FILE.partial" \
-    "$AXIOM_RESET_FILE" "$AXIOM_RESET_FILE.partial"
-  sync -f -- "$CONTROL_DIR"
+  release_terminal_reset rolled-back
 }
 
-rollback_archive_failure() {
-  event ERROR "transaction=$REQUEST_TRANSACTION archive failed before successor launch; restoring source world"
-  stop_failed_server
-  clear_active_process
-  if [[ -d "$ACTIVE_WORLD" ]]; then
-    mv -T -- "$ACTIVE_WORLD" "$TRANSACTION_ROOT/unexpected-world-before-archive-rollback-$(date +%s%N)"
+validate_world_binding() {
+  local binding="$1/data/lineage/reset-binding-v5.tsv"
+  load_contract "$binding" 'BC_PRESTIGE_WORLD_BINDING_V5' 9
+  [[ "$(contract_value 1 lineage)" == "$REQUEST_LINEAGE" \
+      && "$(contract_value 2 base_generation)" == "$BASE_GENERATION" \
+      && "$(contract_value 3 transaction)" == "$REQUEST_TRANSACTION" \
+      && "$(contract_value 4 world)" == "$REQUEST_WORLD" \
+      && "$(contract_value 5 old_seed)" == "$REQUEST_OLD_SEED" \
+      && "$(contract_value 6 biome_1)" == "$REQUEST_BIOME_1" \
+      && "$(contract_value 7 biome_2)" == "$REQUEST_BIOME_2" \
+      && "$(contract_value 8 biome_3)" == "$REQUEST_BIOME_3" ]] \
+    || die "source world binding does not match the committed reset: $1"
+}
+
+source_world_identity() {
+  local world="$1" identity
+  [[ -d "$world" && ! -L "$world" && -f "$world/level.dat" && ! -L "$world/level.dat" ]] \
+    || die "rollback cannot find the regular bound source save at $world"
+  validate_world_binding "$world"
+  identity="$(stat -c '%d:%i' -- "$world")" || die "could not identify rollback source: $world"
+  [[ "$identity" =~ ^[0-9]+:[1-9][0-9]*$ ]] || die "invalid rollback source identity: $world"
+  printf '%s' "$identity"
+}
+
+resume_rollback() {
+  local source="$ARCHIVE_INPUT/world" identity observed properties="$SCRIPT_DIR/server.properties"
+  local partial="$CONTROL_DIR/server.properties.partial"
+  load_contract "$ROLLBACK_FILE" 'BC_PRESTIGE_ROLLBACK_INTENT_V1' 3
+  [[ "$(contract_value 1 transaction)" == "$REQUEST_TRANSACTION" ]] || die "rollback intent transaction mismatch"
+  identity="$(contract_value 2 source_dev_inode)" || die "rollback intent is missing source identity"
+  [[ "$identity" =~ ^[0-9]+:[1-9][0-9]*$ ]] || die "rollback intent source identity is malformed"
+  [[ -f "$TRANSACTION_ROOT/server.properties.before" && ! -L "$TRANSACTION_ROOT/server.properties.before" ]] \
+    || die "rollback cannot find the original server properties"
+  if [[ -e "$source" || -L "$source" ]]; then
+    [[ ! -e "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" ]] \
+      || die "rollback refused: canonical world path is occupied: $ACTIVE_WORLD"
+    observed="$(source_world_identity "$source")" || die "could not validate staged rollback source"
+    [[ "$observed" == "$identity" ]] || die "staged rollback source no longer matches the journal"
+    if [[ "$CURRENT_PHASE" != rollback-pending ]]; then write_phase rollback-pending; fi
+    mv -T --no-clobber -- "$source" "$ACTIVE_WORLD"
+    [[ ! -e "$source" && ! -L "$source" ]] || die "canonical path became occupied during rollback; preserving both worlds"
+    sync -f -- "$SCRIPT_DIR"
+    test_interrupt rollback-world-restored
+  else
+    [[ "$CURRENT_PHASE" == rollback-pending ]] || die "rollback source is absent before a restore was authorized"
   fi
-  cp -- "$TRANSACTION_ROOT/server.properties.before" "$SCRIPT_DIR/server.properties"
-  [[ -d "$ARCHIVE_INPUT/world" && ! -L "$ARCHIVE_INPUT/world" ]] \
-    || die "transaction=$REQUEST_TRANSACTION archive rollback cannot find the staged source world"
-  mv -T -- "$ARCHIVE_INPUT/world" "$ACTIVE_WORLD"
+  observed="$(source_world_identity "$ACTIVE_WORLD")" || die "could not validate restored rollback source"
+  [[ "$observed" == "$identity" ]] || die "canonical world does not match the restored rollback source"
+  rm -f -- "$partial"
+  cp -- "$TRANSACTION_ROOT/server.properties.before" "$partial"
+  sync -f -- "$partial"
+  mv -T -- "$partial" "$properties"
   sync -f -- "$SCRIPT_DIR"
   write_phase rolled-back
   cleanup_rolled_back_transaction
-  event WARN "transaction=$REQUEST_TRANSACTION source world restored after archive failure"
+  event WARN "transaction=$REQUEST_TRANSACTION restored the original source world"
   restart_supervisor "$@"
+}
+
+begin_rollback() {
+  local identity
+  [[ "$CURRENT_PHASE" == world-staged || "$CURRENT_PHASE" == "attempt-$MAX_ATTEMPTS-prepared" \
+     || "$CURRENT_PHASE" == "attempt-$MAX_ATTEMPTS-running" ]] || die "rollback is not authorized in $CURRENT_PHASE"
+  [[ ! -e "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" ]] \
+    || die "transaction=$REQUEST_TRANSACTION rollback refused: canonical world path is occupied: $ACTIVE_WORLD"
+  identity="$(source_world_identity "$ARCHIVE_INPUT/world")" || die "could not validate staged rollback source"
+  atomic_write "$ROLLBACK_FILE" 'BC_PRESTIGE_ROLLBACK_INTENT_V1' "transaction"$'\t'"$REQUEST_TRANSACTION" \
+    "source_dev_inode"$'\t'"$identity" || die "could not durably record rollback intent"
+  resume_rollback "$@"
+}
+
+rollback_archive_failure() {
+  [[ "$CURRENT_PHASE" == world-staged ]] \
+    || die "transaction=$REQUEST_TRANSACTION archive verification failed in $CURRENT_PHASE; preserving both worlds for recovery"
+  begin_rollback "$@"
 }
 
 require_uninhabited_candidate() {
   local world="$1" directory evidence
-  [[ -d "$world" ]] || return 0
+  [[ -e "$world" || -L "$world" ]] || return 0
+  [[ -d "$world" && ! -L "$world" && -f "$world/$AXIOM_SNAPSHOT_REL" && ! -L "$world/$AXIOM_SNAPSHOT_REL" ]] \
+    && cmp -s -- "$world/$AXIOM_SNAPSHOT_REL" "$FROZEN_AXIOMS" \
+    || die "canonical path is not bound to the current successor transaction; preserving it"
   evidence="$world/data/lineage/successor-candidate-inhabited-v1.tsv"
   [[ ! -e "$evidence" && ! -L "$evidence" ]] \
     || die "successor candidate has a login marker ($evidence); refusing seed rotation or rollback"
   for directory in playerdata stats advancements; do
-    [[ -d "$world/$directory" ]] || continue
-    evidence="$(find "$world/$directory" -mindepth 1 -maxdepth 1 -type f -print -quit)"
+    [[ -e "$world/$directory" || -L "$world/$directory" ]] || continue
+    [[ -d "$world/$directory" && ! -L "$world/$directory" ]] \
+      || die "successor candidate has unexpected player state path: $world/$directory"
+    evidence="$(find "$world/$directory" -mindepth 1 -maxdepth 1 -print -quit)" \
+      || die "could not inspect successor player state: $world/$directory"
     [[ -z "$evidence" ]] || die "successor candidate has player evidence ($evidence); refusing seed rotation or rollback"
   done
 }
@@ -675,38 +853,68 @@ require_uninhabited_candidate() {
 run_successor_attempt() {
   local attempt="$1" seed="$2"; shift 2
   rm -f -- "$HEALTH_FILE" "$HEALTH_FILE.partial" "$PERK_HEALTH_FILE" "$PERK_HEALTH_FILE.partial" \
-    "$SHUTDOWN_FILE" "$SHUTDOWN_FILE.partial" "$AXIOM_HEALTH_FILE" "$AXIOM_HEALTH_FILE.partial"
-  write_successor_request "$attempt" "$seed"; set_server_seed "$seed"
+    "$SHUTDOWN_FILE" "$SHUTDOWN_FILE.partial" "$AXIOM_HEALTH_FILE" "$AXIOM_HEALTH_FILE.partial" \
+    || die "could not clear previous successor health evidence"
+  write_successor_request "$attempt" "$seed"
+  set_server_seed "$seed"
   verify_frozen_axioms
   axiom_cli prepare "$FROZEN_AXIOMS" || die "World Axiom pre-world preparation rejected"
   write_phase "attempt-$attempt-prepared"
   event INFO "transaction=$REQUEST_TRANSACTION launching successor attempt=$attempt/$MAX_ATTEMPTS seed=$seed biomes=$REQUEST_BIOME_1,$REQUEST_BIOME_2,$REQUEST_BIOME_3"
   local fifo="$CONTROL_DIR/successor-console-$REQUEST_TRANSACTION-$attempt.fifo"
-  rm -f -- "$fifo"; mkfifo -m 600 -- "$fifo"; exec 8<>"$fifo"; rm -f -- "$fifo"
-  rm -f -- "$ACTIVE_PROCESS_FILE" "$ACTIVE_PROCESS_FILE.partial"
+  rm -f -- "$fifo" && mkfifo -m 600 -- "$fifo" && exec 8<>"$fifo" && rm -f -- "$fifo" \
+    || die "cannot prepare successor console"
+  [[ ! -e "$ACTIVE_PROCESS_FILE" && ! -L "$ACTIVE_PROCESS_FILE" && ! -e "$LAUNCH_INTENT_FILE" \
+     && ! -L "$LAUNCH_INTENT_FILE" ]] || die "previous successor launch has not been reconciled"
+  atomic_write "$LAUNCH_INTENT_FILE" 'BC_PRESTIGE_SUCCESSOR_LAUNCH_INTENT_V1' \
+    "lineage"$'\t'"$REQUEST_LINEAGE" "transaction"$'\t'"$REQUEST_TRANSACTION" "attempt"$'\t'"$attempt" \
+    || die "could not record successor launch intent"
   (
     child_pid="$BASHPID"
-    child_start="$(process_start_ticks "$child_pid")"
+    child_start="$(process_start_ticks "$child_pid")" || die "cannot determine successor launch identity"
+    [[ "$child_start" =~ ^[1-9][0-9]*$ ]] || die "invalid successor launch identity"
+    # Inherit the supervisor lock until the process contract is durable, even
+    # if the parent supervisor dies while the child is publishing it.
     atomic_write "$ACTIVE_PROCESS_FILE" 'BC_PRESTIGE_ACTIVE_SUCCESSOR_V2' \
       "pid"$'\t'"$child_pid" "start_ticks"$'\t'"$child_start" \
-      "lineage"$'\t'"$REQUEST_LINEAGE" "transaction"$'\t'"$REQUEST_TRANSACTION" "attempt"$'\t'"$attempt"
-    exec "$SCRIPT_DIR/run-forge.sh" "$@"
-  ) <&8 9>&- & SUCCESSOR_PID=$!
+      "lineage"$'\t'"$REQUEST_LINEAGE" "transaction"$'\t'"$REQUEST_TRANSACTION" "attempt"$'\t'"$attempt" \
+      || die "cannot publish successor process contract; Forge was not started"
+    exec "$SCRIPT_DIR/run-forge.sh" "$@" 9>&-
+  ) <&8 & SUCCESSOR_PID=$!
   local handshake_deadline=$((SECONDS+10))
-  while [[ ! -f "$ACTIVE_PROCESS_FILE" ]] && kill -0 "$SUCCESSOR_PID" 2>/dev/null && (( SECONDS < handshake_deadline )); do sleep 1; done
+  while [[ ! -e "$ACTIVE_PROCESS_FILE" && ! -L "$ACTIVE_PROCESS_FILE" ]] \
+    && kill -0 "$SUCCESSOR_PID" 2>/dev/null && (( SECONDS < handshake_deadline )); do sleep 1; done
+  if [[ ! -e "$ACTIVE_PROCESS_FILE" && ! -L "$ACTIVE_PROCESS_FILE" ]]; then
+    # Only the parent can reconcile a failed publication without the contract:
+    # it can wait for its own child rather than infer that a writer is gone.
+    if kill -0 "$SUCCESSOR_PID" 2>/dev/null; then
+      die "successor launch handshake timed out; preserving writer intent and world"
+    fi
+    wait "$SUCCESSOR_PID" 2>/dev/null || true
+    clear_active_process
+    die "successor process contract was not published; transaction retained for recovery"
+  fi
   process_contract_is_live "$ACTIVE_PROCESS_FILE" || { wait "$SUCCESSOR_PID" 2>/dev/null || true; return 1; }
-  [[ "$PROCESS_PID" == "$SUCCESSOR_PID" && "$PROCESS_ATTEMPT" == "$attempt" ]] || die "successor launch handshake identity mismatch"
+  [[ "$PROCESS_PID" == "$SUCCESSOR_PID" && "$PROCESS_LINEAGE" == "$REQUEST_LINEAGE" \
+     && "$PROCESS_TRANSACTION" == "$REQUEST_TRANSACTION" && "$PROCESS_ATTEMPT" == "$attempt" ]] \
+    || die "successor launch handshake identity mismatch"
   write_phase "attempt-$attempt-running"
   # The relay may outlive an intentionally interrupted supervisor. Never let it inherit the
   # advisory-lock descriptor or a recovery supervisor cannot acquire the lock and reconcile it.
   cat <&0 >&8 9>&- & CONSOLE_RELAY_PID=$!
-  local deadline=$((SECONDS+HEALTH_TIMEOUT_SECONDS))
+  local deadline=$((SECONDS+HEALTH_TIMEOUT_SECONDS)) stable binding
+  local runtime="$SCRIPT_DIR/kubejs/config/world_axioms_runtime.json"
   while process_contract_is_live "$ACTIVE_PROCESS_FILE" && (( SECONDS < deadline )); do
     if health_is_valid "$attempt" "$seed"; then
-      local stable=$((SECONDS+HEALTH_STABILITY_SECONDS))
-      while process_contract_is_live "$ACTIVE_PROCESS_FILE" && (( SECONDS < stable )); do sleep 1; done
-      process_contract_is_live "$ACTIVE_PROCESS_FILE" || return 1
-      return 0
+      SUCCESSOR_HEALTH_BINDING="$(health_binding "$SUCCESSOR_FILE" "$HEALTH_FILE" "$PERK_HEALTH_FILE" "$AXIOM_HEALTH_FILE" "$runtime")" || return 1
+      stable=$((SECONDS+HEALTH_STABILITY_SECONDS))
+      while :; do
+        process_contract_is_live "$ACTIVE_PROCESS_FILE" && health_is_valid "$attempt" "$seed" || return 1
+        binding="$(health_binding "$SUCCESSOR_FILE" "$HEALTH_FILE" "$PERK_HEALTH_FILE" "$AXIOM_HEALTH_FILE" "$runtime")" || return 1
+        [[ "$binding" == "$SUCCESSOR_HEALTH_BINDING" ]] || return 1
+        (( SECONDS < stable )) || return 0
+        sleep 1
+      done
     fi
     sleep 1
   done
@@ -714,17 +922,23 @@ run_successor_attempt() {
 }
 
 finalize_success() {
+  local attempt="$1" seed="$2" binding
+  local request="$TRANSACTION_ROOT/successor-request-v5.tsv" health="$TRANSACTION_ROOT/health-result-v5.tsv"
+  local perks="$TRANSACTION_ROOT/perk-health-v3.tsv" axiom="$TRANSACTION_ROOT/world-axiom-health-v1.json"
+  local runtime="$TRANSACTION_ROOT/successful-world-axiom-runtime-v1.json"
+  local live_runtime="$SCRIPT_DIR/kubejs/config/world_axioms_runtime.json"
   verify_frozen_axioms
-  verify_successor_axioms || die "World Axiom health/projection no longer validates before promotion"
-  cp -- "$SUCCESSOR_FILE" "$TRANSACTION_ROOT/successor-request-v5.tsv"
-  cp -- "$HEALTH_FILE" "$TRANSACTION_ROOT/health-result-v5.tsv"
-  cp -- "$PERK_HEALTH_FILE" "$TRANSACTION_ROOT/perk-health-v3.tsv"
-  sync -f -- "$TRANSACTION_ROOT/successor-request-v5.tsv"
-  sync -f -- "$TRANSACTION_ROOT/health-result-v5.tsv"
-  sync -f -- "$TRANSACTION_ROOT/perk-health-v3.tsv"
-  cp -- "$AXIOM_HEALTH_FILE" "$TRANSACTION_ROOT/world-axiom-health-v1.json"
-  sync -f -- "$TRANSACTION_ROOT/world-axiom-health-v1.json"
-  retain_axiom_evidence successful
+  require_committed_successor_save
+  retain_success_evidence "$SUCCESSOR_FILE" "$request"
+  retain_success_evidence "$HEALTH_FILE" "$health"
+  retain_success_evidence "$PERK_HEALTH_FILE" "$perks"
+  retain_success_evidence "$AXIOM_HEALTH_FILE" "$axiom"
+  retain_success_evidence "$AXIOM_HEALTH_FILE" "$TRANSACTION_ROOT/successful-world-axiom-health-v1.json"
+  retain_success_evidence "$live_runtime" "$runtime"
+  binding="$(health_binding "$request" "$health" "$perks" "$axiom" "$runtime")" || die "cannot bind retained health evidence"
+  [[ "$binding" == "$SUCCESSOR_HEALTH_BINDING" ]] || die "retained health differs from the qualified successor evidence"
+  health_is_valid "$attempt" "$seed" "$health" "$perks" "$axiom" "$request" \
+    && cmp -s -- "$runtime" "$live_runtime" || die "retained successor health or active projection no longer validates"
   sync -f -- "$TRANSACTION_ROOT"
   write_phase health-verified
   verify_archive_against_world "$FINAL_ARCHIVE" "$ARCHIVE_INPUT/lineage-world-succession-and-inheritance-archive-manifest-v1.tsv"
@@ -744,33 +958,77 @@ finalize_success() {
   event INFO "transaction=$REQUEST_TRANSACTION committed; successor world is active"
 }
 
-# A failed Forge exit is not proof that pending writes reached disk. Keep
-# the veto across supervisor restarts until the operator verifies recovery.
+arm_source_writer() {
+  local nonce
+  ensure_lineage
+  nonce="$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')" || die "could not identify the source Forge run"
+  [[ "$nonce" =~ ^[a-f0-9]{32}$ ]] || die "invalid source Forge run identity"
+  rm -f -- "$SOURCE_RUN_FILE.partial" "$SOURCE_EXIT_FILE" "$SOURCE_EXIT_FILE.partial" \
+    || die "could not invalidate prior source exit evidence"
+  atomic_write "$SOURCE_RUN_FILE" 'BC_PRESTIGE_SOURCE_FORGE_RUN_V1' "nonce"$'\t'"$nonce" \
+    "lineage"$'\t'"$LINEAGE_ID" "generation"$'\t'"$GENERATION" "world"$'\t'"$ACTIVE_WORLD_NAME" \
+    || die "could not durably arm source Forge exit verification"
+  SOURCE_RUN_NONCE="$nonce"
+}
+
+reset_record_digest() {
+  local path="$1" digest
+  [[ -f "$path" && ! -L "$path" ]] || die "source exit proof requires a regular reset request: $path"
+  digest="$(sha256sum -- "$path" | cut -d' ' -f1)" || die "could not digest the reset request: $path"
+  [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || die "invalid reset request digest: $path"
+  printf '%s' "$digest"
+}
+
+verify_clean_source_exit() {
+  local run="$1" exit_proof="$2" reset="$3" nonce digest
+  [[ -f "$run" && ! -L "$run" && -f "$exit_proof" && ! -L "$exit_proof" ]] \
+    || die "pending reset has no durable clean source Forge exit; preserving the source world"
+  load_contract "$run" 'BC_PRESTIGE_SOURCE_FORGE_RUN_V1' 5
+  nonce="$(contract_value 1 nonce)" || die "invalid source Forge run record"
+  [[ "$nonce" =~ ^[a-f0-9]{32}$ && "$(contract_value 2 lineage)" == "$REQUEST_LINEAGE" \
+     && "$(contract_value 3 generation)" == "$REQUEST_BASE_GENERATION" \
+     && "$(contract_value 4 world)" == "$REQUEST_WORLD" ]] || die "source Forge run does not match pending reset"
+  digest="$(reset_record_digest "$reset")" || die "could not verify the reset bound to the source exit"
+  load_contract "$exit_proof" 'BC_PRESTIGE_CLEAN_SOURCE_EXIT_V1' 3
+  [[ "$(contract_value 1 nonce)" == "$nonce" && "$(contract_value 2 reset_sha256)" == "$digest" ]] \
+    || die "clean source Forge exit does not match the run and exact reset request"
+}
+
+# Only the supervisor that waited for its source process can attest a zero
+# exit. A new supervisor must not infer it from a request left on disk.
 require_clean_reset_exit() {
-  if [[ -e "$RESET_FILE" && "$1" != 0 ]]; then
+  [[ -e "$RESET_FILE" || -L "$RESET_FILE" ]] || return 0
+  if [[ "$1" != 0 ]]; then
     printf '%s\n' "$1" > "$CONTROL_DIR/failed-reset-exit"
     sync -f -- "$CONTROL_DIR/failed-reset-exit"
     die "Forge exited $1 with a pending reset; verify the source world before clearing failed-reset-exit"
   fi
+  local digest
+  [[ "${SOURCE_RUN_NONCE:-}" =~ ^[a-f0-9]{32}$ ]] || die "source Forge exit was not armed"
+  digest="$(reset_record_digest "$RESET_FILE")" || die "could not bind clean source Forge exit to its reset"
+  atomic_write "$SOURCE_EXIT_FILE" 'BC_PRESTIGE_CLEAN_SOURCE_EXIT_V1' "nonce"$'\t'"$SOURCE_RUN_NONCE" \
+    "reset_sha256"$'\t'"$digest" || die "could not durably attest clean source Forge exit"
 }
 
 load_allowed_biomes
 ensure_lineage
 [[ ! -e "$CONTROL_DIR/failed-reset-exit" ]] || die "unclean Forge reset exit; verify the source world before clearing failed-reset-exit"
 reconcile_active_process
-if [[ ! -e "$RESET_FILE" ]]; then
+if [[ ! -e "$RESET_FILE" && ! -L "$RESET_FILE" ]]; then
   ACTIVE_WORLD_NAME="$(server_property level-name)"; validate_world_name "$ACTIVE_WORLD_NAME"
   ACTIVE_WORLD="$SCRIPT_DIR/$ACTIVE_WORLD_NAME"
-  restore_normal_axioms
   INITIAL_SPAWN_ACTIVE="$STATE_DIR/initial-spawn/active-v2.tsv"
   [[ ! -e "$INITIAL_SPAWN_ACTIVE" && ! -L "$INITIAL_SPAWN_ACTIVE" ]] \
     || die "interrupted initial-spawn stage; inspect protected attempts and server.properties backup before manual recovery: $INITIAL_SPAWN_ACTIVE"
   if [[ ! -e "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" ]]; then
     (( GENERATION == 0 )) || die "established-world save is missing; refusing new generation"
     event INFO "generation-zero world missing; letting Forge create it with normal spawn selection"
-  elif [[ ! -d "$ACTIVE_WORLD" || ! -f "$ACTIVE_WORLD/level.dat" ]]; then
+  elif [[ ! -d "$ACTIVE_WORLD" || -L "$ACTIVE_WORLD" || ! -s "$ACTIVE_WORLD/level.dat" \
+      || ! -f "$ACTIVE_WORLD/level.dat" || -L "$ACTIVE_WORLD/level.dat" ]]; then
     die "world name is occupied by a non-world path; refusing generation"
   fi
+  restore_normal_axioms
+  arm_source_writer
   event INFO "launching current world under lifecycle supervision"
   set +e; "$SCRIPT_DIR/run-forge.sh" "$@"; INITIAL_EXIT=$?; set -e
   event INFO "current world Forge process exited code=$INITIAL_EXIT reset_pending=$([[ -e "$RESET_FILE" ]] && printf yes || printf no)"
@@ -778,21 +1036,25 @@ if [[ ! -e "$RESET_FILE" ]]; then
   [[ -e "$RESET_FILE" ]] || exit "$INITIAL_EXIT"
 fi
 parse_reset
-parse_reset_perks
 ACTIVE_WORLD_NAME="$(server_property level-name)"; validate_world_name "$ACTIVE_WORLD_NAME"
 [[ "$ACTIVE_WORLD_NAME" == "$REQUEST_WORLD" ]] || die "reset world does not match level-name"
 ACTIVE_WORLD="$SCRIPT_DIR/$ACTIVE_WORLD_NAME"
 TRANSACTION_ROOT="$TRANSACTION_DIR/$REQUEST_TRANSACTION"
 ARCHIVE_INPUT="$TRANSACTION_ROOT/archive-input"
 PHASE_FILE="$TRANSACTION_ROOT/phase-v2.tsv"
+ROLLBACK_FILE="$TRANSACTION_ROOT/rollback-intent-v1.tsv"
 FROZEN_AXIOMS="$TRANSACTION_ROOT/world-axiom-reset-v1.json"
-[[ -f "$AXIOM_RESET_FILE" && ! -L "$AXIOM_RESET_FILE" ]] || die "new/resumed transaction requires committed World Axiom laws"
-axiom_cli validate "$AXIOM_RESET_FILE" || die "committed World Axiom laws rejected before world staging"
-
-if [[ ! -e "$TRANSACTION_ROOT" ]]; then
+if [[ ! -e "$TRANSACTION_ROOT" && ! -L "$TRANSACTION_ROOT" ]]; then
+  parse_reset_perks
+  [[ -f "$AXIOM_RESET_FILE" && ! -L "$AXIOM_RESET_FILE" ]] || die "new transaction requires committed World Axiom laws"
+  axiom_cli validate "$AXIOM_RESET_FILE" || die "committed World Axiom laws rejected before world staging"
+  verify_clean_source_exit "$SOURCE_RUN_FILE" "$SOURCE_EXIT_FILE" "$RESET_FILE"
   mkdir -p -- "$ARCHIVE_INPUT"
   cp -- "$SCRIPT_DIR/server.properties" "$TRANSACTION_ROOT/server.properties.before"
   cp -- "$RESET_FILE" "$TRANSACTION_ROOT/reset-request-v5.tsv"
+  cp -- "$SOURCE_RUN_FILE" "$SOURCE_EXIT_FILE" "$TRANSACTION_ROOT/"
+  verify_clean_source_exit "$TRANSACTION_ROOT/$(basename -- "$SOURCE_RUN_FILE")" \
+    "$TRANSACTION_ROOT/$(basename -- "$SOURCE_EXIT_FILE")" "$RESET_FILE"
   cp -- "$PERK_RESET_FILE" "$TRANSACTION_ROOT/reset-perks-v2.tsv"
   cp -- "$AXIOM_RESET_FILE" "$FROZEN_AXIOMS"
   cmp -s -- "$AXIOM_RESET_FILE" "$FROZEN_AXIOMS" || die "World Axiom freeze copy differs"
@@ -816,12 +1078,12 @@ else
   [[ -d "$TRANSACTION_ROOT" && ! -L "$TRANSACTION_ROOT" && -d "$ARCHIVE_INPUT" && ! -L "$ARCHIVE_INPUT" ]] \
     || die "existing transaction paths are unsafe"
   [[ -f "$TRANSACTION_ROOT/reset-request-v5.tsv" ]] || die "existing transaction lacks reset evidence"
-  [[ -f "$TRANSACTION_ROOT/reset-perks-v2.tsv" ]] || die "existing transaction lacks committed perk evidence"
   [[ -f "$TRANSACTION_ROOT/lineage-before-v5.tsv" ]] || die "existing transaction lacks lineage evidence"
   cmp -s -- "$RESET_FILE" "$TRANSACTION_ROOT/reset-request-v5.tsv" || die "existing transaction reset identity changed"
-  cmp -s -- "$PERK_RESET_FILE" "$TRANSACTION_ROOT/reset-perks-v2.tsv" || die "existing transaction perk identity changed"
-  verify_frozen_axioms
   read_phase
+  verify_remaining_reset_companion "$PERK_RESET_FILE" "$TRANSACTION_ROOT/reset-perks-v2.tsv"
+  parse_reset_perks "$TRANSACTION_ROOT/reset-perks-v2.tsv"
+  verify_frozen_axioms
 fi
 load_transaction_lineage
 FINAL_ARCHIVE="$ARCHIVE_DIR/${LINEAGE_ID}-p$(printf '%06d' "$TARGET_TOTAL")-${REQUEST_TRANSACTION}.zip"
@@ -835,6 +1097,7 @@ fi
 if [[ "$CURRENT_PHASE" == lineage-committed ]]; then
   ensure_lineage
   (( TOTAL_PRESTIGES == TARGET_TOTAL && GENERATION == TARGET_GENERATION )) || die "committed transaction lineage counters are inconsistent"
+  require_committed_successor_save
   stop_failed_server
   clear_active_process
   verify_archive_against_world "$FINAL_ARCHIVE" "$ARCHIVE_INPUT/lineage-world-succession-and-inheritance-archive-manifest-v1.tsv"
@@ -847,6 +1110,15 @@ if [[ "$CURRENT_PHASE" == lineage-committed ]]; then
   restore_normal_axioms
   cleanup_committed_transaction
   restart_supervisor "$@"
+fi
+
+if [[ "$CURRENT_PHASE" != rolled-back ]]; then
+  if [[ -e "$ROLLBACK_FILE" || -L "$ROLLBACK_FILE" || "$CURRENT_PHASE" == rollback-pending ]]; then
+    if process_contract_is_live "$ACTIVE_PROCESS_FILE"; then die "cannot resume rollback with a live successor writer"; fi
+    resume_rollback "$@"
+  fi
+  [[ ! -e "$ROLLBACK_FILE.partial" && ! -L "$ROLLBACK_FILE.partial" ]] \
+    || die "partial rollback intent exists; retaining both world paths for recovery"
 fi
 
 if [[ "$CURRENT_PHASE" == rolled-back ]]; then
@@ -867,7 +1139,10 @@ if [[ "$CURRENT_PHASE" == health-verified ]]; then
   load_contract "$SUCCESSOR_FILE" 'BC_PRESTIGE_SUCCESSOR_V5' 10
   RECOVER_SEED="$(contract_value 5 successor_seed)"; RECOVER_ATTEMPT="$(contract_value 9 attempt)"
   health_is_valid "$RECOVER_ATTEMPT" "$RECOVER_SEED" || die "persisted health-verified phase no longer validates"
-  finalize_success
+  SUCCESSOR_HEALTH_BINDING="$(health_binding "$TRANSACTION_ROOT/successor-request-v5.tsv" "$TRANSACTION_ROOT/health-result-v5.tsv" \
+    "$TRANSACTION_ROOT/perk-health-v3.tsv" "$TRANSACTION_ROOT/world-axiom-health-v1.json" \
+    "$TRANSACTION_ROOT/successful-world-axiom-runtime-v1.json")" || die "persisted health evidence is unsafe"
+  finalize_success "$RECOVER_ATTEMPT" "$RECOVER_SEED"
   stop_failed_server
   clear_active_process
   restart_supervisor "$@"
@@ -888,28 +1163,24 @@ preflight_reset_capacity() {
   (( available >= required )) || die "insufficient free space for verified archive: need $required bytes, have $available"
 }
 
-if [[ ! -d "$ARCHIVE_INPUT/world" ]]; then
-  [[ -d "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" ]] || die "no canonical or staged old world is available"
-  preflight_reset_capacity "$ACTIVE_WORLD"
-  mv -T -- "$ACTIVE_WORLD" "$ARCHIVE_INPUT/world"; write_phase world-staged
+if [[ "$CURRENT_PHASE" == request-recorded ]]; then
+  verify_clean_source_exit "$TRANSACTION_ROOT/$(basename -- "$SOURCE_RUN_FILE")" \
+    "$TRANSACTION_ROOT/$(basename -- "$SOURCE_EXIT_FILE")" "$RESET_FILE"
+  if [[ ! -e "$ARCHIVE_INPUT/world" && ! -L "$ARCHIVE_INPUT/world" ]]; then
+    preflight_reset_capacity "$ACTIVE_WORLD"
+    validate_world_binding "$ACTIVE_WORLD"
+    mv -T --no-clobber -- "$ACTIVE_WORLD" "$ARCHIVE_INPUT/world"
+    sync -f -- "$SCRIPT_DIR"
+  fi
+  [[ ! -e "$ACTIVE_WORLD" && ! -L "$ACTIVE_WORLD" ]] \
+    || die "canonical path is occupied after staging; refusing to move either world"
+  [[ -d "$ARCHIVE_INPUT/world" && ! -L "$ARCHIVE_INPUT/world" ]] || die "staged source is not a regular directory"
+  validate_world_binding "$ARCHIVE_INPUT/world"
+  write_phase world-staged
 fi
-if [[ "$CURRENT_PHASE" == request-recorded ]]; then write_phase world-staged; fi
-
-
-validate_world_binding() {
-  local binding="$ARCHIVE_INPUT/world/data/lineage/reset-binding-v5.tsv"
-  load_contract "$binding" 'BC_PRESTIGE_WORLD_BINDING_V5' 9
-  [[ "$(contract_value 1 lineage)" == "$REQUEST_LINEAGE" \
-      && "$(contract_value 2 base_generation)" == "$BASE_GENERATION" \
-      && "$(contract_value 3 transaction)" == "$REQUEST_TRANSACTION" \
-      && "$(contract_value 4 world)" == "$REQUEST_WORLD" \
-      && "$(contract_value 5 old_seed)" == "$REQUEST_OLD_SEED" \
-      && "$(contract_value 6 biome_1)" == "$REQUEST_BIOME_1" \
-      && "$(contract_value 7 biome_2)" == "$REQUEST_BIOME_2" \
-      && "$(contract_value 8 biome_3)" == "$REQUEST_BIOME_3" ]] \
-    || die "staged world binding does not match the committed reset"
-}
-validate_world_binding
+[[ -d "$ARCHIVE_INPUT/world" && ! -L "$ARCHIVE_INPUT/world" ]] \
+  || die "staged source is missing after $CURRENT_PHASE; refusing to move the canonical world"
+validate_world_binding "$ARCHIVE_INPUT/world"
 
 if [[ ! -f "$FINAL_ARCHIVE" ]]; then
   [[ "$CURRENT_PHASE" == world-staged ]] || die "published archive is missing after archive verification"
@@ -921,9 +1192,8 @@ else
   if ! (
     [[ -f "$ARCHIVE_INPUT/lineage-world-succession-and-inheritance-archive-manifest-v1.tsv" ]] || generate_archive_manifest "$ARCHIVE_INPUT/world" "$ARCHIVE_INPUT/lineage-world-succession-and-inheritance-archive-manifest-v1.tsv"
     verify_archive_against_world "$FINAL_ARCHIVE" "$ARCHIVE_INPUT/lineage-world-succession-and-inheritance-archive-manifest-v1.tsv"
-    chmod 0444 -- "$FINAL_ARCHIVE"
-    sync -f -- "$FINAL_ARCHIVE"
-    ensure_archive_checksum "$FINAL_ARCHIVE"
+    chmod 0444 -- "$FINAL_ARCHIVE" && sync -f -- "$FINAL_ARCHIVE" && ensure_archive_checksum "$FINAL_ARCHIVE" \
+      || die "could not retain verified archive and checksum: $FINAL_ARCHIVE"
   ); then
     rollback_archive_failure "$@"
   fi
@@ -938,7 +1208,9 @@ if [[ "$CURRENT_PHASE" =~ ^attempt-([1-8])-(prepared|running)$ ]]; then
   retain_axiom_evidence "interrupted-attempt-$interrupted_attempt"
   if [[ "$interrupted_state" == running ]]; then START_ATTEMPT=$((interrupted_attempt+1)); else START_ATTEMPT="$interrupted_attempt"; fi
 fi
-if [[ -d "$ACTIVE_WORLD" ]]; then
+if [[ -e "$ACTIVE_WORLD" || -L "$ACTIVE_WORLD" ]]; then
+  [[ "$CURRENT_PHASE" =~ ^attempt-[1-8]-(prepared|running)$ ]] \
+    || die "canonical path is occupied before any successor attempt; preserving it"
   require_uninhabited_candidate "$ACTIVE_WORLD"
   quarantine="$TRANSACTION_ROOT/interrupted-successor-$(date +%s%N)"; mv -T -- "$ACTIVE_WORLD" "$quarantine"
 fi
@@ -950,7 +1222,7 @@ for ((attempt=START_ATTEMPT; attempt<=MAX_ATTEMPTS; attempt++)); do
   fi
   ATTEMPT_SEED="$(random_seed)"
   if run_successor_attempt "$attempt" "$ATTEMPT_SEED" "$@"; then
-    finalize_success
+    finalize_success "$attempt" "$ATTEMPT_SEED"
     set +e; wait "$SUCCESSOR_PID"; EXIT_CODE=$?; set -e
     require_clean_reset_exit "$EXIT_CODE"
     stop_console_relay; clear_active_process
@@ -962,7 +1234,7 @@ for ((attempt=START_ATTEMPT; attempt<=MAX_ATTEMPTS; attempt++)); do
   if [[ -f "$PERK_HEALTH_FILE" ]]; then cp -- "$PERK_HEALTH_FILE" "$TRANSACTION_ROOT/failed-attempt-$attempt-perk-health-v3.tsv"; fi
   cp -- "$SUCCESSOR_FILE" "$TRANSACTION_ROOT/failed-attempt-$attempt-request-v5.tsv"
   retain_axiom_evidence "failed-attempt-$attempt"
-  stop_failed_server; stop_console_relay
+  stop_failed_server; stop_console_relay; clear_active_process
   retain_axiom_evidence "failed-attempt-$attempt"
   require_uninhabited_candidate "$ACTIVE_WORLD"
 done
@@ -971,11 +1243,5 @@ if [[ -d "$ACTIVE_WORLD" ]]; then
   require_uninhabited_candidate "$ACTIVE_WORLD"
   mv -T -- "$ACTIVE_WORLD" "$TRANSACTION_ROOT/failed-attempt-$MAX_ATTEMPTS"
 fi
-cp -- "$TRANSACTION_ROOT/server.properties.before" "$SCRIPT_DIR/server.properties"
-mv -T -- "$ARCHIVE_INPUT/world" "$ACTIVE_WORLD"
-sync -f -- "$SCRIPT_DIR"
-write_phase rolled-back
-event WARN "transaction=$REQUEST_TRANSACTION restored old world after $MAX_ATTEMPTS failed successor attempts"
-clear_active_process
-cleanup_rolled_back_transaction
-restart_supervisor "$@"
+event WARN "transaction=$REQUEST_TRANSACTION all $MAX_ATTEMPTS successor attempts failed; restoring the staged source"
+begin_rollback "$@"

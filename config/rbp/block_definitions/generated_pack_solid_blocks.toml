@@ -154,7 +154,6 @@ Blocks = [
 	"create:chain_conveyor",
 	"create:chocolate",
 	"create:chute",
-	"create:clipboard",
 	"create:clockwork_bearing",
 	"create:content_observer",
 	"create:contraption_controls",

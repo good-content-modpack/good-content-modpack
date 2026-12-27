@@ -350,21 +350,59 @@ def write_pack(world, files, build):
         fsync(work)
 
 
-def preset(root, build):
+def generator_property(raw):
+    """Locate level-type in the unambiguous subset of Java Properties syntax.
+
+    Java recognizes CR/LF line endings and only space, tab, and form feed as
+    separator whitespace. Reject escaped keys or continuations before editing:
+    otherwise a seemingly unrelated physical line can change the effective key.
+    """
+    fields = re.split(rb'(\r\n|\r|\n)', raw)
+    lines = []
+    entry = None
+    whitespace = b' \t\f'
+    for offset in range(0, len(fields), 2):
+        body = fields[offset]
+        ending = fields[offset + 1] if offset + 1 < len(fields) else b''
+        if not body and not ending:
+            continue
+        index = len(lines)
+        lines.append((body, ending))
+        visible = body.lstrip(whitespace)
+        if not visible or visible.startswith((b'#', b'!')):
+            continue
+        slashes = len(visible) - len(visible.rstrip(b'\\'))
+        require(slashes % 2 == 0, 'Continued server.properties entry is not supported for generator projection')
+        sep = re.search(rb'[ \t\f=:]', visible)
+        key = visible if sep is None else visible[:sep.start()]
+        require(b'\\' not in key, 'Escaped server.properties keys are not supported for generator projection')
+        if key != b'level-type':
+            continue
+        require(entry is None, 'Duplicate level-type property')
+        value = visible[len(key):].lstrip(whitespace)
+        if value.startswith((b'=', b':')):
+            value = value[1:].lstrip(whitespace)
+        entry = (index, value)
+    return lines, entry
+
+
+def desired_preset(build):
     large = build is not None and 'shaped_horizon' in build['selected'] and config('shaped_horizon', build['configuration'].get('shaped_horizon', {}))['preset'] == 'large_biomes'
-    path = root / 'server.properties'
-    raw = read(path, 1048576)
-    lines = raw.splitlines(keepends=True)
-    matching = [i for i, line in enumerate(lines) if re.match(rb'\s*level-type\s*[=:]', line)]
-    require(len(matching) <= 1, 'Duplicate level-type property')
-    replacement = b'level-type=' + (b'minecraft:large_biomes' if large else b'minecraft:normal') + b'\n'
-    if matching:
-        lines[matching[0]] = replacement
+    return b'minecraft:large_biomes' if large else b'minecraft:normal'
+
+
+def preset(root, build):
+    lines, entry = generator_property(read(root / 'server.properties', 1048576))
+    replacement = b'level-type=' + desired_preset(build)
+    if entry is not None:
+        index, _ = entry
+        lines[index] = (replacement, lines[index][1])
     else:
-        if lines and not lines[-1].endswith((b'\n', b'\r')):
-            lines[-1] += b'\n'
-        lines.append(replacement)
-    return b''.join(lines)
+        ending = next((suffix for _, suffix in lines if suffix), b'\n')
+        if lines and not lines[-1][1]:
+            lines[-1] = (lines[-1][0], ending)
+        lines.append((replacement, ending))
+    return b''.join(body + ending for body, ending in lines)
 
 
 def project(root, world, build, snapshot_raw=None):
@@ -392,11 +430,10 @@ def validate_projection(root, world, build):
     runtime = parse(read(root / RUNTIME))
     require(type(runtime) is dict and type(runtime.get('generation')) is int and runtime == expected,
             'Startup recipe projection changed or belongs to another build')
-    properties = read(root / 'server.properties', 1048576)
-    values = re.findall(rb'^\s*level-type\s*[=:]\s*([^\r\n]*)', properties, re.MULTILINE)
-    large = 'shaped_horizon' in build['selected'] and build['configuration']['shaped_horizon']['preset'] == 'large_biomes'
-    wanted = b'minecraft:large_biomes' if large else b'minecraft:normal'
-    require(len(values) == 1 and values[0].strip().replace(b'\\:', b':') == wanted, 'Native generator preset projection changed')
+    _, entry = generator_property(read(root / 'server.properties', 1048576))
+    wanted = desired_preset(build)
+    require(entry is not None and entry[1] in (wanted, wanted.replace(b':', b'\\:')),
+            'Native generator preset projection changed')
     files = ore_projection(root, build)
     owned = owned_pack(world)
     target = safe(world / PACK)
@@ -409,13 +446,13 @@ def validate_projection(root, world, build):
             require(read(target / name) == raw, 'Pinned ore projection bytes changed: ' + name)
 
 
-def health(root, world):
+def health(root, world, report=None):
     build = decode(read(world / SNAPSHOT))
     reset_identity(root, world, build, allow_promoted=True)
     frozen = decode(read(root / STATE / 'control/world-axiom-reset-v1.json'))
     require(frozen == build, 'World snapshot differs from committed frozen selection')
     validate_projection(root, world, build)
-    value = parse(read(root / STATE / 'control/world-axiom-health-v1.json'))
+    value = parse(read(report if report is not None else root / STATE / 'control/world-axiom-health-v1.json'))
     required = {'schema', 'status', 'lineage', 'transaction', 'generation', 'build_sha256'}
     require(type(value) is dict and required <= set(value) <= required | {'detail'}, 'Invalid world axiom health fields')
     if 'detail' in value:
@@ -424,6 +461,30 @@ def health(root, world):
     counter(value['generation'])
     require(value == {'schema': 'world_axiom_health_v1', 'status': 'healthy', 'lineage': build['lineage'], 'transaction': build['transaction'],
                       'generation': build['base_generation'] + 1, 'build_sha256': build['sha256']}, 'World axiom health identity/digest mismatch')
+    return build
+
+
+def admit_normal_world(root, world):
+    marker = safe(root / STATE / 'initial-spawn/active-v2.tsv')
+    require(not marker.exists(), 'Interrupted initial-spawn stage; recover it before projecting world laws')
+    identity, generation = lineage(root)
+    if world.exists():
+        level = safe(world / 'level.dat')
+        require(world.is_dir() and level.is_file() and level.stat().st_size > 0,
+                'Canonical world does not contain a regular level.dat')
+    else:
+        require(generation == 0, 'Established-world save is missing; no normal projection allowed')
+    current = safe(world / SNAPSHOT)
+    promoted = safe(root / STATE / 'world-axioms-v1.json')
+    if generation == 0:
+        require(not current.exists() and not promoted.exists(), 'Generation zero has unexpected promoted World Axiom evidence')
+        return None
+    require(current.is_file() and promoted.is_file(), 'Established world requires matching world and promoted World Axiom snapshots; inspect legacy state before recovery')
+    raw = read(current)
+    build = decode(raw)
+    require((identity, generation) == (build['lineage'], build['base_generation'] + 1) and build['source_world'] == world.name,
+            'Stale active-world snapshot identity or world binding')
+    require(read(promoted) == raw, 'Promoted World Axiom snapshot differs from canonical save')
     return build
 
 
@@ -445,15 +506,9 @@ def run(command, root, world, snapshot=None):
             require(decode(read(current))['sha256'] == build['sha256'], 'Conflicting successor snapshot')
         project(root, world, build, raw)
     elif command == 'normal':
-        current = safe(world / SNAPSHOT)
-        build = decode(read(current)) if current.exists() else None
-        identity, generation = lineage(root)
-        if build is not None:
-            require((identity, generation) == (build['lineage'], build['base_generation'] + 1) and build['source_world'] == world.name,
-                    'Stale active-world snapshot identity or world binding')
-        project(root, world, build)
+        project(root, world, admit_normal_world(root, world))
     elif command == 'health':
-        health(root, world)
+        health(root, world, contained(root, snapshot) if snapshot is not None else None)
     elif command == 'promote':
         health(root, world)
         atomic(root / STATE / 'world-axioms-v1.json', read(world / SNAPSHOT))
@@ -468,7 +523,10 @@ def main():
     parser.add_argument('world', type=Path)
     parser.add_argument('snapshot', type=Path, nargs='?')
     args = parser.parse_args()
-    require((args.command in ('prepare', 'validate')) == (args.snapshot is not None), 'prepare and validate require SNAPSHOT; other commands reject it')
+    if args.command in ('prepare', 'validate'):
+        require(args.snapshot is not None, 'prepare and validate require SNAPSHOT')
+    elif args.command != 'health':
+        require(args.snapshot is None, 'only prepare, validate and health accept an evidence path')
     run(args.command, args.root, args.world, args.snapshot)
     print('world-axioms: ' + args.command + ' verified')
 

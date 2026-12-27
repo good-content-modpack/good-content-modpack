@@ -21,33 +21,79 @@ internal fun validateOverworldTeleSoakReceipt(path: Path, runId: String, pair: C
     val mapper = jacksonObjectMapper()
     val receipt = mapper.readTree(path.toFile())
     require(receipt.path("run_id").asText() == runId && receipt.path("tier").asText() == "overworld-tele-soak" &&
-        receipt.path("status").asText() == "passed" && receipt.path("scenario_completed").asBoolean() &&
-        receipt.path("dwell_seconds_per_dimension").asInt() == 1800 && receipt.path("circuits").asInt() == 0 &&
-        receipt.path("registered_dimensions").map { it.asText() } == listOf("minecraft:overworld") &&
-        receipt.path("dimension_results").size() == 1) { "incomplete 30-minute Overworld receipt" }
-    val result = receipt.path("dimension_results")[0]
-    require(result.path("dimension").asText() == "minecraft:overworld" &&
-        result.path("dwell_seconds").asDouble(Double.NaN).let { it.isFinite() && it >= 1800.0 } &&
-        result.path("completed_circuits").isEmpty && result.path("tps_verified").asBoolean() &&
-        result.path("fresh_relocations_verified").asBoolean()) { "Overworld dwell or remote proof missing" }
+        receipt.path("status").asText() == "passed") { "incomplete 30-minute Overworld receipt" }
+    val receiptDwell = overworldReceiptDwell(receipt)
     val eventsPath = path.resolveSibling("events.jsonl")
     require(Files.isRegularFile(eventsPath) && receipt.path("events_sha256").asText() == Hashes.sha256(eventsPath)) {
         "Overworld receipt does not bind raw events"
     }
     require(receipt.path("candidates") == mapper.valueToTree<JsonNode>(pair.document())) { "candidate pair differs" }
     requireStableCandidates(pair)
-    validateOverworldTeleSoakEvents(eventsPath)
+    validateOverworldTeleSoakEvents(eventsPath, receiptDwell)
     requireAmbientAttributionEnabled(path.resolveSibling("server.log"))
 }
 
-internal fun validateOverworldTeleSoakEvents(path: Path) {
+internal fun overworldReceiptDwell(receipt: JsonNode): Double {
+    fun truth(value: JsonNode) = value.isBoolean && value.booleanValue()
+    fun exactInt(value: JsonNode, expected: Int) = value.isIntegralNumber && value.canConvertToInt() && value.intValue() == expected
+    val roster = receipt.path("registered_dimensions")
+    val results = receipt.path("dimension_results")
+    require(truth(receipt.path("scenario_completed")) && exactInt(receipt.path("dwell_seconds_per_dimension"), 1800) &&
+        exactInt(receipt.path("circuits"), 0) && roster.isArray && roster.size() == 1 &&
+        roster[0].isTextual && roster[0].textValue() == "minecraft:overworld" && results.isArray && results.size() == 1) {
+        "incomplete 30-minute Overworld receipt"
+    }
+    val result = results[0]
+    val dwell = result.path("dwell_seconds")
+    val circuits = result.path("completed_circuits")
+    require(result.isObject && result.path("dimension").asText() == "minecraft:overworld" &&
+        dwell.isNumber && dwell.doubleValue().let { it.isFinite() && it >= 1800.0 } &&
+        circuits.isArray && circuits.isEmpty && truth(result.path("tps_verified")) && truth(result.path("fresh_relocations_verified"))) {
+        "Overworld dwell or remote proof missing"
+    }
+    return dwell.doubleValue()
+}
+
+internal fun validateOverworldDwellClock(start: JsonNode, end: JsonNode, stable: List<JsonNode>, complete: JsonNode,
+                                        receiptSeconds: Double?) {
+    fun time(row: JsonNode) = Instant.parse(row.path("time").asText())
+    val began = time(start)
+    val finished = time(end)
+    val seconds = end.path("actual_seconds")
+    val wall = Duration.between(began, finished)
+    val actual = seconds.asDouble(Double.NaN)
+    require(start.path("dimension").asText() == "minecraft:overworld" && end.path("dimension").asText() == "minecraft:overworld" &&
+        wall >= Duration.ofMinutes(30) && seconds.isNumber && actual.isFinite() && actual >= 1800.0 &&
+        abs(wall.toMillis() / 1000.0 - actual) <= 1.0 && (receiptSeconds == null || abs(receiptSeconds - actual) <= 1.0) &&
+        !time(complete).isBefore(finished) && stable.isNotEmpty() && !time(stable.first()).isAfter(began) &&
+        stable.drop(1).all { time(it) in began..finished } && stable.zipWithNext().all { (a, b) -> !time(b).isBefore(time(a)) }) {
+        "Overworld dwell timestamps or receipt duration disagree with native recovery"
+    }
+}
+
+internal fun overworldTravelStart(events: List<JsonNode>): Pair<Int, Int> {
+    fun unique(type: String) = requireNotNull(events.indices.filter { events[it].path("type").asText() == type }.singleOrNull()) {
+        "missing/duplicate Overworld Tele Soak $type"
+    }
+    val join = unique("client_joined")
+    val roster = unique("dimension_roster")
+    val hop = unique("hop_started")
+    fun time(index: Int) = Instant.parse(events[index].path("time").asText())
+    require(join < roster && roster < hop && !time(roster).isBefore(time(join)) && !time(hop).isBefore(time(roster))) {
+        "Overworld roster and initial hop must follow the actual client join"
+    }
+    return roster to hop
+}
+
+internal fun validateOverworldTeleSoakEvents(path: Path, receiptDwell: Double? = null) {
     val mapper = jacksonObjectMapper()
     val events = Files.readAllLines(path).filter(String::isNotBlank).map(mapper::readTree)
     fun one(type: String, ordinal: Int? = null): Int = events.indices.singleOrNull { index ->
         events[index].path("type").asText() == type &&
             (ordinal == null || events[index].path("relocation").asInt(-1) == ordinal)
     } ?: error("missing/duplicate Overworld Tele Soak $type ($ordinal)")
-    val roster = events[one("dimension_roster")]
+    val (rosterIndex, hop) = overworldTravelStart(events)
+    val roster = events[rosterIndex]
     val registered = roster.path("registered_dimensions").map { it.asText() }
     require(roster.path("dimensions").map { it.asText() } == listOf("minecraft:overworld") &&
         registered.size in 1..64 && registered.size == registered.toSet().size &&
@@ -56,7 +102,7 @@ internal fun validateOverworldTeleSoakEvents(path: Path) {
         "incomplete or misrepresented live roster"
     }
     validateTeleClientEvidence(events, "overworld_tele_soak_complete")
-    val hop = one("hop_started"); val arrival = one("arrival_verified"); val stable = one("tps_stable")
+    val arrival = one("arrival_verified"); val stable = one("tps_stable")
     val dwellStart = one("dwell_started"); val dwellEnd = one("dwell_completed")
     val complete = one("overworld_tele_soak_complete")
     require(hop < arrival && arrival < stable && stable < dwellStart && dwellStart < dwellEnd && dwellEnd < complete &&
@@ -64,12 +110,11 @@ internal fun validateOverworldTeleSoakEvents(path: Path) {
         events[dwellStart].path("required_seconds").asLong() == 1800L &&
         events[dwellStart].path("required_fresh_relocations").asInt() == 10 &&
         events[dwellEnd].path("fresh_relocations").asInt() == 10 &&
-        events[dwellEnd].path("actual_seconds").asDouble(Double.NaN).let { it.isFinite() && it >= 1800.0 } &&
-        Duration.between(Instant.parse(events[dwellStart].path("time").asText()),
-            Instant.parse(events[dwellEnd].path("time").asText())) >= Duration.ofMinutes(30) &&
         events[complete].path("dimension_count").asInt() == 1 &&
         events[complete].path("dwell_seconds").asInt() == 1800 &&
         events[complete].path("fresh_relocations").asInt() == 10) { "Overworld 30-minute dwell was not completed" }
+    validateOverworldDwellClock(events[dwellStart], events[dwellEnd],
+        listOf(events[stable]) + (1..10).map { events[one("relocation_tps_stable", it)] }, events[complete], receiptDwell)
     val landings = events.indices.filter { events[it].path("type").asText() == "landing_verified" }
     require(landings.size == 11) { "Overworld Tele Soak requires 11 fresh landings" }
     val visited = mutableSetOf<Pair<Int, Int>>()

@@ -3,7 +3,7 @@
 #	Namespaces:   '<minecraft>'
 #	Tags:         '#forge:stone'
 #	IDs:          'minecraft:stone'
-Blocks = ["framedblocks:framed_glowing_item_frame", "framedblocks:framed_item_frame", "hexerei:mahogany_drying_rack", "hexerei:willow_drying_rack", "hexerei:witch_hazel_drying_rack"]
+Blocks = ["create:clipboard", "framedblocks:framed_glowing_item_frame", "framedblocks:framed_item_frame", "hexerei:mahogany_drying_rack", "hexerei:willow_drying_rack", "hexerei:witch_hazel_drying_rack"]
 
 [Physics]
 	#The maximum weight the block(s) can support both horizontally and vertically.

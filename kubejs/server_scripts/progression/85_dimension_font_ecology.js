@@ -58,9 +58,13 @@ ServerEvents.recipes(function (event) {
             function: 'machine_parts:pneuprocess/chemistry', parts: [{ role: 'liner', slot: 10 }]
         }).id('kubejs:fonts/nether/thermopneumatic_plant')
     } else {
-        event.shaped('pneumaticcraft:thermopneumatic_processing_plant', ['SSS', 'TMT', 'SPS'], {
-            S: 'pneumaticcraft:reinforced_stone_slab', T: 'pneumaticcraft:small_tank',
-            M: 'minecraft:magma_cream', P: 'pneumaticcraft:pressure_tube'
+        // The fallback does not have the Machine Parts ingredient serializer.
+        // Match the bare empty tank, as in the provider fallback, not any tank item.
+        event.custom({ type: 'minecraft:crafting_shaped', pattern: ['SSS', 'TMT', 'SPS'],
+            key: { S: { item: 'pneumaticcraft:reinforced_stone_slab' },
+                T: { type: 'forge:nbt', item: 'pneumaticcraft:small_tank', count: 1 },
+                M: { item: 'minecraft:magma_cream' }, P: { item: 'pneumaticcraft:pressure_tube' } },
+            result: { item: 'pneumaticcraft:thermopneumatic_processing_plant' }
         }).id('kubejs:fonts/nether/thermopneumatic_plant')
     }
 

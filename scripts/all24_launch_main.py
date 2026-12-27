@@ -54,6 +54,47 @@ def safe(path):
     return path
 
 
+PHASE_LOG_ERRORS = tuple(f'phase=attempt-{i}-'.encode('ascii') for i in range(2, 9)) + (
+    b'phase=rolled-back', b'did not pass health verification; retrying',
+    b'Failed to start the minecraft server', b'Exception in server tick loop', b'MixinApplyError')
+PHASE_STOP = b'Stopping server'
+PHASE_SAVE = (b'Saving worlds', b'Saving players')
+PHASE_LOG_CARRY = max(map(len, (*PHASE_LOG_ERRORS, PHASE_STOP, *PHASE_SAVE))) - 1
+
+
+class PhaseLogScan:
+    """Scan ASCII markers across chunk/poll boundaries without accumulating the log."""
+    def __init__(self):
+        self.offset = 0
+        self.carry = b''
+        self.last_stop = self.last_save = -1
+
+    def read(self, path):
+        with safe(path).open('rb') as reader:
+            end = os.fstat(reader.fileno()).st_size
+            need(end >= self.offset, 'Production phase log was truncated')
+            reader.seek(self.offset)
+            while self.offset < end:
+                chunk = reader.read(min(end - self.offset, 64 * 1024))
+                need(chunk, 'Production phase log shortened while reading')
+                data = self.carry + chunk
+                base = self.offset - len(self.carry)
+                need(not any(marker in data for marker in PHASE_LOG_ERRORS),
+                     'Production retry/rollback/startup fatal observed')
+                stop = data.rfind(PHASE_STOP)
+                save = max(data.rfind(marker) for marker in PHASE_SAVE)
+                if stop >= 0: self.last_stop = base + stop
+                if save >= 0: self.last_save = base + save
+                self.carry = data[-PHASE_LOG_CARRY:]
+                self.offset += len(chunk)
+
+
+def require_closed_phase_log(path, stop_offset):
+    final = PhaseLogScan()
+    final.read(path)
+    need(final.last_stop >= stop_offset and final.last_save >= stop_offset, 'No normal native server stop/save')
+
+
 def sha(path):
     with safe(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -218,16 +259,27 @@ def external_zombie_parent_proof(proc, status, token, start):
             'proof': 'zombie_never_seen_owned_pre_token_live_same_uid_parent_without_owner_key'}
 
 
+def require_process_start(proc, start):
+    if process_start_ticks(proc) != start:
+        raise RuntimeError('UNKNOWN: PID lifetime changed during ownership census: ' + proc.name)
+
+
+def has_owner_marker(environ, token):
+    marker = (OWNER_KEY + '=' + token).encode('ascii')
+    return marker in environ.split(b'\0')[:-1]  # Only complete NUL-delimited entries are authoritative.
+
+
 def owned(token):
     if token not in TOKEN_START:
         raise RuntimeError('UNKNOWN: owner token mint time not recorded')
-    marker = (OWNER_KEY + '=' + token).encode() + b'\0'
     result = {}
     for proc in Path('/proc').iterdir():
         if not proc.name.isdecimal():
             continue
         try:
+            start = process_start_ticks(proc)
             status = (proc / 'status').read_text()
+            require_process_start(proc, start)
         except (FileNotFoundError, ProcessLookupError):
             continue
         except OSError as error:
@@ -247,14 +299,14 @@ def owned(token):
             if not proc.exists():
                 continue
             try:
-                first_start = process_start_ticks(proc)
+                require_process_start(proc, start)
             except (FileNotFoundError, ProcessLookupError):
-                continue  # Exited before an identity could be anchored.
-            if first_start < TOKEN_START[token]:
+                continue  # Exited before environment ownership could be verified.
+            if start < TOKEN_START[token]:
                 continue  # Cannot inherit a future random token at exec.
             state = [line for line in status.splitlines() if line.startswith('State:')]
             if len(state) == 1 and state[0].split()[1] == 'Z' \
-                    and TOKEN_SEEN_PIDS[token].get(int(proc.name)) == first_start:
+                    and TOKEN_SEEN_PIDS[token].get(int(proc.name)) == start:
                 result[int(proc.name)] = ['OWNED_ZOMBIE_AWAIT_REAP']
                 continue  # Still counted as owned, never a clean census.
             # A just-forked process may still be between /proc/status creation
@@ -265,15 +317,13 @@ def owned(token):
             for delay in (.005, .015, .03, .05):
                 time.sleep(delay)
                 try:
-                    current_start = process_start_ticks(proc)
+                    require_process_start(proc, start)
                 except (FileNotFoundError, ProcessLookupError):
-                    still_same = False
-                    break
-                if current_start != first_start:
                     still_same = False
                     break
                 try:
                     environ = (proc / 'environ').read_bytes()
+                    require_process_start(proc, start)
                     break
                 except (FileNotFoundError, ProcessLookupError):
                     still_same = False
@@ -285,31 +335,32 @@ def owned(token):
             if environ is not None:
                 pass  # Continue through ordinary marker/command checks below.
             else:
-                proof = external_zombie_parent_proof(proc, status, token, first_start)
+                proof = external_zombie_parent_proof(proc, status, token, start)
                 if proof is not None:
                     TOKEN_EXTERNAL_ZOMBIES[token][int(proc.name)] = proof
                     continue
                 identity = protected_process_identity(proc, status, token)
                 raise RuntimeError('UNKNOWN: post-token same-UID proc environment not readable: '
                                    + json.dumps(identity, sort_keys=True)) from error
+        try:
+            require_process_start(proc, start)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
         seen_start = TOKEN_SEEN_PIDS[token].get(int(proc.name))
-        if marker not in environ:
-            if seen_start is None:
-                continue
-            try:
-                same_process = seen_start == process_start_ticks(proc)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            if same_process:
+        if not has_owner_marker(environ, token):
+            if seen_start == start:
                 state = [line for line in status.splitlines() if line.startswith('State:')]
                 if len(state) == 1 and state[0].split()[1] == 'Z':
                     result[int(proc.name)] = ['OWNED_ZOMBIE_AWAIT_REAP']
                     continue
                 raise RuntimeError('UNKNOWN: previously owned process lost its marker: ' + proc.name)
             continue  # Reused PID does not inherit the earlier process identity.
+        # Environ was bracketed by this start tick. Retain that identity even
+        # if the process exits or its command becomes unreadable afterward.
+        TOKEN_SEEN_PIDS[token][int(proc.name)] = start
         try:
-            TOKEN_SEEN_PIDS[token][int(proc.name)] = process_start_ticks(proc)
             command = (proc / 'cmdline').read_bytes().decode(errors='replace').split('\0')[:-1]
+            require_process_start(proc, start)
         except (FileNotFoundError, ProcessLookupError):
             continue
         except OSError as error:
@@ -330,19 +381,24 @@ def cleanup(token, leader=None):
     for signum, seconds in ((signal.SIGTERM, 4), (signal.SIGKILL, 2)):
         if leader is not None:
             leader.poll()  # Reap our direct child before interpreting empty zombie environ.
-        for pid in owned(token):
+        owners = owned(token)
+        identities = {pid: TOKEN_SEEN_PIDS[token][pid] for pid in owners}
+        for pid, start in identities.items():
+            proc = Path('/proc') / str(pid)
             try:
+                require_process_start(proc, start)
                 fd = os.pidfd_open(pid, 0)
             except ProcessLookupError:
                 continue
             except OSError as error:
                 raise RuntimeError('UNKNOWN: pidfd unavailable for owned process: ' + str(pid)) from error
             try:
-                if pid in owned(token):
-                    try:
-                        signal.pidfd_send_signal(fd, signum, None, 0)
-                    except ProcessLookupError:
-                        pass
+                require_process_start(proc, start)
+                if pid in owned(token) and TOKEN_SEEN_PIDS[token].get(pid) == start:
+                    require_process_start(proc, start)
+                    signal.pidfd_send_signal(fd, signum, None, 0)
+            except (FileNotFoundError, ProcessLookupError):
+                pass
             finally:
                 os.close(fd)
         until = time.monotonic() + seconds
@@ -370,9 +426,10 @@ def cleanup_known_tagged_after_unknown(token):
         if not proc.name.isdigit():
             continue
         try:
-            env = (proc / 'environ').read_bytes().split(b'\0')
-            if OWNER_KEY.encode() + b'=' + token.encode() in env:
-                known[int(proc.name)] = process_start_ticks(proc)
+            start = process_start_ticks(proc)
+            environ = (proc / 'environ').read_bytes()
+            if has_owner_marker(environ, token) and process_start_ticks(proc) == start:
+                known[int(proc.name)] = start
         except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue  # UNKNOWN is retained by the original census failure.
     signaled = []
@@ -701,8 +758,40 @@ def promotion(runtime, line):
     control = state / 'control'
     for p in ('*reset*', '*successor-request*', '*staged*', '*shutdown-request*'):
         need(not list(control.glob(p)), 'Production supervisor left pending control: ' + p)
+    frozen_evidence = (
+        tr / 'phase-v2.tsv', tr / 'reset-request-v5.tsv', tr / 'successor-request-v5.tsv',
+        tr / 'health-result-v5.tsv', tr / 'perk-health-v3.tsv', tr / 'world-axiom-health-v1.json',
+        tr / 'world-axiom-reset-v1.json', state / 'world-axioms-v1.json',
+        runtime / 'world/data/lineage/world-axioms-v1.json', Path(str(archive) + '.sha256'),
+    )
     return {'lineage': line, 'transaction': tx, 'fixture': f, 'archive': str(archive),
-            'archive_sha256': digest, 'build_sha256': f['build_sha256'], 'health': health}
+            'archive_sha256': digest, 'build_sha256': f['build_sha256'], 'health': health,
+            'generator_preset': ('minecraft:large_biomes' if 'shaped_horizon' in build['selected'] and
+                                 build.get('configuration', {}).get('shaped_horizon', {}).get('preset') == 'large_biomes'
+                                 else 'minecraft:normal'),
+            'frozen_evidence_sha256': snapshot(frozen_evidence)}
+
+
+TARGET_FIXTURE_EXTENSIONS = {
+    'target_condenser', 'target_phase', 'natural_selected_biome', 'natural_selected_spawn',
+    'native_next_omen_day', 'native_next_trader_time', 'native_archive_origin',
+    'native_world_observed_process', 'target_process', 'target_seed', 'completed_utc', 'natural_reproduction',
+    'paid_survey_phase',
+}
+
+
+def verify_promotion_continuity(prior, current, phase):
+    need(isinstance(prior, dict) and isinstance(current, dict)
+         and isinstance(prior.get('frozen_evidence_sha256'), dict) and prior['frozen_evidence_sha256'],
+         'Missing accepted promotion identity')
+    need({key: value for key, value in prior.items() if key != 'fixture'}
+         == {key: value for key, value in current.items() if key != 'fixture'},
+         'Promoted transaction, source archive or retained health changed after admission')
+    before, after = prior['fixture'], current['fixture']
+    allowed_new = TARGET_FIXTURE_EXTENSIONS if phase == 'target' else set()
+    need(before.keys() <= after.keys() and all(after[key] == value for key, value in before.items())
+         and (after.keys() - before.keys()) <= allowed_new,
+         'Promoted fixture unexpectedly changed after admission')
 
 
 def target_disk(runtime, proof):
@@ -755,6 +844,8 @@ def checkpoint(runtime, phase, digest, material_sha=None, bootstrap_sha=None):
          'Predecessor immutable inputs drifted')
     need(data.get('saved_state_sha256') and snapshot(data['saved_state_sha256']) == data['saved_state_sha256'],
          'Predecessor saved state drifted')
+    need(data.get('effective_server_properties', {}).get('sha256') == data['saved_state_sha256'].get(str(runtime / 'server.properties'))
+         and data.get('effective_server_properties', {}).get('effective'), 'Predecessor server.properties proof absent or detached')
     need(data.get('native_results') and all(sha(p) == row['sha256'] for p, row in data['native_results'].items()),
          'Predecessor native evidence drifted')
     need(set(files(runtime)) == set(data['closed_runtime_files']) | {str(path.relative_to(runtime))},
@@ -766,6 +857,7 @@ def checkpoint(runtime, phase, digest, material_sha=None, bootstrap_sha=None):
         need(target_disk(runtime, proof) == data['target_native_disk_proof'], 'Target native disk proof drifted')
         source = checkpoint_source(runtime, data)
         need(source['phase_accepted'] is True, 'Source predecessor drifted')
+        verify_promotion_continuity(source['promotion'], data['promotion'], 'target')
         need(not (runtime / 'postclaim-restart-input-v1.json').exists()
              and not (runtime / 'postclaim-restart-observation-v1.json').exists(), 'Restart already attempted')
     return data, proof
@@ -871,13 +963,57 @@ def verify_wrapper(runtime):
          'Not normal production dedicated target')
 
 
-def overlay(runtime, out, phase, target_sha=None):
-    jvm_path = runtime / 'user_jvm_args.txt'
-    (out / 'prior-user_jvm_args.txt').write_bytes(jvm_path.read_bytes())
-    prior = shlex.split(jvm_path.read_text(), comments=True)
-    need(all(x.startswith('-') and 'gameTestServer' not in x for x in prior), 'Unsafe inherited JVM argument')
-    kept = [x for x in prior if not x.startswith(('-Xms', '-Xmx', '-XX:ActiveProcessorCount=',
+def inherited_jvm_args(raw):
+    args = shlex.split(raw.decode('utf-8'), comments=True)
+    need(all(x.startswith('-') and 'gameTestServer' not in x for x in args), 'Unsafe inherited JVM argument')
+    return [x for x in args if not x.startswith(('-Xms', '-Xmx', '-XX:ActiveProcessorCount=',
             '-Djava.io.tmpdir=', '-Dworld_axioms.', '-Dlineage.fixture.'))]
+
+
+def validate_inherited_jvm(current, source, source_sha):
+    need(hashlib.sha256(source).hexdigest() == source_sha, 'Source JVM argument baseline changed')
+    kept = inherited_jvm_args(current)
+    need(kept == inherited_jvm_args(source), 'Inherited non-overlay JVM arguments changed')
+    return kept
+
+
+def closed_properties(raw):
+    # Only unambiguous Java key=value records; reject invisible aliases and
+    # continuations rather than allowing an inherited effective listener to remain.
+    values = {}
+    for line in re.split(r'\r\n|\r|\n', raw.decode('utf-8')):
+        if not line.lstrip(' \t\f') or line.lstrip(' \t\f').startswith(('#', '!')):
+            continue
+        row = re.fullmatch(r'([A-Za-z0-9_.-]+)=(.*)', line)
+        need(row is not None, 'Ambiguous server.properties record in historical fixture')
+        key, value = row.groups()
+        need(key not in values and (len(value) - len(value.rstrip('\\'))) % 2 == 0,
+             'Duplicate or continued historical server property: ' + key)
+        values[key] = value
+    return values
+
+
+def attest_effective_properties(raw, intent, proof):
+    values = closed_properties(raw)
+    expected = {**intent, 'level-seed': proof['health']['actual_seed'], 'level-type': proof['generator_preset']}
+    effective = {key: values.get(key) for key in expected}
+    preset = effective['level-type']
+    if preset == expected['level-type'].replace(':', r'\:'):
+        effective['level-type'] = expected['level-type']
+    need(effective == expected, 'Effective listener/generator settings differ from closed phase intent')
+    return {'sha256': hashlib.sha256(raw).hexdigest(), 'effective': effective}
+
+
+def overlay(runtime, out, phase, material, target_sha=None):
+    jvm_path = safe(runtime / 'user_jvm_args.txt')
+    prior_jvm = jvm_path.read_bytes()
+    baseline = prior_jvm if phase == 'source' else safe(runtime / OUT / 'source/prior-user_jvm_args.txt').read_bytes()
+    kept = validate_inherited_jvm(prior_jvm, baseline, material['final_files']['user_jvm_args.txt']['sha256'])
+    properties = safe(runtime / 'server.properties')
+    prior_properties = properties.read_bytes()
+    values = closed_properties(prior_properties)
+    (out / 'prior-user_jvm_args.txt').write_bytes(prior_jvm)
+    (out / 'prior-server.properties').write_bytes(prior_properties)
     jvm = kept + ['-Xms512m', '-Xmx6G', '-XX:ActiveProcessorCount=4', '-Djava.io.tmpdir=/home/dev/.tmp',
                   '-Dworld_axioms.nativeFixtures=true', '-Dworld_axioms.campaign=succession',
                   '-Dworld_axioms.autoFixtures=true', '-Dworld_axioms.test=' + TESTS[phase],
@@ -895,17 +1031,13 @@ def overlay(runtime, out, phase, target_sha=None):
         jvm.append('-Dworld_axioms.restartManifestSha256=' + manifest_sha)
     with jvm_path.open('w') as stream:
         stream.write('\n'.join(shlex.quote(x) for x in jvm) + '\n'); stream.flush(); os.fsync(stream.fileno())
-    properties = runtime / 'server.properties'
-    (out / 'prior-server.properties').write_bytes(properties.read_bytes())
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
     intent = {'server-ip': '127.0.0.1', 'server-port': str(port), 'online-mode': 'false',
               'level-name': 'world', 'view-distance': '3', 'simulation-distance': '3',
               'enable-rcon': 'false', 'enable-query': 'false'}
-    lines = [line for line in properties.read_text().splitlines()
-             if not re.match(r'^\s*(?:' + '|'.join(intent) + r')\s*[=:]', line)]
-    with properties.open('w') as stream:
-        stream.write('\n'.join(lines + [k + '=' + v for k, v in intent.items()]) + '\n')
+    with properties.open('w', encoding='utf-8') as stream:
+        stream.write(''.join(k + '=' + v + '\n' for k, v in {**values, **intent}.items()))
         stream.flush(); os.fsync(stream.fileno())
     return jvm, intent, manifest_sha
 
@@ -913,17 +1045,19 @@ def overlay(runtime, out, phase, target_sha=None):
 def immutable_paths(runtime, material, phase, out):
     # Forge rewrites configs: a separate exact-pair inventory and finite
     # same-pair Smoke-output attestation guards ALL config paths, not a skip.
-    # Bundle, policy, JVM args and server.properties are explicit overlays.
-    excluded = {'mods/lineage-world-succession-and-inheritance-0.1.0.jar', 'kubejs/config/crafting_policy.json',
-                'user_jvm_args.txt', 'server.properties'}
+    # Hash the installed bundle, policy, and JVM args after overlay and again
+    # after Forge. Server properties can legitimately change seed/preset and
+    # use a separate effective-property attestation after native stop.
+    excluded = {'server.properties'}
     paths = [runtime / name for name in material['final_files'] if name not in excluded
              and not name.startswith('config/')]
     paths += [runtime / 'runtime-inputs-v1.json', runtime / 'all24-source-bootstrap-v1/result.json',
               FIXTURE, ROOT / 'scripts/all24_bootstrap_main.py', ROOT / 'scripts/all24_materialize_main.py',
-              ROOT / 'scripts/all24_config_attestation_main.py',
+              ROOT / 'scripts/all24_config_attestation_main.py', ROOT / 'scripts/all24_parent_preflight_main.py',
               ROOT / 'dist/build-26/server/good-content.zip', ROOT / 'dist/build-26/client/good-content.zip',
               Path(__file__), runtime / OUT / 'source/original-production.jar',
-              runtime / OUT / 'source/native-bundle.json', runtime / OUT / 'source/native-policy.json']
+              runtime / OUT / 'source/native-bundle.json', runtime / OUT / 'source/native-policy.json',
+              runtime / OUT / 'source/prior-user_jvm_args.txt']
     paths += [p for p in (runtime / 'all24-source-bootstrap-v1').rglob('*') if p.is_file()]
     if phase != 'source':
         paths += [runtime / OUT / 'source/result.json']
@@ -949,10 +1083,12 @@ def run_phase(args, runtime, material, predecessor):
               'target_result_sha256': args.target_result_sha256,
               'started_at': datetime.now(timezone.utc).isoformat(), 'operational_budget_seconds': args.seconds,
               'normal_console_stop_sent': False, 'observed_owned_commands': {},
-              'immutable_scope': 'nonconfig production inputs; every config separately attested against exact Build26 ZIP and same-pair Smoke',
+              'immutable_scope': 'nonconfig inputs plus installed bundle/policy/JVM overlays; configs and effective server properties separately attested',
               'native_functional_cpu_allocation': 4,
               'scope': 'One phase only; nonshipping Build26 fixture, no release promotion'}
     process = None
+    log_path = out / 'stdout-stderr.log'
+    live_log = PhaseLogScan()
     immutable = {}
     config_input = None
     config_refs = None
@@ -984,7 +1120,7 @@ def run_phase(args, runtime, material, predecessor):
             line = predecessor['promotion']['lineage']
         verify_wrapper(runtime)
         report['jvm_arguments'], report['server_properties'], manifest_sha = overlay(runtime, out, args.phase,
-                                                                                   args.target_result_sha256)
+                                                                                   material, args.target_result_sha256)
         if manifest_sha: report['restart_manifest_sha256'] = manifest_sha
         immutable = snapshot(immutable_paths(runtime, material, args.phase, out))
         write(out / 'immutable-pre.json', immutable)
@@ -1009,12 +1145,10 @@ def run_phase(args, runtime, material, predecessor):
                     'TMPDIR': '/home/dev/.tmp', 'JDK_JAVA_OPTIONS': '-Xmx6G -XX:ActiveProcessorCount=4',
                     'PYTHONDONTWRITEBYTECODE': '1'})
         Path('/home/dev/.tmp').mkdir(exist_ok=True)
-        log_path = out / 'stdout-stderr.log'
         with log_path.open('xb') as log:
             process = subprocess.Popen(['bash', './run.sh', 'nogui'], cwd=runtime, env=env,
                                        stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                                        start_new_session=True)
-            log_offset = 0
             while process.poll() is None:
                 for pid, command in owned(token).items():
                     # A later reaped JVM is not evidence that its earlier live
@@ -1023,12 +1157,7 @@ def run_phase(args, runtime, material, predecessor):
                             report['observed_owned_commands'][pid] == ['OWNED_ZOMBIE_AWAIT_REAP']
                             and command != ['OWNED_ZOMBIE_AWAIT_REAP']):
                         report['observed_owned_commands'][pid] = command
-                with log_path.open('rb') as reader:
-                    reader.seek(log_offset); chunk = reader.read(); log_offset = reader.tell()
-                text = chunk.decode(errors='replace')
-                if re.search(r'phase=attempt-[2-8]-|phase=rolled-back|did not pass health verification; retrying|'
-                             r'Failed to start the minecraft server|Exception in server tick loop|MixinApplyError', text):
-                    raise ValueError('Production retry/rollback/startup fatal observed')
+                live_log.read(log_path)
                 if args.phase == 'source' and not report['normal_console_stop_sent']:
                     fixture_path = runtime / 'world-axiom-succession-fixture-v1.json'
                     if fixture_path.exists() and (runtime / '.lineage/lineage-v5.tsv').exists():
@@ -1063,11 +1192,7 @@ def run_phase(args, runtime, material, predecessor):
             report['exit_code'] = process.wait(timeout=2)
             process.stdin.close()
         need(report['exit_code'] == 0, 'Production supervisor exited nonzero')
-        text = log_path.read_text(errors='replace')
-        tail = (log_path.read_bytes()[report.get('normal_console_stop_log_offset', 0):].decode(errors='replace')
-                if args.phase == 'source' else text)
-        need('Stopping server' in tail and ('Saving worlds' in tail or 'Saving players' in tail),
-             'No normal native server stop/save')
+        require_closed_phase_log(log_path, report.get('normal_console_stop_log_offset', 0))
         for pid, command in owned(token).items():
             if pid not in report['observed_owned_commands'] or (
                     report['observed_owned_commands'][pid] == ['OWNED_ZOMBIE_AWAIT_REAP']
@@ -1088,7 +1213,9 @@ def run_phase(args, runtime, material, predecessor):
         else:
             report['native_results'] = all_results
             report['normal_console_stop_sent'] = True  # fixture automatic normal console stop
+        previous_promotion = proof if args.phase == 'source' else predecessor['promotion']
         proof = promotion(runtime, line)
+        verify_promotion_continuity(previous_promotion, proof, args.phase)
         report['promotion'] = proof
         for path, row in report['native_results'].items():
             data = row['evidence']
@@ -1168,6 +1295,19 @@ def run_phase(args, runtime, material, predecessor):
             except BaseException as error:
                 report['config_output_error'] = type(error).__name__ + ': ' + str(error)
                 report['status'] = 'FAILED'
+        if report['status'] == 'PASS':
+            try:
+                live_log.read(log_path)  # Include any output flushed by an owned child during cleanup.
+            except BaseException as error:
+                report['phase_log_error'] = repr(error)
+                report['status'] = 'FAILED'
+        if report['status'] == 'PASS':
+            try:
+                report['effective_server_properties'] = attest_effective_properties(
+                    safe(runtime / 'server.properties').read_bytes(), report['server_properties'], proof)
+            except BaseException as error:
+                report['server_properties_error'] = repr(error)
+                report['status'] = 'FAILED'
         report['phase_accepted'] = (report['status'] == 'PASS' and report['immutable_inputs_unchanged']
                                     and report['owned_processes_remaining'] == {}
                                     and report.get('config_output', {}).get('status') == 'CONFIG_ONLY_MATCH'
@@ -1178,10 +1318,22 @@ def run_phase(args, runtime, material, predecessor):
                          for p in base.rglob('*') if p.is_file()]
                 saved += [runtime / 'world-axiom-succession-fixture-v1.json', runtime / 'server.properties']
                 report['saved_state_sha256'] = snapshot(saved)
+                need(report['saved_state_sha256'].get(str(runtime / 'server.properties')) == report['effective_server_properties']['sha256'],
+                     'Effective server properties changed before closing the runtime')
+                frozen = report['promotion']['frozen_evidence_sha256']
+                frozen = {**frozen, report['promotion']['archive']: report['promotion']['archive_sha256']}
+                need(all(report['saved_state_sha256'].get(path) == digest for path, digest in frozen.items()),
+                     'Promoted evidence changed before closing the runtime')
                 report['closed_runtime_files'] = sorted(files(runtime))
             except BaseException as error:
                 report['phase_accepted'] = False
                 report['saved_state_error'] = repr(error)
+        if report['phase_accepted'] and args.phase == 'postclaim-restart':
+            try:
+                verify_promotion_continuity(report['promotion'], promotion(runtime, line), args.phase)
+            except BaseException as error:
+                report['phase_accepted'] = False
+                report['promotion_post_error'] = repr(error)
         if not report['phase_accepted']: report['status'] = 'FAILED'
         report['external_zombie_parent_proofs'] = sorted(TOKEN_EXTERNAL_ZOMBIES[token].values(),
                                                          key=lambda proof: (proof['pid'], proof['start_tick']))

@@ -45,7 +45,7 @@ internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
                     cz == kotlin.math.floor(z / 16).toInt() && fields["novel_chunk"] == true &&
                     (route == "remote_ungenerated_chunk" ||
                         (route == "native_font" && dimension == "the_bumblezone:the_bumblezone")) &&
-                    (route == "native_font" || distance == null || distance >= 9999.0) &&
+                    (distance == null || distance >= 9999.0) &&
                     landedChunks.getOrPut(dimension, ::mutableSetOf).add(cx to cz)) {
                     "reused or too-close Tele Soak landing in $dimension at $cx/$cz"
                 }

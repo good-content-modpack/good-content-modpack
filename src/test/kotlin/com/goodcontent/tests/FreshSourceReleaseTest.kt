@@ -243,6 +243,19 @@ class FreshSourceReleaseTest {
             "events_sha256" to Hashes.sha256(raw)))
     }
 
+    @Test fun rawTeleLandingMustIdentifyTheDimensionOfItsOwnTravelWindow() {
+        val (receipt, _, events) = teleFixture()
+        val evidence = receipt.resolveSibling("events.jsonl")
+        val dimensions = listOf("minecraft:overworld", "minecraft:the_nether")
+        validateTeleSoakEvents(evidence, dimensions)
+        val changed = events.map { row ->
+            if (row["type"] == "landing_verified") row + ("dimension" to dimensions.single { it != row["dimension"] }) else row
+        }
+        Files.writeString(evidence, changed.joinToString("\n", postfix = "\n") { mapper.writeValueAsString(it) })
+        val failure = assertThrows(IllegalArgumentException::class.java) { validateTeleSoakEvents(evidence, dimensions) }
+        assertTrue(failure.message!!.contains("landing for its own dimension"))
+    }
+
     @Test fun completeTeleReceiptRequiresMatchingPairAndActualLinkedSamples() {
         val (path, pair, _) = teleFixture()
         assertDoesNotThrow { validateTeleSoakReceipt(path, "fresh", pair, Instant.EPOCH) }

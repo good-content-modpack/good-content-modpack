@@ -150,23 +150,28 @@ test('conductive casing keeps the copper/red-wire gate and a no-Manufacturing di
   }
 })
 
-test('later Nether-magma PNCR root masks earlier source candidate pending native evidence', () => {
+test('later Nether-magma PNCR root requires empty tanks in both authored variants', () => {
+  const output = 'pneumaticcraft:thermopneumatic_processing_plant'
+  const baseline = require('../../../kubejs/data/pneumaticcraft/recipes/thermopneumatic_processing_plant.json')
+  const fallback = baseline.recipes.find(branch => branch.conditions.some(condition =>
+    condition.type === 'forge:not' && condition.value.modid === 'machine_parts')).recipe
   for (const manufacturing of [false, true]) {
-    const added = []
+    const added = [], events = []
     const outputOf = recipe => recipe.result?.item || recipe.results?.[0]?.item || recipe.output
     const event = {
       remove(filter) {
-        if (filter.output) for (let i = added.length - 1; i >= 0; i--)
-          if (outputOf(added[i]) === filter.output) added.splice(i, 1)
-        else if (filter.id) for (let i = added.length - 1; i >= 0; i--)
-          if (added[i].id === filter.id) added.splice(i, 1)
+        events.push({ remove: filter })
+        for (let i = added.length - 1; i >= 0; i--) {
+          if ((filter.output && outputOf(added[i]) === filter.output) ||
+              (filter.id && added[i].id === filter.id)) added.splice(i, 1)
+        }
       },
       replaceInput() {},
       shaped(output, pattern, key) {
         const recipe = { type: 'minecraft:crafting_shaped', output, pattern, key }
         return { id(id) { recipe.id = id; added.push(recipe) } }
       },
-      custom(recipe) { return { id(id) { added.push({ ...recipe, id }) } } }
+      custom(recipe) { return { id(id) { events.push({ id }); added.push({ ...recipe, id }) } } }
     }
     const context = {
       global: {},
@@ -181,8 +186,26 @@ test('later Nether-magma PNCR root masks earlier source candidate pending native
     assert.ok(!added.some(recipe => recipe.id === 'kubejs:tech/pneumatic/thermopneumatic_processing'),
       'earlier authored route must not be counted as effective after later output removal')
     const dimension = get(added, 'kubejs:fonts/nether/thermopneumatic_plant')
-    assert.equal(dimension.result?.item || dimension.output, 'pneumaticcraft:thermopneumatic_processing_plant')
-    assert.equal(dimension.type, manufacturing ? 'machine_parts:part_variant' : 'minecraft:crafting_shaped')
-    assert.ok(ingredients(dimension).includes('minecraft:magma_cream'))
+    assert.equal(outputOf(dimension), output)
+    assert.equal(dimension.type, manufacturing ? 'machine_parts:mechanical_part_variant' : 'minecraft:crafting_shaped')
+    const install = events.findIndex(row => row.id === dimension.id)
+    const remove = events.findIndex(row => row.remove?.output === output)
+    assert.ok(remove >= 0 && install > remove, 'remove the competing output before installing the replacement')
+    assert.deepEqual(added.filter(recipe => outputOf(recipe) === output), [dimension])
+    const bill = ingredients(dimension)
+    assert.ok(bill.includes('minecraft:magma_cream'))
+    assert.equal(bill.filter(item => item === 'pneumaticcraft:small_tank').length, 2)
+    // Assert the actual engine payload, not just the item names. The vanilla-shaped
+    // branch must use Forge's strict, tagless test rather than matching filled tanks.
+    const plain = value => JSON.parse(JSON.stringify(value))
+    if (manufacturing) {
+      assert.deepEqual(plain(dimension.key.T), { type: 'machine_parts:pneu_empty_tank', item: 'pneumaticcraft:small_tank' })
+      assert.deepEqual(plain(dimension.parts), [{ role: 'liner', slot: 10 }])
+      assert.equal(dimension.key[dimension.pattern[3][1]].item, 'tconstruct:large_plate')
+    } else {
+      assert.deepEqual(plain(dimension.key.T), { type: 'forge:nbt', item: 'pneumaticcraft:small_tank', count: 1 })
+      assert.deepEqual(plain(dimension.key.T), fallback.key.T)
+      assert.deepEqual(plain(dimension.pattern), ['SSS', 'TMT', 'SPS'])
+    }
   }
 })

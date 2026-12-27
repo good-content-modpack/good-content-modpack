@@ -32,6 +32,37 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unsafe'):
                 launch.safe(root / 'link')
 
+    def test_phase_log_retains_split_fatal_markers_between_polls(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'phase.log'
+            for marker in (b'phase=attempt-2-prepared', b'phase=rolled-back',
+                           b'did not pass health verification; retrying', b'MixinApplyError'):
+                with self.subTest(marker=marker):
+                    split = len(marker) // 2
+                    path.write_bytes(b'good startup\n' + marker[:split])
+                    scan = launch.PhaseLogScan()
+                    scan.read(path)
+                    with path.open('ab') as stream:
+                        stream.write(marker[split:])
+                    with self.assertRaisesRegex(ValueError, 'retry/rollback/startup fatal'):
+                        scan.read(path)
+
+    def test_closed_phase_rescans_final_output_and_requires_post_command_save(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'phase.log'
+            saved = b'Stopping server\nSaving players\n'
+            path.write_bytes(saved)
+            launch.require_closed_phase_log(path, 0)
+            with self.assertRaisesRegex(ValueError, 'No normal native server stop/save'):
+                launch.require_closed_phase_log(path, len(saved))
+            scan = launch.PhaseLogScan(); scan.read(path)
+            # Append after the last simulated live poll, with the fatal split across
+            # the final scan's 64 KiB reads and no trailing newline.
+            with path.open('ab') as stream:
+                stream.write(b' ' * (64 * 1024 - len(saved) - 3) + b'Exception in server tick loop')
+            with self.assertRaisesRegex(ValueError, 'retry/rollback/startup fatal'):
+                launch.require_closed_phase_log(path, 0)
+
     def test_wrong_contract_generation_rejected(self):
         with tempfile.TemporaryDirectory(dir='/home/dev/.tmp') as temp:
             root = Path(temp)
@@ -94,11 +125,38 @@ class GateTests(unittest.TestCase):
 
     def test_config_paths_are_attested_separately_not_misreported_immutable(self):
         runtime = launch.RUNTIMES / 'unstarted-attestation-test'
-        material = {'final_files': {'config/TFTH.toml': {}, 'mods/better-celestial-events-0.1.0.jar': {}}}
+        material = {'final_files': {'config/TFTH.toml': {}, 'mods/better-celestial-events-0.1.0.jar': {},
+                                    'mods/lineage-world-succession-and-inheritance-0.1.0.jar': {},
+                                    'kubejs/config/crafting_policy.json': {}, 'user_jvm_args.txt': {}, 'server.properties': {}}}
         paths = launch.immutable_paths(runtime, material, 'source', runtime / launch.OUT / 'source')
         self.assertNotIn(runtime / 'config/TFTH.toml', paths)
-        self.assertIn(runtime / 'mods/better-celestial-events-0.1.0.jar', paths)
+        self.assertNotIn(runtime / 'server.properties', paths)
+        for name in ('mods/better-celestial-events-0.1.0.jar', 'user_jvm_args.txt', 'kubejs/config/crafting_policy.json',
+                     'mods/lineage-world-succession-and-inheritance-0.1.0.jar'):
+            self.assertIn(runtime / name, paths)
         self.assertIn(launch.ROOT / 'scripts/all24_config_attestation_main.py', paths)
+
+    def test_inherited_jvm_flags_must_equal_the_pinned_source_baseline(self):
+        import hashlib
+        before = b'-Xmx8G\n-Denv=source\n'
+        digest = hashlib.sha256(before).hexdigest()
+        self.assertEqual(launch.validate_inherited_jvm(b'-Xmx6G\n-Denv=source\n-Dworld_axioms.test=test\n', before, digest),
+                         ['-Denv=source'])
+        with self.assertRaisesRegex(ValueError, 'Inherited non-overlay JVM arguments changed'):
+            launch.validate_inherited_jvm(b'-Xmx6G\n-Denv=different\n', before, digest)
+        with self.assertRaisesRegex(ValueError, 'baseline changed'):
+            launch.validate_inherited_jvm(b'-Denv=different\n', b'-Denv=different\n', digest)
+
+    def test_phase_properties_prove_effective_listener_and_successor_generator(self):
+        intent = {'server-ip': '127.0.0.1', 'server-port': '25123', 'enable-query': 'false'}
+        promotion = {'health': {'actual_seed': '-17'}, 'generator_preset': 'minecraft:large_biomes'}
+        good = b'server-ip=127.0.0.1\nserver-port=25123\nenable-query=false\nlevel-seed=-17\nlevel-type=minecraft\\:large_biomes\n'
+        self.assertEqual(launch.attest_effective_properties(good, intent, promotion)['effective'],
+                         {**intent, 'level-seed': '-17', 'level-type': 'minecraft:large_biomes'})
+        for bad in (good.replace(b'127.0.0.1', b'0.0.0.0'), good.replace(b'-17', b'-18'),
+                    good.replace(b'large_biomes', b'normal'), good + b'server-port 25565\n'):
+            with self.assertRaises(ValueError):
+                launch.attest_effective_properties(bad, intent, promotion)
 
     def test_unknown_cleanup_still_signals_only_exact_tagged_pidfd(self):
         with tempfile.TemporaryDirectory(dir='/home/dev/.tmp') as temp:
@@ -117,6 +175,78 @@ class GateTests(unittest.TestCase):
             self.assertFalse(result['clean_census_claimed'])
             self.assertEqual(open_fd.call_count, 2)
             self.assertEqual(sent.call_count, 2)
+
+    def test_census_and_cleanup_require_the_same_complete_environment_entry(self):
+        token, exact_pid = 'exact-env-unit', 704001
+        marker = (launch.OWNER_KEY + '=' + token).encode()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            samples = (b'OTHER=a\0' + marker + b'\0AFTER=b\0',
+                       b'X_' + marker + b'\0', b'OTHER=' + marker + b'\0',
+                       marker + b'-suffix\0', marker)
+            for pid, environ in enumerate(samples, exact_pid):
+                entry = root / str(pid); entry.mkdir()
+                (entry / 'status').write_text(f'Name:\tp\nState:\tS (sleeping)\nUid:\t{os.getuid()} {os.getuid()} {os.getuid()} {os.getuid()}\n')
+                (entry / 'environ').write_bytes(environ)
+                (entry / 'cmdline').write_bytes(b'unit-fixture\0')
+            original_exists = Path.exists
+            with patch.dict(launch.TOKEN_START, {token: 100}), patch.dict(launch.TOKEN_SEEN_PIDS, {token: {}}), \
+                 patch.object(launch, 'Path', side_effect=lambda p: root if p == '/proc' else Path(p)), \
+                 patch.object(launch, 'process_start_ticks', return_value=123), \
+                 patch.object(Path, 'exists', lambda p: False if p == root / str(exact_pid) else original_exists(p)), \
+                 patch.object(launch.os, 'pidfd_open', return_value=42) as opened, \
+                 patch.object(launch.os, 'close'), patch.object(launch.signal, 'pidfd_send_signal') as sent:
+                self.assertEqual(launch.owned(token), {exact_pid: ['unit-fixture']})
+                self.assertEqual(launch.TOKEN_SEEN_PIDS[token], {exact_pid: 123})
+                launch.TOKEN_SEEN_PIDS[token].clear()  # Independently exercise the fallback census.
+                fallback = launch.cleanup_known_tagged_after_unknown(token)
+            self.assertEqual(fallback['exact_owner_identities'], [{'pid': exact_pid, 'start_tick': 123}])
+            self.assertEqual([call.args for call in opened.call_args_list], [(exact_pid, 0), (exact_pid, 0)])
+            self.assertEqual(sent.call_count, 2)
+
+    def test_census_never_attaches_an_owner_marker_to_a_replaced_pid(self):
+        token = 'census-lifetime-change'
+        with tempfile.TemporaryDirectory(dir='/home/dev/.tmp') as temp:
+            root = Path(temp); entry = root / '700021'; entry.mkdir()
+            (entry / 'status').write_text(f'Name:\tp\nState:\tS (sleeping)\nUid:\t{os.getuid()} {os.getuid()} {os.getuid()} {os.getuid()}\n')
+            (entry / 'environ').write_bytes((launch.OWNER_KEY + '=' + token + '\0').encode())
+            (entry / 'cmdline').write_bytes(b'unit-fixture\0')
+            with patch.dict(launch.TOKEN_START, {token: 100}), patch.dict(launch.TOKEN_SEEN_PIDS, {token: {}}), \
+                 patch.object(launch, 'Path', side_effect=lambda p: root if p == '/proc' else Path(p)), \
+                 patch.object(launch, 'process_start_ticks', side_effect=[123, 123, 124]):
+                with self.assertRaisesRegex(RuntimeError, 'UNKNOWN: PID lifetime changed'):
+                    launch.owned(token)
+                self.assertEqual(launch.TOKEN_SEEN_PIDS[token], {})
+
+    def test_fallback_does_not_signal_after_environment_identity_changes(self):
+        token = 'fallback-lifetime-change'
+        with tempfile.TemporaryDirectory(dir='/home/dev/.tmp') as temp:
+            root = Path(temp); entry = root / '700022'; entry.mkdir()
+            (entry / 'environ').write_bytes((launch.OWNER_KEY + '=' + token + '\0').encode())
+            with patch.dict(launch.TOKEN_SEEN_PIDS, {token: {}}), \
+                 patch.object(launch, 'Path', side_effect=lambda p: root if p == '/proc' else Path(p)), \
+                 patch.object(launch, 'process_start_ticks', side_effect=[123, 124]), \
+                 patch.object(launch.os, 'pidfd_open') as open_fd, \
+                 patch.object(launch.signal, 'pidfd_send_signal') as signal_fd:
+                observed = launch.cleanup_known_tagged_after_unknown(token)
+            self.assertEqual(observed['exact_owner_identities'], [])
+            self.assertFalse(observed['clean_census_claimed'])
+            open_fd.assert_not_called()
+            signal_fd.assert_not_called()
+
+    def test_cleanup_checks_lifetime_on_both_sides_of_pidfd_open(self):
+        token, pid = 'pidfd-lifetime-change', 700023
+        with patch.dict(launch.TOKEN_SEEN_PIDS, {token: {pid: 123}}), \
+             patch.object(launch, 'owned', return_value={pid: ['unit-fixture']}), \
+             patch.object(launch, 'process_start_ticks', side_effect=[123, 124]), \
+             patch.object(launch.os, 'pidfd_open', return_value=42) as open_fd, \
+             patch.object(launch.os, 'close') as close_fd, \
+             patch.object(launch.signal, 'pidfd_send_signal') as signal_fd:
+            with self.assertRaisesRegex(RuntimeError, 'UNKNOWN: PID lifetime changed'):
+                launch.cleanup(token)
+            open_fd.assert_called_once_with(pid, 0)
+            close_fd.assert_called_once_with(42)
+            signal_fd.assert_not_called()
 
     def test_owned_readable_empty_zombie_is_not_clean(self):
         with tempfile.TemporaryDirectory(dir='/home/dev/.tmp') as temp:
@@ -176,7 +306,7 @@ class GateTests(unittest.TestCase):
                 return original(path)
             with patch.object(launch, 'Path', side_effect=lambda p: proc if p == '/proc' else Path(p)), \
                  patch.object(Path, 'read_bytes', refuse), \
-                 patch.object(launch, 'process_start_ticks', side_effect=[123, FileNotFoundError()]):
+                 patch.object(launch, 'process_start_ticks', side_effect=[123, 123, FileNotFoundError()]):
                 self.assertEqual(launch.owned(token), {})
 
     def test_unreadable_zombie_only_exempt_with_exact_older_untagged_parent(self):
@@ -276,6 +406,39 @@ class GateTests(unittest.TestCase):
                                         'runtime': str(root), 'exit_code': 0}))
             with self.assertRaisesRegex(ValueError, 'not an accepted'):
                 launch.checkpoint(root, 'target', launch.sha(path))
+
+    def test_postlaunch_promotion_requires_the_same_archive_and_frozen_health(self):
+        prior = {'lineage': 'lineage-unit', 'transaction': 'tx', 'archive': '/fixture/tx.zip', 'archive_sha256': 'a'*64,
+                 'health': {'resolved_biome': 'minecraft:plains'}, 'build_sha256': 'b'*64,
+                 'frozen_evidence_sha256': {'/fixture/health': 'c'*64}, 'fixture': {'source_seed': 1}}
+        target = dict(prior, fixture={'source_seed': 1, 'target_seed': 2, 'target_phase': 'claims_and_disk_proof_pass',
+                                      'paid_survey_phase': 'actual_native_positive_occlusion_no_spyglass_forecast_pass'})
+        launch.verify_promotion_continuity(prior, target, 'target')
+        for changed in (dict(target, archive_sha256='d'*64), dict(target, archive='/fixture/other.zip'),
+                        dict(target, frozen_evidence_sha256={'/fixture/health': 'e'*64}),
+                        dict(target, health={'resolved_biome': 'minecraft:forest'})):
+            with self.assertRaisesRegex(ValueError, 'archive or retained health changed'):
+                launch.verify_promotion_continuity(prior, changed, 'target')
+        with self.assertRaisesRegex(ValueError, 'fixture unexpectedly changed'):
+            launch.verify_promotion_continuity(prior, dict(target, fixture={'source_seed': 9, 'target_seed': 2}), 'target')
+        with self.assertRaisesRegex(ValueError, 'fixture unexpectedly changed'):
+            launch.verify_promotion_continuity(target, dict(target, fixture={**target['fixture'], 'new_field': True}), 'postclaim-restart')
+        launch.verify_promotion_continuity(target, dict(target), 'postclaim-restart')
+
+    def test_override_declaration_does_not_authorize_a_different_inventory_digest(self):
+        source = Path(__file__).with_name('all24_parent_preflight_main.py')
+        parent_spec = importlib.util.spec_from_file_location('all24_preflight_tested', source)
+        parent = importlib.util.module_from_spec(parent_spec)
+        parent_spec.loader.exec_module(parent)
+        row = {'repository': 'unit', 'path': 'mods/unit.jar', 'sha256': 'a'*64,
+               'mode': 'already_packaged_exact_source_build_no_replacement'}
+        features = {'unit': 'unit.jar'}
+        pins = {'unit': 'a'*64}
+        parent.validate_overrides([row], {'mods/unit.jar': {'sha256': 'a'*64}}, features, pins)
+        with self.assertRaisesRegex(ValueError, 'Copied JAR inventory differs'):
+            parent.validate_overrides([row], {'mods/unit.jar': {'sha256': 'b'*64}}, features, pins)
+        with self.assertRaisesRegex(ValueError, 'Copied JAR inventory differs'):
+            parent.validate_overrides([row], {}, features, pins)
 
     def test_restart_rejects_changed_journal(self):
         with tempfile.TemporaryDirectory(dir='/home/dev/.tmp') as temp:

@@ -59,4 +59,24 @@ for (const branch of recipes.get('create:sequenced_assembly/precision_mechanism'
     assert(branch.recipe.results.some(s => s.item === 'minecraft:andesite' && s.chance === 8))
     assert(!branch.recipe.results.some(s => s.item === alloy))
 }
-console.log('PASS refractory recipe registration, conditional and queued rewrites, scrap and', fluids.size, 'lining melts')
+for (const lateFailure of ['original', 'queued', 'catalogue']) {
+    const first = row('test:first', casing)
+    const invalid = row('test:invalid', {type: 'minecraft:crafting_shapeless', result: {item: old}})
+    const writes = []
+    const originalRecipes = lateFailure === 'original' ? [first, invalid] : [first]
+    const lateEvent = {
+        forEachRecipe(_, fn) { originalRecipes.forEach(fn) },
+        addedRecipes: lateFailure === 'queued' ? [invalid] : [],
+        custom(data) { writes.push(data); return {id() {}} }
+    }
+    let catalogue = {read}
+    if (lateFailure === 'catalogue') catalogue = {read() { throw new Error('unreadable linings') }}
+    assert.throws(() => run('server_scripts/progression/refractory_alloy.js', {
+        JsonIO: catalogue,
+        ServerEvents: {recipes: fn => fn(lateEvent), tags() {}}
+    }), lateFailure === 'catalogue' ? /unreadable linings/ : /Unexpected Andesite Alloy output/)
+    assert(!first.removed, 'first valid consumer must survive a late validation failure')
+    assert(!invalid.removed)
+    assert.deepEqual(writes, [], 'preflight failure must not install replacements or recovery recipes')
+}
+console.log('PASS refractory recipe registration, full-plan validation, scrap and', fluids.size, 'lining melts')

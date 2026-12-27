@@ -119,11 +119,19 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private var joined = false
     private var disconnected = false
     private var stopped = false
-    private var connectionLogOffset = 0L
-    private var connectionRemainder = ""
+    private var connection = ServerConnectionCursor(username)
+    private inner class ServerConnectionCursor(player: String) {
+        private var offset = 0L
+        val witness = PlayerConnectionLog(player)
+        fun poll() {
+            val slice = readLogFrom(serverLog, offset)
+            witness.append(slice.text)
+            offset = slice.nextOffset
+        }
+    }
     private var connectedSince = -1L
     private var teleDimension: String? = null
-    private var lastDimensionReceipt = -1L
+    private var lastDimensionReceipt: Long? = null
     private var lastFontRefill = -1L
     private var dimensionProbeIndex = 0
     private var registeredTeleRoster: Set<String> = emptySet()
@@ -272,13 +280,9 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     override fun awaitClientJoined() {
         server!!.waitUntil(startupTimeout, "real client join") {
             check(client!!.alive) { "client exited before joining; see $clientLog" }
-            Regex("${Regex.escape(username)} joined the game[^\\r\\n]*\\r?\\n").containsMatchIn(serverLog.readText())
+            connection.poll()
+            connection.witness.online
         }
-        val initial = readLogFrom(serverLog, 0)
-        check(Regex("${Regex.escape(username)} joined the game").findAll(initial.text).count() == 1) { "unexpected reconnect before verification" }
-        check(!Regex("${Regex.escape(username)} (?:lost connection:|left the game)").containsMatchIn(initial.text)) { "client disconnected before verification" }
-        connectionLogOffset = initial.nextOffset
-        connectionRemainder = initial.text.substringAfterLast('\n', "")
         joined = true
         evidence.event("client_joined")
         if (request.tier == SessionTier.SMOKE) {
@@ -299,35 +303,49 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
 
     override fun ensureConnected() {
         check(joined && !disconnected && server!!.alive && client!!.alive && display!!.alive) { "session process exited or client is not connected" }
-        val slice = readLogFrom(serverLog, connectionLogOffset)
-        connectionLogOffset = slice.nextOffset
-        val text = connectionRemainder + slice.text
-        connectionRemainder = text.substringAfterLast('\n', text)
-        val complete = if ('\n' in text) text.substringBeforeLast('\n') else ""
-        check(!Regex("${Regex.escape(username)} joined the game").containsMatchIn(complete)) { "unexpected reconnect" }
-        check(!Regex("${Regex.escape(username)} (?:lost connection:|left the game)").containsMatchIn(complete)) { "client disconnected during the required connected interval" }
+        connection.poll()
+        check(connection.witness.online) { "client is not inside the required connected interval" }
     }
 
     override fun heartbeat() = heartbeatFor(teleDimension)
 
-    override fun heartbeatDuringArrival() = heartbeatFor(null)
+    override fun heartbeatDuringArrival(deadline: ProbeDeadline) = heartbeatFor(null, deadline)
 
-    private fun heartbeatFor(dimension: String?) {
+    override fun heartbeatInDimension(dimension: String, deadline: ProbeDeadline?) {
+        check(teleDimension == dimension) { "cannot refresh the wrong dimension receipt: $dimension" }
+        heartbeatFor(dimension, deadline)
+    }
+
+    private fun bounded(timeout: Duration, parent: ProbeDeadline? = null): ProbeDeadline =
+        ProbeDeadline(System::nanoTime, System.nanoTime() + timeout.toNanos()).earlier(parent)
+
+    private fun dimensionReceiptDeadline(dimension: String): ProbeDeadline {
+        val previous = checkNotNull(lastDimensionReceipt) { "no prior dimension receipt for $dimension" }
+        return ProbeDeadline(System::nanoTime, previous + Duration.ofSeconds(30).toNanos())
+    }
+
+    private fun heartbeatFor(dimension: String?, deadline: ProbeDeadline? = null) {
         ensureConnected()
+        val duration = if (connectedSince < 0) startupTimeout else responseTimeout
+        val freshness = if (dimension != null && dimension == teleDimension) dimensionReceiptDeadline(dimension) else null
+        val budget = bounded(duration, deadline).earlier(freshness)
+        budget.requireOpen("fresh client receipt for ${dimension ?: "arrival"}")
         val marker = "BC_SESSION_${UUID.randomUUID().toString().replace("-", "") }"
         val offset = if (Files.isRegularFile(clientLog)) Files.size(clientLog) else 0L
         val command = if (dimension == null) "execute as $username run tellraw @s {\"text\":\"$marker\"}"
             else "execute as $username at @s if dimension $dimension run tellraw @s {\"text\":\"$marker\"}"
         server!!.send(command)
-        client!!.waitUntil(if (connectedSince < 0) startupTimeout else responseTimeout, "fresh client heartbeat $marker") {
+        client!!.waitUntil(budget.requireOpen("fresh client heartbeat"), "fresh client heartbeat $marker") {
             ensureConnected()
             readLogFrom(clientLog, offset).text.contains(marker)
         }
+        val receivedAt = System.nanoTime()
+        budget.requireOpenAt(receivedAt, "fresh client heartbeat receipt")
         if (connectedSince < 0) {
-            connectedSince = System.nanoTime()
+            connectedSince = receivedAt
             evidence.event("connected_interval_started", mapOf("required_seconds" to request.connectedDuration.seconds))
         }
-        if (dimension != null) lastDimensionReceipt = System.nanoTime()
+        if (dimension != null) lastDimensionReceipt = receivedAt
         evidence.event("heartbeat", mapOf("marker" to marker, "server_alive" to true, "client_received" to true,
             "verified_dimension" to dimension,
             "server_process_tree_rss_bytes" to processTreeMemory(server!!), "client_process_tree_rss_bytes" to processTreeMemory(client!!)))
@@ -339,23 +357,17 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         val second = launchClient(suite.peerRoot, "HeatPeer", suite.peerLog, "1280x720")
         peer = second
         evidence.event("heat_peer_started", launchIdentity(second) + mapOf("phase" to phase))
-        var offset = 0L
-        var tail = ""
-        var joins = 0
-        fun connected() {
+        val peerConnection = ServerConnectionCursor("HeatPeer")
+        fun pollPeer() {
             ensureConnected()
             check(second.alive) { "HeatPeer exited" }
-            val slice = readLogFrom(serverLog, offset)
-            offset = slice.nextOffset
-            val lines = tail + slice.text
-            tail = lines.substringAfterLast('\n', lines)
-            val complete = lines.substringBeforeLast('\n', "")
-            joins += Regex("HeatPeer joined the game").findAll(complete).count()
-            check(joins <= 1 && !Regex("HeatPeer (?:lost connection:|left the game)").containsMatchIn(complete)) {
-                "HeatPeer reconnected or disconnected"
-            }
+            peerConnection.poll()
         }
-        host.waitUntil(startupTimeout, "HeatPeer join") { connected(); joins == 1 }
+        fun connected() {
+            pollPeer()
+            check(peerConnection.witness.online) { "HeatPeer is not inside the required connected interval" }
+        }
+        host.waitUntil(startupTimeout, "HeatPeer join") { pollPeer(); peerConnection.witness.online }
         val marker = "BC_HEAT_${UUID.randomUUID()}"
         val from = Files.size(suite.peerLog)
         host.send("execute as HeatPeer run tellraw @s {\"text\":\"$marker\"}")
@@ -364,9 +376,9 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         suite.observe(phase,host,serverRoot,clientRoot,::connected)
         heartbeat()
         connected()
-        host.send("kick HeatPeer Heat phase complete")
-        host.waitForLog(Regex("HeatPeer left the game"), responseTimeout, "HeatPeer disconnect")
+        kickAndVerify(host, "HeatPeer", "Heat phase complete", peerConnection, ::ensureConnected)
         second.close()
+        peerConnection.poll()
         peer = null
     }
 
@@ -376,11 +388,11 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         suite.requireRestartFixture()
         server!!.close()
         for (log in listOf(serverLog, clientLog, suite.peerLog, evidence.directory.resolve("display.log"))) {
-            Files.move(log,log.resolveSibling("qualify-${log.fileName}"))
+            Files.move(log, qualificationLog(log))
         }
         server = null; client = null; display = null
         disconnected = false; stopped = false; joined = false; connectedSince = -1L
-        connectionLogOffset = 0L; connectionRemainder = ""
+        connection = ServerConnectionCursor(username)
         evidence.event("heat_saved_world_reopened", mapOf("level_sha256" to Hashes.sha256(serverRoot.resolve("world/level.dat"))))
     }
 
@@ -517,18 +529,21 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             "terrain_pre_generated" to false, "safe_mode" to "spectator"))
     }
 
-    override fun teleportTo(dimension: String) {
+    override fun teleportTo(dimension: String, deadline: ProbeDeadline) {
         ensureConnected()
+        deadline.requireOpen("fresh hop to $dimension")
         require(dimension in preparedLandings) { "destination was not verified in the live dimension roster: $dimension" }
         // Bumblezone is Font-only. Unbind its test Font before leaving, without
         // returning to the already visited origin chunk. Never weaken the entry gate.
         if (teleDimension == "the_bumblezone:the_bumblezone" && dimension != teleDimension) {
             val offset = Files.size(serverLog)
             server!!.send("execute as $username run font harness_abandon")
-            server!!.waitUntil(responseTimeout, "Font abandonment before fresh hop to $dimension") {
+            val budget = bounded(responseTimeout, deadline)
+            server!!.waitUntil(budget.requireOpen("Font abandonment"), "Font abandonment before fresh hop to $dimension") {
                 ensureConnected()
                 readLogFrom(serverLog, offset).text.contains("BC_FONT_HARNESS_ABANDON player=$username ")
             }
+            budget.requireOpen("Font abandonment")
             evidence.event("font_abandoned", mapOf("before_dimension" to dimension, "return_teleport" to false))
         }
         val previousDimension = teleDimension
@@ -540,8 +555,9 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         requestedLanding?.let { landing ->
             check(landing.chunk !in visitedChunks[dimension].orEmpty()) { "reused remote chunk in $dimension: ${landing.chunk}" }
         }
+        deadline.requireOpen("fresh hop to $dimension")
         teleDimension = dimension
-        lastDimensionReceipt = -1L
+        lastDimensionReceipt = null
         // Charge belongs to the active Font, not to each 10,000-block relocation.
         // Resetting this clock on every jump starves the one-minute refill forever.
         if (requestedLanding == null) {
@@ -566,9 +582,10 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         }
     }
 
-    override fun verifyArrival(dimension: String, progress: () -> Unit) {
+    override fun verifyArrival(dimension: String, deadline: ProbeDeadline, progress: (ProbeDeadline) -> Unit) {
         require(dimension == teleDimension) { "arrival dimension changed unexpectedly" }
-        val actual = readPlayerLanding()
+        val budget = bounded(responseTimeout, deadline)
+        val actual = readPlayerLanding(budget) { progress(budget) }
         evidence.event("arrival_position_observed", mapOf("dimension" to dimension,
             "x" to actual.x, "y" to actual.y, "z" to actual.z,
             "requested_x" to requestedLanding?.x, "requested_y" to requestedLanding?.y,
@@ -578,12 +595,15 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         val positionClause = requestedLanding?.let { target ->
             " positioned ${target.x} ${target.y} ${target.z} if entity @s[distance=..1]"
         } ?: ""
+        budget.requireOpen("arrival in $dimension")
         server!!.send("execute as $username at @s if dimension $dimension$positionClause run tellraw @s {\"text\":\"$marker\"}")
-        client!!.waitUntil(responseTimeout, "server dimension and current client arrival in $dimension") {
+        client!!.waitUntil(budget.requireOpen("arrival in $dimension"), "server dimension and current client arrival in $dimension") {
             ensureConnected()
-            progress()
+            progress(budget)
             readLogFrom(clientLog, offset).text.contains(marker)
         }
+        val arrivalReceiptAt = System.nanoTime()
+        budget.requireOpenAt(arrivalReceiptAt, "qualified arrival in $dimension")
         requestedLanding?.let { target ->
             check(kotlin.math.abs(actual.x - target.x) <= 1 && kotlin.math.abs(actual.y - target.y) <= 1 &&
                 kotlin.math.abs(actual.z - target.z) <= 1) {
@@ -600,7 +620,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         }
         remoteCursor.observe(actual.x)
         lastLanding[dimension] = actual
-        lastDimensionReceipt = System.nanoTime()
+        lastDimensionReceipt = arrivalReceiptAt
         evidence.event("landing_verified", mapOf("dimension" to dimension, "x" to actual.x, "y" to actual.y,
             "z" to actual.z, "chunk_x" to actual.chunk.first, "chunk_z" to actual.chunk.second,
             "distance_from_previous" to distance, "novel_chunk" to true,
@@ -610,39 +630,48 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             "fresh_client_log_offset" to offset))
     }
 
-    private fun readPlayerLanding(): Landing {
+    private fun readPlayerLanding(budget: ProbeDeadline = bounded(responseTimeout), progress: () -> Unit = {}): Landing {
+        budget.requireOpen("fresh server-side player position")
         val offset = Files.size(serverLog)
         server!!.send("data get entity $username Pos")
         val pattern = Regex("has the following entity data: \\[([-+0-9.eE]+)d, ([-+0-9.eE]+)d, ([-+0-9.eE]+)d]")
-        server!!.waitUntil(responseTimeout, "fresh server-side player position") {
+        var observation: MatchResult? = null
+        server!!.waitUntil(budget.requireOpen("fresh server-side player position"), "fresh server-side player position") {
             ensureConnected()
-            pattern.containsMatchIn(readLogFrom(serverLog, offset).text)
+            progress()
+            observation = pattern.find(readLogFrom(serverLog, offset).text)
+            observation != null
         }
-        val match = requireNotNull(pattern.find(readLogFrom(serverLog, offset).text))
+        budget.requireOpen("fresh server-side player position")
+        val match = requireNotNull(observation)
         return Landing(match.groupValues[1].toDouble(), match.groupValues[2].toDouble(), match.groupValues[3].toDouble())
     }
 
-    override fun ensureInDimension(dimension: String) {
+    override fun ensureInDimension(dimension: String, deadline: ProbeDeadline?) {
         ensureConnected()
-        check(teleDimension == dimension && lastDimensionReceipt >= 0 &&
-            System.nanoTime() - lastDimensionReceipt <= Duration.ofSeconds(30).toNanos()) {
-            "missing fresh server-conditional client receipt for $dimension within 30 seconds"
-        }
+        check(teleDimension == dimension) { "expected current dimension $dimension" }
+        val freshness = dimensionReceiptDeadline(dimension)
+        freshness.requireOpen("30-second server-conditional client receipt for $dimension")
         if (dimension == "the_bumblezone:the_bumblezone" &&
             System.nanoTime() - lastFontRefill >= Duration.ofSeconds(60).toNanos()) {
+            val budget = bounded(responseTimeout, deadline).earlier(freshness)
+            budget.requireOpen("active Font charge replenishment in $dimension")
             val offset = Files.size(serverLog)
             server!!.send("execute as $username run font harness_refill")
-            server!!.waitUntil(responseTimeout, "active Font charge replenishment in $dimension") {
+            server!!.waitUntil(budget.requireOpen("active Font charge replenishment"), "active Font charge replenishment in $dimension") {
                 ensureConnected()
                 readLogFrom(serverLog, offset).text.contains("BC_FONT_HARNESS_REFILL player=$username ")
             }
+            budget.requireOpen("active Font charge replenishment in $dimension")
             lastFontRefill = System.nanoTime()
             evidence.event("font_refilled", mapOf("dimension" to dimension, "fixture_only" to true))
         }
     }
 
-    override fun currentTps(): Double {
+    override fun currentTps(deadline: ProbeDeadline): Double {
         ensureConnected()
+        val budget = bounded(Duration.ofSeconds(30), deadline)
+        budget.requireOpen("fresh Forge TPS sample")
         val offset = Files.size(serverLog)
         server!!.send("forge tps")
         // A delayed console reply must not leave the independent 30-second
@@ -651,37 +680,50 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         // the existing 30-second console and 120-second hop deadlines.
         val started = System.nanoTime()
         var checkedClientDuringWait = false
-        server!!.waitUntil(Duration.ofSeconds(30), "fresh Forge overall TPS sample") {
+        var sample: Double? = null
+        server!!.waitUntil(budget.requireOpen("fresh Forge TPS sample"), "fresh Forge overall TPS sample") {
             ensureConnected()
-            val sampled = runCatching { TeleSoakProbes.overallTps(readLogFrom(serverLog, offset).text) }.isSuccess
-            if (!sampled && !checkedClientDuringWait &&
+            val complete = readLogFrom(serverLog, offset).text.substringBeforeLast('\n', "")
+            sample = TeleSoakProbes.overallTpsOrNull(complete)
+            if (sample == null && !checkedClientDuringWait &&
                 System.nanoTime() - started >= Duration.ofSeconds(8).toNanos()) {
                 checkedClientDuringWait = true
-                heartbeat() // Actual server-conditional tellraw received in the live client.
-                check(System.nanoTime() - started <= Duration.ofSeconds(30).toNanos()) {
-                    "fresh Forge TPS sample exceeded 30 seconds during client proof"
-                }
+                heartbeatFor(teleDimension, budget) // Actual server-conditional tellraw received in the live client.
+                budget.requireOpen("fresh Forge TPS sample during client proof")
             }
-            sampled || runCatching { TeleSoakProbes.overallTps(readLogFrom(serverLog, offset).text) }.isSuccess
+            sample != null
         }
-        val tps = TeleSoakProbes.overallTps(readLogFrom(serverLog, offset).text)
+        budget.requireOpen("fresh Forge TPS receipt")
+        val tps = checkNotNull(sample)
         evidence.event("forge_tps", mapOf("tps" to tps, "source" to forgeTpsSource))
         return tps
     }
 
     override fun teleSoakEvent(name: String, fields: Map<String, Any>) { evidence.event(name, fields) }
 
+    private fun kickAndVerify(host: ManagedProcess, name: String, label: String, cursor: ServerConnectionCursor,
+                              whileWaiting: () -> Unit = {}) {
+        val reason = "$label ${UUID.randomUUID()}"
+        cursor.witness.expectKick(reason)
+        host.send("kick $name $reason")
+        host.waitUntil(responseTimeout, "$name matching final kick and departure") {
+            whileWaiting()
+            cursor.poll()
+            cursor.witness.departed
+        }
+    }
+
     override fun disconnectClient() {
         ensureConnected()
         val elapsed = System.nanoTime() - connectedSince
         check(connectedSince >= 0 && elapsed >= Duration.ofSeconds(replay?.remainingSeconds(request)
             ?: request.connectedDuration.seconds).toNanos()) { "connected interval was shorter than requested" }
-        evidence.event("connected_interval_complete", mapOf("actual_seconds" to elapsed / 1_000_000_000.0))
-        server!!.send("kick $username Session complete")
-        server!!.waitForLog(Regex("${Regex.escape(username)} left the game"), responseTimeout, "client disconnect")
-        disconnected = true
+        kickAndVerify(server!!, username, "Session complete", connection)
         client!!.close()
+        connection.poll()
+        disconnected = true
         display!!.close()
+        evidence.event("connected_interval_complete", mapOf("actual_seconds" to elapsed / 1_000_000_000.0))
         evidence.event("client_disconnected")
     }
 
@@ -726,11 +768,12 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     fun diagnostics() {
         server?.captureDiagnostics(evidence.directory.resolve("server-failure"))
         client?.captureDiagnostics(evidence.directory.resolve("client-failure"))
+        peer?.captureDiagnostics(evidence.directory.resolve("peer-failure"))
     }
 
     fun recordLogMessages() {
         evidence.event("log_diagnostics", recordLogDiagnostics(evidence.directory,
-            mapOf("server" to serverLog, "client" to clientLog)))
+            runtimeDiagnosticLogs(evidence.directory, heat?.peerLog)))
     }
 
     override fun close() {

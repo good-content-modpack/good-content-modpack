@@ -109,7 +109,12 @@ def derive(path):
     forms = [(i,fluids[m],size) for i,(m,size) in stock.items() if m in fluids and
              (i,fluids[m]) not in melts and (i.startswith(FALLOUT) or i in {
               'minecraft:waxed_copper_block','alexscaves:uranium','createdeco:netherite_nugget',
-              'create:andesite_alloy','create:andesite_alloy_block'})]
+              'create:andesite_alloy'})]
+    # The authored basin consumes one seared brick plus eight units of seared
+    # fluid (2000 mB). Recover all nine units on remelt; this is not metal stock
+    # in a :molten_ fluid, and the block must not also get a generic melt ID.
+    if 'create:andesite_alloy_block' in items and 'tconstruct:seared_stone' in registry['fluids']:
+        forms.append(('create:andesite_alloy_block', 'tconstruct:seared_stone', 2250))
     # Non-placeable fluid identities are permanent (even if a future release
     # retires a recipe). Never derive registry membership at game startup from
     # optional recipes, or silently assign a new mod's ingot to another metal.

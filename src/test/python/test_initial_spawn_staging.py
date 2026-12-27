@@ -6,10 +6,11 @@ import gzip
 import importlib.util
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[3] / 'lineage-world-succession-and-inheritance-initial-spawn.py'
 spec = importlib.util.spec_from_file_location('initial_spawn_staging', SCRIPT)
@@ -85,6 +86,105 @@ class DedicatedSpawnStageTest(unittest.TestCase):
                           b'level-seed=\nlevel-seed:Hidden Explicit\n'):
             with self.subTest(ambiguous=ambiguous), self.assertRaisesRegex(RuntimeError, 'ambiguous'):
                 spawn.properties(ambiguous)
+
+    def test_generator_settings_are_preserved_or_ambiguous_properties_refused(self):
+        raw = (b'# selected\r\nlevel-name=lineage\r\nlevel-type=minecraft\\:large_biomes\r\n'
+               b'generator-settings={"layers"\\:[1]}\r\nenable-rcon=true\r\n')
+        staged = spawn.staged_properties(raw, 'stage-unit', None)
+        self.assertIn(b'level-type=minecraft\\:large_biomes\n', staged)
+        self.assertIn(b'generator-settings={"layers"\\:[1]}\n', staged)
+        settings = spawn.properties(staged)
+        self.assertEqual(('127.0.0.1', '0', 'false', 'false', 'false'), tuple(
+            settings[key] for key in ('server-ip', 'server-port', 'enable-rcon', 'enable-query', 'enable-status')))
+        for ambiguous in (b'enable-rcon:true\n', b'level-type minecraft:flat\n', b'enable\\-query=true\n',
+                          b'motd=prefix' + b'\\' + b'\n continuation\n'):
+            with self.subTest(properties=ambiguous), self.assertRaisesRegex(RuntimeError, 'ambiguous'):
+                spawn.staged_properties(raw + ambiguous, 'stage-unit', None)
+
+    def test_native_seed_contract_covers_numeric_text_and_boundary_provenance(self):
+        self.assertEqual(17, spawn.expected_world_seed('random', '17'))
+        self.assertEqual(17, spawn.expected_world_seed('explicit', ' \t+00017 '))
+        self.assertEqual(96354, spawn.expected_world_seed('explicit', 'abc'))
+        self.assertEqual(-(2**63), spawn.expected_world_seed('explicit', '-9223372036854775808'))
+        self.assertEqual(2**63 - 1, spawn.expected_world_seed('explicit', '9223372036854775807'))
+        self.assertEqual(-1773151197, spawn.expected_world_seed('explicit', '9223372036854775808'))
+        self.assertIsNone(spawn.expected_world_seed('unknown', None))
+        with self.assertRaisesRegex(RuntimeError, 'signed long'):
+            spawn.expected_world_seed('random', '9223372036854775808')
+
+    def test_matching_receipt_and_level_data_do_not_prove_the_chosen_seed(self):
+        with self.assertRaisesRegex(RuntimeError, 'staged effective seed'):
+            spawn.receipt_info(self.root, 'run-1', 'lineage', 'random', 1, expected_seed=18)
+        self.assertEqual('resolved', spawn.receipt_info(self.root, 'run-1', 'lineage', 'random', 1, expected_seed=17))
+
+    def test_zero_after_escalation_never_returns_verified_stage(self):
+        process = Mock()
+        process.poll.side_effect = [None, None, 0]
+        process.wait.side_effect = [subprocess.TimeoutExpired('fake Forge process', 60), 0]
+        with patch.object(spawn.subprocess, 'Popen', return_value=process):
+            with self.assertRaisesRegex(RuntimeError, 'required shutdown escalation'):
+                spawn.run_stage(self.root, self.root, 'random', 'lineage', 'run-1', 1, 600_000,
+                                self.root.parent, [], None)
+        process.terminate.assert_called_once()
+        self.assertEqual('pending', (self.root / spawn.STATUS).read_text().strip())
+
+    def test_receipt_or_retry_does_not_admit_a_late_or_missing_start_marker(self):
+        marker = self.root / spawn.START
+        for result in ('verified', 'retry'):
+            if result == 'retry':
+                self.receipt.unlink()
+                (self.root / spawn.OUTCOME).write_text('BC_INITIAL_SPAWN_OUTCOME_V2\nkind\tretry\nreason\tno safe site\n')
+            for inherited in (None, 800.0):
+                with self.subTest(result=result, inherited=inherited):
+                    marker.unlink(missing_ok=True)
+                    process = Mock()
+                    process.poll.side_effect = [None, 0]
+                    def late_marker(_):
+                        marker.write_bytes(spawn.START_RECORD)
+                        return (0, True)
+                    with patch.object(spawn.subprocess, 'Popen', return_value=process), \
+                            patch.object(spawn, 'stopped', side_effect=late_marker), \
+                            patch.object(spawn.time, 'monotonic', return_value=700.0):
+                        with self.assertRaisesRegex(RuntimeError, 'observed native start marker'):
+                            spawn.run_stage(self.root, self.root, 'random', 'lineage', 'run-1', 1, 600_000,
+                                            self.root.parent, [], inherited)
+
+    def test_observed_start_requires_complete_regular_record_and_keeps_prior_budget(self):
+        marker = self.root / spawn.START
+        marker.write_bytes(spawn.START_RECORD[:6])
+        self.assertFalse(spawn.stage_started(marker))
+        marker.unlink()
+        marker.symlink_to(self.receipt)
+        with self.assertRaisesRegex(RuntimeError, 'symlink'):
+            spawn.stage_started(marker)
+        marker.unlink()
+        marker.write_bytes(spawn.START_RECORD)
+        process = Mock()
+        process.poll.side_effect = [None, 0]
+        with patch.object(spawn.subprocess, 'Popen', return_value=process), \
+                patch.object(spawn, 'stopped', return_value=(0, True)), \
+                patch.object(spawn.time, 'monotonic', return_value=700.0):
+            self.assertEqual(('verified', 720.0), spawn.run_stage(self.root, self.root, 'random', 'lineage',
+                             'run-2', 2, 20_000, self.root.parent, [], 720.0))
+
+    def test_expiry_at_final_stage_sync_leaves_target_absent_and_pending_evidence(self):
+        target = self.root.parent / 'canonical'
+        now = [99.0]
+        sync = spawn.sync_directory
+        def reach_deadline(path):
+            sync(path)
+            if path == self.root:
+                now[0] = 100.0
+        with patch.object(spawn, 'sync_directory', side_effect=reach_deadline), \
+                patch.object(spawn.time, 'monotonic', side_effect=lambda: now[0]), \
+                patch.object(spawn, 'rename_noreplace') as rename:
+            with self.assertRaisesRegex(RuntimeError, 'expired before publication'):
+                spawn.publish_verified_stage(self.root, target, 'resolved', 100.0)
+            rename.assert_not_called()
+        self.assertFalse(target.exists())
+        self.assertTrue(self.receipt.is_file())
+        self.assertTrue((self.root / 'level.dat').is_file())
+        self.assertEqual('pending\n', (self.root / spawn.STATUS).read_text())
 
     def test_v3_receipt_matches_saved_state_without_a_biome_whitelist(self):
         # No config/lineage-biomes.txt exists in this fixture.

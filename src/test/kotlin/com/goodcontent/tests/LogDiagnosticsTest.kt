@@ -31,4 +31,21 @@ class LogDiagnosticsTest {
         val present = report["raw_logs_retained"] as Map<String, Boolean>
         assertFalse(present.getValue("client"))
     }
+
+    @Test fun `Heat log inventory attributes qualification and restore peer warnings separately`() {
+        val peer = directory.resolve("peer.log")
+        qualificationLog(peer).writeText("[01:02:03] [Render thread/WARN] [fixture/]: qualification peer only\n")
+        peer.writeText("[01:02:04] [Render thread/ERROR] [fixture/]: restored peer only\n")
+        val logs = runtimeDiagnosticLogs(directory, peer)
+        assertEquals(setOf("server", "client", "display", "peer", "qualify-server", "qualify-client", "qualify-display", "qualify-peer"), logs.keys)
+        assertEquals(setOf("server", "client", "display"), runtimeDiagnosticLogs(directory, null).keys)
+        val report = recordLogDiagnostics(directory, logs)
+        val mapper = jacksonObjectMapper()
+        val rows = directory.resolve("log-diagnostics.jsonl").toFile().readLines().map(mapper::readTree)
+        assertEquals(listOf("peer" to "ERROR", "qualify-peer" to "WARN"), rows.map { it.path("log").asText() to it.path("level").asText() })
+        val signatures = mapper.readTree(Path.of(report.getValue("signatures") as String).toFile())
+        val warning = signatures.path("signatures").single { it.path("headline").asText().contains("qualification peer only") }
+        assertEquals("qualify-peer", warning.path("occurrences").single().path("source").asText())
+        assertEquals(qualificationLog(peer).toString(), signatures.path("raw_logs").path("qualify-peer").asText())
+    }
 }

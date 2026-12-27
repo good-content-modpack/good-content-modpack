@@ -25,6 +25,9 @@ class TeleSoakLifecycleTest {
         var failTpsIn: String? = null
         var tpsProbeLatency = Duration.ZERO
         var rosterProbeLatency = Duration.ZERO
+        var arrivalProbeLatency = Duration.ZERO
+        var arrivalHeartbeats = 0
+        var currentProbeCount = 0
         val events = mutableListOf<Pair<String, Map<String, Any>>>()
         override fun startServer() { serverStarts++ }
         override fun awaitServerReady() { clock.now += Duration.ofMinutes(3).toNanos() }
@@ -46,12 +49,22 @@ class TeleSoakLifecycleTest {
             progress()
             check(prepared.add(dimension))
         }
-        override fun heartbeatDuringArrival() = heartbeat()
-        override fun teleportTo(dimension: String) {
+        override fun heartbeatDuringArrival(deadline: ProbeDeadline) { deadline.requireOpen("mock arrival heartbeat"); arrivalHeartbeats++; heartbeat() }
+        override fun heartbeatInDimension(dimension: String, deadline: ProbeDeadline?) {
+            deadline?.requireOpen("mock stable heartbeat")
+            check(current == dimension) { "player moved before qualified marker" }
+            heartbeat()
+        }
+        override fun teleportTo(dimension: String, deadline: ProbeDeadline) {
             ensureConnected(); check(dimension in prepared); current = dimension; teleports++
         }
-        override fun verifyArrival(dimension: String, progress: () -> Unit) {
-            check(current == dimension); progress()
+        override fun verifyArrival(dimension: String, deadline: ProbeDeadline, progress: (ProbeDeadline) -> Unit) {
+            check(current == dimension)
+            repeat(arrivalProbeLatency.seconds.toInt()) {
+                clock.sleep(Duration.ofSeconds(1))
+                progress(deadline)
+            }
+            progress(deadline)
             val index = (positionIndex[dimension] ?: 0) + 1
             positionIndex[dimension] = index
             val x = 10000.5 * index
@@ -59,8 +72,10 @@ class TeleSoakLifecycleTest {
                 "chunk_x" to kotlin.math.floor(x / 16).toInt(), "chunk_z" to 0, "novel_chunk" to true,
                 "route" to "remote_ungenerated_chunk"))
         }
-        override fun ensureInDimension(dimension: String) { check(current == dimension) }
-        override fun currentTps(): Double {
+        override fun ensureInDimension(dimension: String, deadline: ProbeDeadline?) { check(current == dimension) }
+        override fun currentTps(deadline: ProbeDeadline): Double {
+            deadline.requireOpen("mock TPS probe")
+            currentProbeCount++
             clock.now += tpsProbeLatency.toNanos()
             return if (current == failTpsIn) 18.9 else 19.8
         }
@@ -121,8 +136,8 @@ class TeleSoakLifecycleTest {
     @Test fun slowDwellTickCrossingScheduledRelocationNeverSleepsNegativeTime() {
         val clock = Clock(); val driver = Driver(clock)
         val delayed = object : TeleSoakDriver by driver {
-            override fun ensureInDimension(dimension: String) {
-                driver.ensureInDimension(dimension)
+            override fun ensureInDimension(dimension: String, deadline: ProbeDeadline?) {
+                driver.ensureInDimension(dimension, deadline)
                 if (driver.events.lastOrNull()?.first == "dwell_started") {
                     clock.now += Duration.ofSeconds(31).toNanos()
                 }
@@ -180,6 +195,56 @@ class TeleSoakLifecycleTest {
         assertEquals(1, driver.events.count { it.first == "dimension_roster" })
     }
 
+    @Test fun delayedArrivalServicesCurrentClientBeforeDwell() {
+        val clock = Clock()
+        val driver = Driver(clock).apply { arrivalProbeLatency = Duration.ofSeconds(25) }
+        runTeleSoak(driver, clock)
+        assertTrue(driver.arrivalHeartbeats >= 2)
+        assertTrue(driver.events.any { it.first == "dwell_completed" })
+    }
+
+    @Test fun hopBudgetStartsBeforeArrivalAndCannotBeExtendedByATpsResponse() {
+        val clock = Clock()
+        val driver = Driver(clock).apply { arrivalProbeLatency = Duration.ofSeconds(121) }
+        assertThrows(IllegalStateException::class.java) { runTeleSoak(driver, clock) }
+        assertEquals(0, driver.currentProbeCount)
+        assertEquals(0, driver.events.count { it.first == "arrival_verified" })
+
+        val slowClock = Clock()
+        val slow = Driver(slowClock).apply {
+            arrivalProbeLatency = Duration.ofSeconds(115)
+            tpsProbeLatency = Duration.ofSeconds(6)
+        }
+        assertThrows(IllegalStateException::class.java) { runTeleSoak(slow, slowClock) }
+        assertEquals(1, slow.currentProbeCount)
+        assertFalse(slow.events.any { it.first == "tps_sample" || it.first == "dwell_completed" })
+    }
+
+    @Test fun lateRefreshCannotRenewAnExpiredDimensionReceipt() {
+        val clock = Clock()
+        val previous = ProbeDeadline(clock::nanos, Duration.ofSeconds(30).toNanos())
+        val console = ProbeDeadline(clock::nanos, Duration.ofSeconds(60).toNanos())
+        val receipt = console.earlier(previous)
+        clock.sleep(Duration.ofMillis(29_900))
+        assertEquals(Duration.ofMillis(100), receipt.requireOpen("receipt"))
+        clock.sleep(Duration.ofMillis(101))
+        assertThrows(IllegalStateException::class.java) { receipt.requireOpen("receipt") }
+        assertTrue(console.requireOpen("console") > Duration.ZERO)
+    }
+
+    @Test fun finalDwellNeedsAFreshDimensionQualifiedMarkerEvenBetweenCadenceTicks() {
+        val clock = Clock()
+        val driver = Driver(clock, mutableListOf("minecraft:overworld")).apply { rosterProbeLatency = Duration.ofSeconds(1) }
+        val drifted = object : TeleSoakDriver by driver {
+            override fun heartbeatInDimension(dimension: String, deadline: ProbeDeadline?) {
+                if (clock.nanos() >= Duration.ofSeconds(1801).toNanos()) driver.current = "test:unsolicited_move"
+                driver.heartbeatInDimension(dimension, deadline)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) { runTeleSoak(drifted, clock) }
+        assertFalse(driver.events.any { it.first == "dwell_completed" || it.first == "tele_soak_complete" })
+    }
+
     @Test fun delayedProbesCannotMasqueradeAsThirtyContinuousGoodSeconds() {
         val clock = Clock(); val driver = Driver(clock).apply { tpsProbeLatency = Duration.ofSeconds(3) }
         assertThrows(IllegalStateException::class.java) { runTeleSoak(driver, clock) }
@@ -198,13 +263,22 @@ class TeleSoakLifecycleTest {
         }
     }
 
+    @Test fun nativeFontLandingCannotBypassMeasuredDistance() {
+        val receipt = TeleSoakReceipt()
+        fun landing(x: Double, chunk: Int) = mapOf("dimension" to "the_bumblezone:the_bumblezone", "x" to x, "z" to 0.5,
+            "chunk_x" to chunk, "chunk_z" to 0, "route" to "native_font", "novel_chunk" to true)
+        receipt.record("landing_verified", landing(0.5, 0))
+        assertThrows(IllegalStateException::class.java) { receipt.record("landing_verified", landing(16.5, 1)) }
+        receipt.record("landing_verified", landing(10_000.5, 625))
+    }
+
     @Test fun receiptCannotPromoteIncompleteOrFailedEvidence() {
         val clock = Clock(); val driver = Driver(clock)
         val receipt = TeleSoakReceipt()
         val observed = object : TeleSoakDriver by driver {
-            override fun verifyArrival(dimension: String, progress: () -> Unit) {
+            override fun verifyArrival(dimension: String, deadline: ProbeDeadline, progress: (ProbeDeadline) -> Unit) {
                 val before = driver.events.size
-                driver.verifyArrival(dimension, progress)
+                driver.verifyArrival(dimension, deadline, progress)
                 driver.events.drop(before).filter { it.first == "landing_verified" }.forEach { (name, fields) ->
                     receipt.record(name, fields)
                 }
@@ -230,9 +304,9 @@ class TeleSoakLifecycleTest {
         val hourClock = Clock(); val hourDriver = Driver(hourClock)
         val hourReceipt = TeleSoakReceipt(overworldOnly = true)
         val observedHour = object : TeleSoakDriver by hourDriver {
-            override fun verifyArrival(dimension: String, progress: () -> Unit) {
+            override fun verifyArrival(dimension: String, deadline: ProbeDeadline, progress: (ProbeDeadline) -> Unit) {
                 val before = hourDriver.events.size
-                hourDriver.verifyArrival(dimension, progress)
+                hourDriver.verifyArrival(dimension, deadline, progress)
                 hourDriver.events.drop(before).filter { it.first == "landing_verified" }.forEach { (name, fields) ->
                     hourReceipt.record(name, fields)
                 }
@@ -258,8 +332,8 @@ class TeleSoakLifecycleTest {
     @Test fun lostPlayerDuringSweepCannotPassOrReconnect() {
         val clock = Clock(); val driver = Driver(clock)
         val base = object : TeleSoakDriver by driver {
-            override fun teleportTo(dimension: String) {
-                driver.teleportTo(dimension)
+            override fun teleportTo(dimension: String, deadline: ProbeDeadline) {
+                driver.teleportTo(dimension, deadline)
                 if (driver.teleports == 4) driver.connection = false
             }
         }

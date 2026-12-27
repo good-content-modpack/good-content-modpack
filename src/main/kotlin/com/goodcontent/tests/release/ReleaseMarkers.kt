@@ -5,8 +5,6 @@ import com.goodcontent.tests.Hashes
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.time.Instant
 
 /** Immutable, candidate-bound claims. A packaged artifact is not a runtime pass. */
@@ -70,11 +68,6 @@ internal object ReleaseMarkers {
     }
 
     private fun create(path: Path, value: Any) {
-        require(!Files.exists(path)) { "refusing existing release claim: $path" }
-        val temporary = path.resolveSibling(".${path.fileName}.${java.util.UUID.randomUUID()}.tmp")
-        try {
-            Files.write(temporary, mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(value), StandardOpenOption.CREATE_NEW)
-            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE)
-        } finally { Files.deleteIfExists(temporary) }
+        publishImmutableFile(path, mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(value))
     }
 }

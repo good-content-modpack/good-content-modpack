@@ -282,12 +282,16 @@ package_dist() {
   # Record exact filenames, URLs and digests while packaging. Standalone sessions
   # materialize this lock instead of importing from or resolving the live checkout.
   python3 - "$ROOT" "$client_dir/good-content.zip" <<'PY'
-import json, pathlib, sys, tomllib, zipfile
+import importlib.util, json, pathlib, sys, tomllib, zipfile
 root, output = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+validator_spec = importlib.util.spec_from_file_location('materialize_client', root / 'src/main/resources/materialize_client.py')
+validator = importlib.util.module_from_spec(validator_spec)
+validator_spec.loader.exec_module(validator)
 artifacts = []
 with zipfile.ZipFile(output) as archive:
     members = set(archive.namelist())
-    manifest = {(row['projectID'], row['fileID']) for row in json.loads(archive.read('manifest.json'))['files']}
+    manifest_doc = json.loads(archive.read('manifest.json'))
+    manifest = {(row['projectID'], row['fileID']) for row in manifest_doc['files']}
 for folder in ('mods', 'resourcepacks', 'shaderpacks', 'tacz'):
     for path in sorted((root / folder).glob('*.pw.toml')):
         item = tomllib.loads(path.read_text())
@@ -305,8 +309,10 @@ for folder in ('mods', 'resourcepacks', 'shaderpacks', 'tacz'):
         if cf:
             record.update(project_id=cf['project-id'], file_id=cf['file-id'])
         artifacts.append(record)
+lock = {'schema': 'bc.client_artifacts.v1', 'artifacts': artifacts}
+validator.client_artifact_plan(manifest_doc, lock)
 with zipfile.ZipFile(output, 'a', compression=zipfile.ZIP_DEFLATED) as archive:
-    archive.writestr('good-content-artifacts.json', json.dumps({'schema': 'bc.client_artifacts.v1', 'artifacts': artifacts}, indent=2))
+    archive.writestr('good-content-artifacts.json', json.dumps(lock, indent=2))
 PY
   stage_side server "$stage"
   verify_upstream_interfaces "$client_dir/good-content.zip" "$stage" || fail 'native ParCool / VS compatibility contract failed'

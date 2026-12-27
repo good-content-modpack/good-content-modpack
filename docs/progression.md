@@ -867,7 +867,7 @@ The pack uses Epic Fight 20.15.5. Every chassis in the 44-entry balance catalogu
 | Trident | Javelin |
 | Integration ranged | Longbow, Crossbow, Swasher |
 
-For adaptive tools, first-person idle and movement use Epic Fight's own hold and walk clips, including transitions between those motions. This changes only the rendered tool joint, not gameplay reach, third-person poses, attacks, item use or dedicated POV animations.
+Adaptive tools retain Epic Fight's native first-person positioning and orientation during idle, movement and transitions. Tool heads may sit below the field of view at idle.
 
 **Learn the combo once, then choose it on your character.** With no alternate style selected, land each distinct native basic attack (including dash and aerial attacks) on enemies. Progress accumulates across fights. Choose the learned combo in Fighting Styles to use it on other supported melee weapons. Return to the weapon's own style to learn another. The held weapon keeps its stats, innate skill and equipment rules.
 

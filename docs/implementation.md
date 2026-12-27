@@ -816,7 +816,7 @@ Trees 1.4.11 does not load them from there) or restore references to unregistere
 blocks.
 
 Realistic Block Physics gives narrow Create transmission blocks an anchored-network profile.
-Framed item frames and Hexerei drying racks use support-only wall attachment. Hexerei fluids,
+Create clipboards, Framed item frames and Hexerei drying racks use support-only wall attachment. Hexerei fluids,
 functional furniture, and internal multiblock/model-state blocks are excluded from structural
 physics; its windows, fabric blocks, and shaped fabric carpets use glass, wool, and carpet profiles.
 Pollution of the Realms ash layers are excluded from solid physics. Every custom Realistic Ores deposit covered by

@@ -4,6 +4,16 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 
+internal fun qualificationLog(log: Path): Path = log.resolveSibling("qualify-${log.fileName}")
+
+internal fun runtimeDiagnosticLogs(directory: Path, peerLog: Path?): Map<String, Path> {
+    val active = linkedMapOf("server" to directory.resolve("server.log"), "client" to directory.resolve("client.log"),
+        "display" to directory.resolve("display.log"))
+    if (peerLog == null) return active
+    active["peer"] = peerLog
+    return active + active.entries.associate { (role, log) -> "qualify-$role" to qualificationLog(log) }
+}
+
 /** Keep an indexed view of nonfatal messages as well as the complete raw logs. */
 internal fun recordLogDiagnostics(directory: Path, logs: Map<String, Path>): Map<String, Any> {
     val pattern = Regex("""(?:\[[^]\r\n]*/|\s)(WARN|ERROR|FATAL)\b""")

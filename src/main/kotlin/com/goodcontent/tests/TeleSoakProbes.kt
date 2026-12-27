@@ -7,13 +7,15 @@ import java.nio.file.Path
 /** Parse fresh, actual Forge/diagnostics output; missing or partial probes are failures, never default 20 TPS. */
 internal object TeleSoakProbes {
     private val mapper = jacksonObjectMapper()
+    private val dimensionId = Regex("[a-z0-9_.-]+:[a-z0-9_./-]+")
     private val tpsLine = Regex("Overall: Mean tick time: ([0-9]+(?:\\.[0-9]+)?) ms\\. Mean TPS: ([0-9]+(?:\\.[0-9]+)?)")
+    private val serverReply = Regex("""^(?:\[\d{2}:\d{2}:\d{2}(?:\.\d+)?] )?\[Server thread/INFO](?: \[(?:[\w.]+[./])?MinecraftServer/?])?: (.*)$""")
 
     fun dimensions(output: Path): List<String> {
         val snapshot = mapper.readTree(Files.readAllBytes(output.resolve("snapshot.json")))
         val result = mapper.readTree(Files.readAllBytes(output.resolve("dimensions.json")))
-        require(snapshot.path("snapshot_id").asText().isNotBlank() &&
-            snapshot.path("snapshot_id").asText() == result.path("snapshot_id").asText()) {
+        val snapshotId = snapshot.path("snapshot_id")
+        require(snapshotId.isTextual && snapshotId.textValue().isNotBlank() && snapshotId == result.path("snapshot_id")) {
             "dimension roster and completion must share a fresh snapshot ID"
         }
         require(result.path("schema").asText() == "bc.dimensions.v1" && result.path("complete").asBoolean(false) &&
@@ -35,13 +37,19 @@ internal object TeleSoakProbes {
             result.path("loaded_not_registered_dimensions") == result.path("dynamic_loaded_dimensions")) {
             "actual LevelStem registered/loaded dimension roster is absent or incomplete"
         }
-        val ids = values.map { it.asText() }
-        val registeredIds = registered.map { it.asText() }
+        fun idsFrom(roster: com.fasterxml.jackson.databind.JsonNode) = roster.map { node ->
+            require(node.isTextual && dimensionId.matches(node.textValue())) { "invalid native dimension identifier" }
+            node.textValue()
+        }
+        val ids = idsFrom(values)
+        val registeredIds = idsFrom(registered)
+        val dynamicIds = idsFrom(result.path("dynamic_loaded_dimensions"))
+        val equalClaim = result.path("registered_loaded_dimensions_match")
         require(ids.isNotEmpty() && ids.size == ids.toSet().size && "minecraft:overworld" in ids &&
-            result.path("registered_loaded_dimensions_match").asBoolean(false) == (registeredIds.toSet() == ids.toSet()) &&
+            equalClaim.isBoolean && equalClaim.booleanValue() == (registeredIds.toSet() == ids.toSet()) &&
             registeredIds.isNotEmpty() && registeredIds.size == registeredIds.toSet().size &&
-            registeredIds.toSet().all { it in ids } &&
-            result.path("dynamic_loaded_dimensions").map { it.asText() }.toSet() == (ids.toSet() - registeredIds.toSet())) {
+            registeredIds.toSet().all { it in ids } && dynamicIds.size == dynamicIds.toSet().size &&
+            dynamicIds.toSet() == (ids.toSet() - registeredIds.toSet())) {
             "actual LevelStem and live loaded dimension IDs differ, duplicate or omit dimensions"
         }
         return ids
@@ -57,11 +65,21 @@ internal object TeleSoakProbes {
     }
 
     /** /forge tps overall mean of the actual server tick-time ring. */
-    fun overallTps(consoleAfterCommand: String): Double {
-        val samples = consoleAfterCommand.lineSequence().mapNotNull { tpsLine.find(it)?.groupValues?.get(2)?.toDoubleOrNull() }.toList()
-        require(samples.size == 1 && samples.single().isFinite() && samples.single() in 0.0..20.0001) {
-            "one fresh Forge overall TPS result required; observed ${samples.size}"
-        }
-        return samples.single()
+    fun overallTps(consoleAfterCommand: String): Double = requireNotNull(overallTpsOrNull(consoleAfterCommand)) {
+        "one fresh Forge overall TPS result required; observed none"
+    }
+
+    fun overallTpsOrNull(consoleAfterCommand: String): Double? {
+        val samples = consoleAfterCommand.lineSequence().mapNotNull { record ->
+            val message = serverReply.matchEntire(record)?.groupValues?.get(1) ?: return@mapNotNull null
+            if (!message.startsWith("Overall:")) return@mapNotNull null
+            val sample = requireNotNull(tpsLine.matchEntire(message)) { "malformed Forge overall TPS record" }
+            val ms = sample.groupValues[1].toDouble()
+            val tps = sample.groupValues[2].toDouble()
+            require(ms.isFinite() && tps.isFinite() && tps in 0.0..20.0001) { "invalid Forge overall TPS values" }
+            tps
+        }.toList()
+        require(samples.size <= 1) { "one fresh Forge overall TPS result required; observed ${samples.size}" }
+        return samples.singleOrNull()
     }
 }

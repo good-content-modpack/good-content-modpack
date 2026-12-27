@@ -28,6 +28,8 @@ import zipfile
 BUDGET = 600.0
 RECEIPT = Path('data/lineage/initial-spawn-attempt-v2.tsv')
 OUTCOME = Path('data/lineage/initial-spawn-outcome-v2.tsv')
+START = Path('data/lineage/initial-spawn-start-v2.tsv')
+START_RECORD = b'BC_INITIAL_SPAWN_START_V2\n'
 STATUS = Path('data/lineage/initial-spawn-v1.tsv')
 LOGIN = Path('data/lineage/initial-spawn-login-v1.tsv')
 MAX_NBT = 16 * 1024 * 1024
@@ -78,26 +80,59 @@ def atomic_bytes(path: Path, content: bytes) -> None:
 
 
 def properties(raw: bytes) -> dict[str, str]:
-    # Java server.properties accepts ordinary ISO-8859-1 property bytes; preserve raw bytes on restore.
+    # Admit only unambiguous single-line ASCII key=value assignments. Other
+    # spellings are legal to Java but must not disappear during the closed-stage
+    # rewrite. Preserve validated raw value escapes on nonidentity settings.
+    if not raw.isascii():
+        fail('ambiguous server.properties encoding; normalize to ASCII before staging')
     result: dict[str, str] = {}
-    for line in raw.decode('latin-1').splitlines():
-        if not line or line.lstrip().startswith(('#', '!')):
+    for line in re.split(r'\r\n|\r|\n', raw.decode('ascii')):
+        visible = line.lstrip(' \t\f')
+        if not visible or visible.startswith(('#', '!')):
             continue
-        # Java Properties also accepts ':' and whitespace separators. Never mistake an
-        # alternate level-seed assignment for a blank random seed or silently rewrite it.
-        if re.match(r'^\s*level(?:\\)?-seed(?:\s|:|=|$)', line) and not line.startswith('level-seed='):
-            fail('ambiguous level-seed property syntax; normalize server.properties before staging')
-        if '=' not in line:
-            continue
-        key, value = line.split('=', 1)
+        row = re.fullmatch(r'([A-Za-z0-9_.-]+)=([\x20-\x7e\t\f]*)', line)
+        if row is None:
+            fail('ambiguous server.properties syntax; normalize to key=value before staging')
+        key, value = row.groups()
+        value = value.lstrip(' \t\f')
         if key in result:
             fail(f'duplicate server property: {key}')
+        if key in ('level-name', 'level-seed') and '\\' in value:
+            fail(f'ambiguous escaped {key}; use an unescaped ASCII value before staging')
+        if not re.fullmatch(r"(?:[^\\]|\\(?:[tfnr :=#!\\]|u[0-9a-fA-F]{4}))*", value):
+            fail(f'ambiguous escape or continuation in {key}; normalize before staging')
         result[key] = value
     return result
 
 
+JAVA_TRIM = ''.join(chr(code) for code in range(33))
+
+
 def seed_mode(raw: str | None) -> str:
-    return 'unknown' if raw is None else 'random' if not raw.strip() else 'explicit'
+    return 'unknown' if raw is None else 'random' if not raw.strip(JAVA_TRIM) else 'explicit'
+
+
+def expected_world_seed(mode: str, raw: str | None) -> int | None:
+    """Forge 1.20.1 WorldOptions.parseSeed: trim, signed long or Java String.hashCode."""
+    if mode == 'unknown':
+        if raw is not None:
+            fail('unknown seed provenance must not override the configured seed')
+        return None
+    seed = (raw or '').strip(JAVA_TRIM)
+    if mode not in ('explicit', 'random') or not seed or not seed.isascii():
+        fail('missing or invalid staged seed value')
+    if re.fullmatch(r'[+-]?[0-9]+', seed):
+        magnitude = seed.lstrip('+-').lstrip('0') or '0'
+        if len(magnitude) <= 19:
+            value = int(magnitude) * (-1 if seed.startswith('-') else 1)
+            if -(2 ** 63) <= value < 2 ** 63:
+                return value
+    if mode == 'random':
+        fail('generated staged seed is outside the native signed long contract')
+    code = 0
+    for character in seed:
+        code = (31 * code + ord(character)) & 0xffffffff
+    return code if code < 2 ** 31 else code - 2 ** 32
 
 
 def staged_properties(original: bytes, stage: str, seed: str | None) -> bytes:
@@ -108,7 +143,10 @@ def staged_properties(original: bytes, stage: str, seed: str | None) -> bytes:
     if seed is not None:
         values['level-seed'] = seed
     # During a closed stage preserving comments is unnecessary. The exact original bytes are restored.
-    return ''.join(f'{key}={value}\n' for key, value in values.items()).encode('latin-1')
+    staged = ''.join(f'{key}={value}\n' for key, value in values.items()).encode('ascii')
+    if properties(staged) != values:
+        fail('staged server.properties would not preserve the selected values')
+    return staged
 
 
 def require_companion_admission_gate(root: Path) -> None:
@@ -230,7 +268,7 @@ def ensure_uninhabited(world: Path) -> None:
 
 
 def receipt_info(world: Path, identity: str, target: str, mode: str, attempt: int,
-                 *, legacy_v2: bool = False) -> str:
+                 *, legacy_v2: bool = False, expected_seed: int | None = None) -> str:
     # Keep the established filename for all schemas. V4 records nine biome columns;
     # V3 remains readable for rollback and existing saves, while V2 is historical only.
     file = world / RECEIPT
@@ -265,6 +303,8 @@ def receipt_info(world: Path, identity: str, target: str, mode: str, attempt: in
     x, y, z = (int(value) for value in coordinates[1:])
     if seed < -(2 ** 63) or seed >= 2 ** 63:
         fail('candidate receipt seed is out of range')
+    if expected_seed is not None and seed != expected_seed:
+        fail('candidate seed differs from the staged effective seed')
     biome = lines[8][6:]
     if not re.fullmatch(r'[a-z0-9_.-]+:[a-z0-9_./-]+', biome):
         fail('candidate receipt biome is malformed')
@@ -306,15 +346,16 @@ def receipt_info(world: Path, identity: str, target: str, mode: str, attempt: in
                 if index == 4 and (fields[5] != biome or sample_base != base):
                     fail('candidate neighborhood center differs from saved spawn')
     data, generator = saved_level(world / 'level.dat')
+    saved_seed = generator.get('seed')
     if (data.get('SpawnX'), data.get('SpawnY'), data.get('SpawnZ')) != (x, y, z) \
-            or generator.get('seed') != seed:
+            or type(saved_seed) is not int or saved_seed != seed:
         fail('saved level.dat spawn or seed differs from candidate receipt')
     if (world / STATUS).read_text(encoding='utf-8').strip() != 'pending':
         fail('candidate reported publication before the supervisor verified the save')
     return status
 
 
-def stopped(process: subprocess.Popen, timeout: float = 60.0) -> int:
+def stopped(process: subprocess.Popen, timeout: float = 60.0) -> tuple[int, bool]:
     if process.poll() is None:
         try:
             process.stdin.write('stop\n')
@@ -322,15 +363,30 @@ def stopped(process: subprocess.Popen, timeout: float = 60.0) -> int:
         except (BrokenPipeError, OSError):
             pass
     try:
-        return process.wait(timeout=timeout)
+        return process.wait(timeout=timeout), True
     except subprocess.TimeoutExpired:
         log('staged server did not stop cleanly; terminating without publication')
         process.terminate()
         try:
-            return process.wait(timeout=15)
+            return process.wait(timeout=15), False
         except subprocess.TimeoutExpired:
             process.kill()
-            return process.wait(timeout=15)
+            return process.wait(timeout=15), False
+
+
+def stage_started(path: Path) -> bool:
+    if path.is_symlink():
+        fail('initial spawn start marker may not be a symlink')
+    if not path.exists():
+        return False
+    if not path.is_file():
+        fail('initial spawn start marker must be a regular file')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        raw = stream.read(len(START_RECORD) + 1)
+    # Forge creates this file before writing the marker; a partial write is not admission.
+    if not START_RECORD.startswith(raw):
+        fail('initial spawn start marker is malformed')
+    return raw == START_RECORD
 
 
 def run_stage(root: Path, stage: Path, mode: str, target: str, identity: str,
@@ -345,19 +401,26 @@ def run_stage(root: Path, stage: Path, mode: str, target: str, identity: str,
     process = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,
                                stdout=sys.stdout, stderr=subprocess.STDOUT, text=True)
     status_file = stage / STATUS
-    start_file = stage / 'data/lineage/initial-spawn-start-v2.tsv'
+    start_file = stage / START
     receipt = stage / RECEIPT
     outcome = stage / OUTCOME
     try:
         began = time.monotonic()
         last = began - 10
         failed_since = None
+        observed_start = False
         while process.poll() is None:
-            if deadline is None and start_file.is_file():
-                deadline = time.monotonic() + BUDGET
-                log(f'phase=screen attempt={attempt} elapsed=0s budget={int(BUDGET)}s')
+            reported_outcome = receipt.is_file() or outcome.is_file()
             now = time.monotonic()
-            if receipt.is_file() or outcome.is_file():
+            if not observed_start:
+                if now - began > 900:
+                    fail('staged server did not reach its first seed probe in 15 minutes')
+                if stage_started(start_file):
+                    observed_start = True
+                    if deadline is None:
+                        deadline = now + BUDGET
+                        log(f'phase=screen attempt={attempt} elapsed=0s budget={int(BUDGET)}s')
+            if reported_outcome:
                 break
             if status_file.is_file() and status_file.read_text(encoding='utf-8').strip() == 'failed':
                 failed_since = now if failed_since is None else failed_since
@@ -366,28 +429,48 @@ def run_stage(root: Path, stage: Path, mode: str, target: str, identity: str,
             if deadline is not None and now >= deadline:
                 log(f'phase=deadline attempt={attempt} elapsed={int(BUDGET)}s; refusing unsafe publication')
                 break
-            if deadline is None and now - began > 900:
-                fail('staged server did not reach its first seed probe in 15 minutes')
             if now - last >= 10:
                 log(f'phase=waiting attempt={attempt} elapsed={0 if deadline is None else int(BUDGET - deadline + now)}s')
                 last = now
             time.sleep(0.2)
-        code = stopped(process)
+        code, clean = stopped(process)
+        if not clean:
+            fail('staged server required shutdown escalation; candidate retained without publication')
         if code != 0:
             fail(f'staged server exited unsuccessfully ({code}); candidate retained')
-        if deadline is not None and time.monotonic() >= deadline:
+        if not observed_start or deadline is None:
+            fail('staged server did not publish an observed native start marker; candidate retained')
+        if time.monotonic() >= deadline:
             fail('ten-minute candidate preparation/verification budget expired before clean shutdown')
         if receipt.is_file():
-            return 'verified', deadline or time.monotonic() + BUDGET
+            return 'verified', deadline
         if outcome.is_file():
             lines = outcome.read_text(encoding='utf-8').splitlines()
             if len(lines) == 3 and lines[0] == 'BC_INITIAL_SPAWN_OUTCOME_V2' \
                     and lines[1] == 'kind\tretry' and lines[2].startswith('reason\t'):
-                return 'retry', deadline or time.monotonic() + BUDGET
+                return 'retry', deadline
         fail('initial spawn search encountered a technical failure or its ten-minute deadline')
     finally:
         if process.poll() is None:
             stopped(process)
+
+
+def publish_verified_stage(stage: Path, final: Path, status: str, deadline: float) -> None:
+    for durable in (stage / RECEIPT, stage / 'level.dat'):
+        descriptor = os.open(durable, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    if final.exists() or final.is_symlink():
+        fail('desired world appeared during staging; refusing to replace it')
+    atomic_bytes(stage / STATUS, (status + '\n').encode())
+    sync_directory(stage)
+    if time.monotonic() >= deadline:
+        atomic_bytes(stage / STATUS, b'pending\n')
+        fail('ten-minute candidate preparation/verification budget expired before publication; candidate retained')
+    rename_noreplace(stage, final)
+    sync_directory(final.parent)
 
 
 def run(root: Path, world: str, forge_args: list[str]) -> None:
@@ -437,6 +520,7 @@ def run(root: Path, world: str, forge_args: list[str]) -> None:
             stage = universe / stage_name
             identity = f'{run_id}-{number}'
             attempt_seed = str(new_seed(used)) if mode == 'random' else seed_input
+            expected_seed = expected_world_seed(mode, attempt_seed)
             encoded_input = base64.b64encode((attempt_seed or '').encode('latin-1')).decode('ascii') or '-'
             atomic_bytes(transaction / f'attempt-{number}-supervisor-v2.tsv', (
                 'BC_INITIAL_SPAWN_SUPERVISOR_V2\n'
@@ -456,19 +540,8 @@ def run(root: Path, world: str, forge_args: list[str]) -> None:
                 sync_directory(transaction)
                 log(f'phase=retry attempt={number} elapsed={int(BUDGET - deadline + time.monotonic())}s reason=no safe native site')
                 continue
-            status = receipt_info(stage, identity, world, mode, number)
-            for durable in (stage / RECEIPT, stage / 'level.dat'):
-                descriptor = os.open(durable, os.O_RDONLY | os.O_NOFOLLOW)
-                try:
-                    os.fsync(descriptor)
-                finally:
-                    os.close(descriptor)
-            if final.exists() or final.is_symlink():
-                fail('desired world appeared during staging; refusing to replace it')
-            atomic_bytes(stage / STATUS, (status + '\n').encode())
-            sync_directory(stage)
-            rename_noreplace(stage, final)
-            sync_directory(root)
+            status = receipt_info(stage, identity, world, mode, number, expected_seed=expected_seed)
+            publish_verified_stage(stage, final, status, deadline)
             published = True
             log(f'phase=published attempt={number} elapsed={int(BUDGET - deadline + time.monotonic())}s; reopening verified save')
             break

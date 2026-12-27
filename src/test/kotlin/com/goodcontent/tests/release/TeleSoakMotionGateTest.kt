@@ -15,8 +15,8 @@ class TeleSoakMotionGateTest {
         val time = "2026-01-01T00:00:00Z"
         val dimension = "minecraft:overworld"
         val lines = mutableListOf(
-            """{"type":"dimension_roster","time":"$time","dimensions":["$dimension"],"registered_dimensions":["$dimension"],"excluded_dimensions":[]}""",
             """{"type":"client_joined","time":"$time"}""",
+            """{"type":"dimension_roster","time":"$time","dimensions":["$dimension"],"registered_dimensions":["$dimension"],"excluded_dimensions":[]}""",
             """{"type":"heartbeat","time":"$time","marker":"live","client_received":true,"server_alive":true}""",
         )
         listOf("hop_started", "relocation_started").forEachIndexed { ordinal, type ->

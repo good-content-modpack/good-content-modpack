@@ -6,8 +6,10 @@ import com.goodcontent.tests.CandidatePair
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -108,6 +110,7 @@ fun main(args: Array<String>) {
     val runId = System.getenv("BC_TEST_RUN_ID")?.takeIf { it.isNotBlank() }
         ?: DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
             .format(Instant.now()) + "-" + ProcessHandle.current().pid()
+    requireReleaseRunId(runId)
     val evidence = root.resolve("generated/test-evidence/$runId/release").also { it.createDirectories() }
     val staging = evidence.resolve("staged-jars").also { it.createDirectories() }
     val smokeEvidence = root.resolve("generated/test-evidence/$runId/smoke/run.json")
@@ -143,11 +146,8 @@ fun main(args: Array<String>) {
     println("custom source revision check: " + sourceUpdates.groupingBy { it.status }.eachCount().toSortedMap())
 
     if (!useBundledMods) {
-        val dependencyWarmup = root.resolve("build/release-dependency-warmup/$runId")
-        try {
-            runLogged(root, packageResolveCommand(root, dependencyWarmup), evidence.resolve("dependency-cache.log"))
-        } finally {
-            dependencyWarmup.toFile().deleteRecursively()
+        withReleaseDependencyWarmup(root, runId) { dir ->
+            runLogged(root, packageResolveCommand(root, dir), evidence.resolve("dependency-cache.log"))
         }
     }
 
@@ -215,6 +215,7 @@ fun main(args: Array<String>) {
     requireRetiredCookingAbsent(candidates)
     val ready = candidates.release.resolve("ready.json")
     require(!ready.exists()) { "new packaged release unexpectedly has a ready marker" }
+    val members = validateOrdinaryReleaseMembers(candidates, built)
     val provenance = mapOf(
         "schema" to "bc.fresh_dist_provenance.v1",
         "created_at" to Instant.now().toString(),
@@ -251,7 +252,7 @@ fun main(args: Array<String>) {
     mapper.writerWithDefaultPrettyPrinter().writeValue(evidence.resolve("provenance.json").toFile(), provenance)
     val inventory = evidence.resolve("archive-members.json")
     writeNewJson(inventory, mapOf("schema" to "bc.archive_members.v1", "candidates" to candidates.document(),
-        "members" to archiveMembers(candidates.client, "client", manifest.mods) + archiveMembers(candidates.server, "server", manifest.mods)))
+        "members" to members))
     ReleaseMarkers.packageReady(candidates, runId, evidence.resolve("provenance.json"), inventory, tiers)
     val started = Instant.now()
     val passed = linkedMapOf<String, Path>()
@@ -305,6 +306,17 @@ internal fun locateNewRelease(root: Path, previous: Set<Path>): CandidatePair {
     return CandidateLocator.locate(client, server)
 }
 
+internal data class RuntimeJarBuild(val task: String, val output: Path, val environment: Map<String, String>)
+
+private fun runtimeJarOutput(repository: Path, mod: ActiveMod): Path = repository.resolve("build/libs").resolve(mod.artifact)
+
+internal fun runtimeJarBuild(repository: Path, evidence: Path, mod: ActiveMod): RuntimeJarBuild {
+    val abyssal = mod.repository == "underwater-city-dimension"
+    return RuntimeJarBuild(if (abyssal) "jar" else "stageRuntimeJar", runtimeJarOutput(repository, mod),
+        if (abyssal) mapOf("ABYSSAL_WORK_ROOT" to evidence.resolve("abyssal-runtime").toAbsolutePath().normalize().toString())
+        else emptyMap())
+}
+
 internal fun build(
     root: Path,
     workspace: Path,
@@ -330,6 +342,7 @@ internal fun build(
         val commit = sourceUpdate.localCommit
         return BuiltMod(mod, commit, staged, Hashes.sha256(staged), "reused")
     }
+    val runtime = runtimeJarBuild(repository, evidence, mod)
     Files.createDirectories(nativeLock.parent)
     val buildCommand = listOf("flock", "--wait", "1800", nativeLock.toString(),
         repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2") +
@@ -340,7 +353,7 @@ internal fun build(
         (if (mod.repository == "better-spaceflight") {
             val tmp = evidence.resolve("spaceflight-gradle-tmp").also { Files.createDirectories(it) }
             listOf("-Dorg.gradle.jvmargs=-Xmx2G -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=$tmp")
-        } else emptyList()) + listOf(if (mod.repository == "underwater-city-dimension") "jar" else "stageRuntimeJar") +
+        } else emptyList()) + listOf(runtime.task) +
         if (mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning") {
             listOf("-PkaleidoscopeJar=${requirePinnedKaleidoscopeJar()}")
         } else if (mod.repository == "thirst-was-taken-water-collection-and-purification") {
@@ -366,8 +379,7 @@ internal fun build(
                 "-PtypedSpiceCompileClasses=$spiceClasses",
                 "-PgameplayNoticesRuntimeJar=${staging.resolve("hud-notification-library-1.0.1.jar")}")
         } else emptyList()
-    val buildEnvironment = providerBuildEnvironment(staging) + when (mod.repository) {
-        "underwater-city-dimension" -> mapOf("ABYSSAL_WORK_ROOT" to evidence.resolve("abyssal-runtime").toString())
+    val buildEnvironment = providerBuildEnvironment(staging) + runtime.environment + when (mod.repository) {
         "lineage-world-succession-and-inheritance" -> {
             val fixture = evidence.resolve("world-axiom-compile-only").also { Files.createDirectories(it) }
             val names = listOf("timed-dimensional-expeditions-1.0.0.jar", "ore-deposits-and-surface-samples-0.3.0.jar",
@@ -386,7 +398,7 @@ internal fun build(
         else -> emptyMap()
     }
     runLogged(repository, buildCommand, log, buildEnvironment)
-    val jar = repository.resolve("build/libs").resolve(mod.artifact)
+    val jar = runtime.output
     require(Files.isRegularFile(jar)) { "${mod.repository} did not stage ${mod.artifact}" }
     require(jarDeclaresMod(jar, mod.modId)) { "${mod.artifact} does not declare ${mod.modId}" }
     Files.copy(jar, staged, StandardCopyOption.REPLACE_EXISTING)
@@ -468,7 +480,10 @@ internal fun annotateJar(path: Path, mod: ActiveMod, commit: String, fingerprint
             source.entries().asSequence()
                 .filter { it.name != SOURCE_METADATA_ENTRY }
                 .forEach { entry ->
-                    output.putNextEntry(JarEntry(entry))
+                    val copy = JarEntry(entry)
+                    // The uncompressed bytes and CRC are unchanged, but our encoder can use a different level.
+                    if (copy.method == java.util.zip.ZipEntry.DEFLATED) copy.compressedSize = -1L
+                    output.putNextEntry(copy)
                     source.getInputStream(entry).use { it.copyTo(output) }
                     output.closeEntry()
                 }
@@ -625,6 +640,44 @@ internal fun validateSmokeEvidence(path: Path, runId: String, candidates: Candid
             }
         } }
         require(seen) { "Missing KubeJS startup summary in $log" }
+    }
+}
+
+internal fun requireReleaseRunId(runId: String) {
+    require(runId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"))) {
+        "Release run ID must be a single path component (1–128 letters, digits, dots, underscores or hyphens, starting with a letter or digit)"
+    }
+}
+
+internal fun withReleaseDependencyWarmup(root: Path, runId: String, resolve: (Path) -> Unit) {
+    requireReleaseRunId(runId)
+    val build = root.resolve("build").createDirectories()
+    require(Files.isDirectory(build, NOFOLLOW_LINKS)) { "Unsafe release build directory: $build" }
+    val parent = build.resolve("release-dependency-warmup").createDirectories()
+    require(Files.isDirectory(parent, NOFOLLOW_LINKS)) { "Unsafe dependency warmup directory: $parent" }
+    // Creation succeeds only for a new directory; a failed acquisition must
+    // never enter the cleanup path for another run's existing files.
+    val dir = Files.createDirectory(parent.resolve(runId))
+    val stamp = Files.readAttributes(dir, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+    val owned = requireNotNull(stamp.fileKey()) { "Cannot establish ownership of warmup directory: $dir" }
+    val originalPath = dir.toRealPath()
+    var failure: Throwable? = null
+    try {
+        resolve(dir)
+    } catch (error: Throwable) {
+        failure = error
+        throw error
+    } finally {
+        try {
+            val current = Files.readAttributes(dir, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            require(current.isDirectory && current.fileKey() == owned && dir.toRealPath() == originalPath) {
+                "Dependency warmup directory was replaced; refusing cleanup: $dir"
+            }
+            Files.walk(dir).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }
+        } catch (cleanup: Exception) {
+            if (failure == null) throw cleanup
+            failure.addSuppressed(cleanup)
+        }
     }
 }
 
@@ -937,7 +990,7 @@ internal fun validateQualifiedFreshSource(
         mapper.convertValue(mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(source.externalInputs), List::class.java)) {
         "external inputs differ from qualification: ${mod.repository}"
     }
-    val raw = repository.resolve("build/libs").resolve(mod.artifact)
+    val raw = runtimeJarOutput(repository, mod)
     require(Hashes.sha256(raw) == source.rawSha256 && jarDeclaresMod(raw, mod.modId)) { "qualified raw runtime changed: ${mod.artifact}" }
 }
 
@@ -1058,9 +1111,12 @@ internal fun validateTeleSoakEvents(path: Path, dimensions: List<String>) {
     require(landings.size == dimensions.size * 2) { "TeleSoak must prove two fresh landings per dimension" }
     val visited = mutableMapOf<String, MutableSet<Pair<Int, Int>>>()
     val priorLocation = mutableMapOf<String, Pair<Double, Double>>()
-    landings.forEach { index ->
+    fun validateLanding(start: Int, arrival: Int, dimension: String) {
+        val index = landings.singleOrNull { it in start + 1 until arrival }
+        require(index != null && events[index].path("dimension").asText() == dimension) {
+            "TeleSoak hop lacks one landing for its own dimension: $dimension"
+        }
         val landing = events[index]
-        val dimension = landing.path("dimension").asText()
         val x = landing.path("x").asDouble(Double.NaN)
         val z = landing.path("z").asDouble(Double.NaN)
         val chunk = landing.path("chunk_x").asInt(Int.MIN_VALUE) to landing.path("chunk_z").asInt(Int.MIN_VALUE)
@@ -1099,9 +1155,8 @@ internal fun validateTeleSoakEvents(path: Path, dimensions: List<String>) {
             require(priorEnd < hop) { "TeleSoak visits overlap or precede roster discovery" }
             val arrival = unique("arrival_verified", dimension, circuit)
             val stable = unique("tps_stable", dimension, circuit)
-            require(hop < arrival && arrival < stable && (hop + 1 until arrival).count { it in landings } == 1) {
-                "TeleSoak arrival/recovery/unique landing event order invalid"
-            }
+            require(hop < arrival && arrival < stable) { "TeleSoak arrival/recovery event order invalid" }
+            validateLanding(hop, arrival, dimension)
             val receipts = (hop + 1 until arrival).map { events[it] }.filter { it.path("type").asText() == "client_dimension_receipt" }
             require(receipts.size == 1 && receipts.single().path("dimension").asText() == dimension &&
                 receipts.single().path("server_conditional").asBoolean() &&
@@ -1146,10 +1201,10 @@ internal fun validateTeleSoakEvents(path: Path, dimensions: List<String>) {
                 val start = relocation(dimension, circuit, ordinal, "relocation_started")
                 val arrival = relocation(dimension, circuit, ordinal, "relocation_arrival_verified")
                 val stable = relocation(dimension, circuit, ordinal, "relocation_tps_stable")
-                require(dwellStart < start && start < arrival && arrival < stable && stable < dwellEnd &&
-                    (start + 1 until arrival).count { it in landings } == 1) {
+                require(dwellStart < start && start < arrival && arrival < stable && stable < dwellEnd) {
                     "TeleSoak remote relocation lacks a fresh landing and TPS recovery"
                 }
+                validateLanding(start, arrival, dimension)
                 val receipts = (start + 1 until arrival).map { events[it] }.filter {
                     it.path("type").asText() == "client_dimension_receipt" && it.path("dimension").asText() == dimension
                 }
@@ -1321,11 +1376,13 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                 source.providerSha256.forEach { (name, hash) ->
                     require(name == Path.of(name).fileName.toString() && Hashes.sha256(staging.resolve(name)) == hash) { "fresh typed provider changed/not yet built: $name" }
                 }
-                runLogged(repository, listOf(repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2", "stageRuntimeJar") +
-                    freshGradleProperties(source, staging), evidence.resolve("fresh-${mod.repository}.log"), providerBuildEnvironment(staging))
+                val runtime = runtimeJarBuild(repository, evidence, mod)
+                runLogged(repository, listOf(repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2", runtime.task) +
+                    freshGradleProperties(source, staging), evidence.resolve("fresh-${mod.repository}.log"),
+                    providerBuildEnvironment(staging) + runtime.environment)
                 validateSource(source) // Includes equality to owner-qualified raw SHA.
                 val jar = staging.resolve(mod.artifact)
-                Files.copy(repository.resolve("build/libs/${mod.artifact}"), jar)
+                Files.copy(runtime.output, jar)
                 require(Hashes.sha256(jar) == source.rawSha256) { "raw output changed while copying: ${mod.repository}" }
                 built += BuiltMod(mod, source.head, jar, source.rawSha256, "fresh-source")
         }
@@ -1535,12 +1592,7 @@ internal class VisualReviewRequired(val pending: Path) : IllegalStateException("
 private fun fileSnapshot(path: Path) = FreshInputSnapshot(path.toAbsolutePath().normalize().toString(), Hashes.sha256(path))
 private fun writeNewJson(path: Path, value: Any) {
     path.parent.createDirectories()
-    require(!Files.exists(path)) { "immutable evidence/ready already exists: $path" }
-    val temporary = Files.createTempFile(path.parent, ".${path.fileName}.", ".tmp")
-    try {
-        mapper.writerWithDefaultPrettyPrinter().writeValue(temporary.toFile(), value)
-        Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE)
-    } finally { Files.deleteIfExists(temporary) }
+    publishImmutableFile(path, mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(value))
 }
 private fun streamHash(input: java.io.InputStream, algorithm: String = "SHA-256"): String {
     val digest = java.security.MessageDigest.getInstance(algorithm)
@@ -1590,13 +1642,32 @@ internal fun requireUnchangedThirdParty(baseline: List<ArchiveMember>, candidate
     fun binaries(members: List<ArchiveMember>) = members.filter { it.category == "third-party-binary" }.associate { (it.side to it.path) to it.sha256 }
     require(binaries(baseline) == binaries(candidate)) { "third-party binary added/deleted/upgraded; no exception is authorized" }
 }
-internal fun requireRawCustomMembers(members: List<ArchiveMember>, expected: Map<String, String>) {
+internal fun validateOrdinaryReleaseMembers(pair: CandidatePair, built: List<BuiltMod>): List<ArchiveMember> {
+    val mods = built.map { it.definition }
+    val expected = built.associate { it.definition.artifact to it.sha256 }
+    require(expected.size == built.size) { "duplicate accepted staged artifact name" }
+    val members = archiveMembers(pair.client, "client", mods) + archiveMembers(pair.server, "server", mods)
+    requireCustomMembers(members, expected, "accepted staged artifact")
+    val expectedPaths = expected.keys.flatMap { artifact ->
+        listOf("client" to "overrides/mods/$artifact") +
+            if (artifact == PARTICLE_CLIENT_JAR) emptyList() else listOf("server" to "good-content-server/mods/$artifact")
+    }.toSet()
+    require(members.filter { it.category == "custom" }.map { it.side to it.path }.toSet() == expectedPaths) {
+        "packaged custom runtime JAR placement differs from the accepted staged inventory"
+    }
+    return members
+}
+
+internal fun requireRawCustomMembers(members: List<ArchiveMember>, expected: Map<String, String>) =
+    requireCustomMembers(members, expected, "qualified RAW artifact")
+
+private fun requireCustomMembers(members: List<ArchiveMember>, expected: Map<String, String>, description: String) {
     listOf("client", "server").forEach { side -> expected.forEach { (artifact, sha) ->
         val matches = members.filter { it.side == side && it.path.endsWith("/mods/$artifact") }
         if (side == "server" && artifact == PARTICLE_CLIENT_JAR) {
             require(matches.isEmpty()) { "client particle mod on server" }
         } else {
-            require(matches.size == 1 && matches.single().sha256 == sha && matches.single().category == "custom") { "packaged JAR is not the qualified RAW artifact: $side/$artifact" }
+            require(matches.size == 1 && matches.single().sha256 == sha && matches.single().category == "custom") { "packaged JAR is not the $description: $side/$artifact" }
         }
     } }
 }
@@ -1691,6 +1762,10 @@ private fun createVisualPending(evidence: Path, runId: String, pair: CandidatePa
 }
 
 internal data class VisualAcceptance(val sessionId: String, val world: String, val ownershipId: String, val bindings: List<FreshInputSnapshot>)
+internal data class VisualWorldClaim(val sessionId: String, val world: Path, val ownershipId: String)
+
+private fun VisualAcceptance.worldClaim() = VisualWorldClaim(sessionId, Path.of(world), ownershipId)
+
 private fun visualWorldIdentity(world: Path): String {
     val marker = world.toRealPath().resolve(".bc-visual-world-id")
     require(Files.isRegularFile(marker) && !Files.isSymbolicLink(marker)) { "owned visual world lacks its immutable ownership marker" }
@@ -1698,6 +1773,44 @@ private fun visualWorldIdentity(world: Path): String {
         require(it.matches(Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))) { "invalid owned visual world identity" }
     }
 }
+internal fun verifyVisualWorldClaim(sessionPath: Path, session: com.fasterxml.jackson.databind.JsonNode,
+                                    candidates: com.fasterxml.jackson.databind.JsonNode): VisualWorldClaim {
+    val sessionId = session.path("run_id")
+    val worldField = session.path("world_directory")
+    val ownership = session.path("world_ownership_id")
+    require(session.path("schema").asText() == "bc.in_world_visual_session.v1" && session.path("candidates") == candidates &&
+        sessionId.isTextual && sessionId.textValue().isNotBlank() && worldField.isTextual && worldField.textValue().isNotBlank() &&
+        ownership.isTextual) { "visual capture has no verified world claim for this candidate" }
+    val world = Path.of(worldField.textValue()).toRealPath()
+    val parent = sessionPath.toRealPath().parent
+    require(Files.isDirectory(world) && world != parent && world.startsWith(parent) && visualWorldIdentity(world) == ownership.textValue()) {
+        "visual session is not bound to its actual owned world marker"
+    }
+    return VisualWorldClaim(sessionId.textValue(), world, ownership.textValue())
+}
+
+private fun attemptedVisualWorld(reviewPath: Path, pair: CandidatePair): VisualWorldClaim {
+    val review = mapper.readTree(reviewPath.toFile())
+    val snapshot = mapper.treeToValue(review.path("capture_session"), FreshInputSnapshot::class.java)
+    require(snapshot.kind == "file")
+    requireSnapshot(snapshot)
+    val sessionPath = Path.of(snapshot.path)
+    val session = mapper.readTree(sessionPath.toFile())
+    return verifyVisualWorldClaim(sessionPath, session, mapper.valueToTree(pair.document()))
+}
+
+internal fun recordVisualAttempt(attempts: Path, reviewPath: Path, status: String, claim: VisualWorldClaim?): Path {
+    require(status == "failed" || status == "validated" && claim != null)
+    // Unverified submissions are diagnostic only and cannot become replay blockers.
+    val directory = if (claim == null) attempts.resolveSibling("${attempts.fileName}-submissions") else attempts
+    val path = directory.resolve("${java.util.UUID.randomUUID()}.json")
+    val identity = if (claim == null) emptyMap() else mapOf("visual_session_id" to claim.sessionId,
+        "world_ownership_id" to claim.ownershipId, "world_directory" to claim.world.toString())
+    writeNewJson(path, mapOf("created_at" to Instant.now().toString(), "status" to status,
+        "review_path" to reviewPath.toAbsolutePath().normalize().toString()) + identity)
+    return path
+}
+
 internal fun requireUnusedVisualWorld(attempts: Path, sessionId: String, world: Path, ownershipId: String) {
     require(sessionId.isNotBlank() && Files.isDirectory(world))
     val actualWorld = world.toRealPath()
@@ -1732,11 +1845,8 @@ internal fun validateVisualReview(path: Path, runId: String, pair: CandidatePair
     requireSnapshot(sessionSnapshot)
     val sessionPath = Path.of(sessionSnapshot.path).toAbsolutePath().normalize()
     val session = mapper.readTree(sessionPath.toFile())
-    val sessionId = session.path("run_id").asText()
-    val worldPath = Path.of(session.path("world_directory").asText()).toRealPath()
+    val (sessionId, worldPath, ownershipId) = verifyVisualWorldClaim(sessionPath, session, review.path("candidates"))
     val world = worldPath.toString()
-    val ownershipId = visualWorldIdentity(worldPath)
-    require(ownershipId == session.path("world_ownership_id").asText()) { "visual session is not bound to its actual owned world marker" }
     val started = Instant.parse(session.path("started_at").asText())
     val finished = Instant.parse(session.path("completed_at").asText())
     val reviewed = Instant.parse(reviewer.path("reviewed_at").asText())
@@ -1816,34 +1926,20 @@ private fun validateStandaloneVisualTier(root: Path, marker: Path, reviewPath: P
         }
     }.toSet()
     val attempts = evidence.parent.resolve("visual/attempts").also { it.createDirectories() }
-    val attempted = runCatching {
-        val review = mapper.readTree(reviewPath.toFile())
-        val snapshot = mapper.treeToValue(review.path("capture_session"), FreshInputSnapshot::class.java)
-        requireSnapshot(snapshot)
-        mapper.readTree(Path.of(snapshot.path).toFile())
-    }.getOrNull()
-    fun audit(status: String): Path {
-        val path = attempts.resolve("${java.util.UUID.randomUUID()}.json")
-        writeNewJson(path, mapOf("status" to status, "review" to reviewPath.toAbsolutePath().normalize().toString(),
-            "visual_session_id" to attempted?.path("run_id")?.asText(),
-            "world_ownership_id" to attempted?.path("world_ownership_id")?.asText(),
-            "world_directory" to attempted?.path("world_directory")?.asText()))
-        return path
-    }
+    var worldClaim = runCatching { attemptedVisualWorld(reviewPath, pair) }.getOrNull()
     try {
         val accepted = validateVisualReview(reviewPath, runId, pair, Instant.parse(packageMarker.path("created_at").asText()), forbiddenWorlds)
+        worldClaim = accepted.worldClaim()
         requireUnusedVisualWorld(attempts, accepted.sessionId, Path.of(accepted.world), accepted.ownershipId)
         requireStableCandidates(pair)
         val receipt = evidence.parent.resolve("visual/receipt.json")
         writeNewJson(receipt, mapOf("schema" to "bc.visual_tier.v1", "status" to "passed", "run_id" to runId,
             "candidates" to pair.document(), "package_ready" to fileSnapshot(marker),
-            "review" to fileSnapshot(reviewPath), "bindings" to accepted.bindings + fileSnapshot(audit("validated"))))
+            "review" to fileSnapshot(reviewPath), "bindings" to accepted.bindings +
+                fileSnapshot(recordVisualAttempt(attempts, reviewPath, "validated", worldClaim))))
         println("independent visual tier passed (release markers unchanged): $receipt")
     } catch (error: Exception) {
-        // Failed-world identities are retained when a real session receipt exists; no failure is a release pass.
-        if (attempted?.path("run_id")?.asText()?.isNotBlank() == true &&
-            attempted.path("world_ownership_id").asText().isNotBlank() &&
-            attempted.path("world_directory").asText().isNotBlank()) runCatching { audit("failed") }.exceptionOrNull()?.let(error::addSuppressed)
+        runCatching { recordVisualAttempt(attempts, reviewPath, "failed", worldClaim) }.exceptionOrNull()?.let(error::addSuppressed)
         throw error
     }
 }
@@ -1903,36 +1999,21 @@ private fun finalizeVisualRelease(root: Path, pendingPath: Path, reviewPath: Pat
     val attempts = evidence.resolve("visual-finalizations").also { it.createDirectories() }
     val pendingSnapshot = fileSnapshot(pendingPath)
     val resultSnapshot = fileSnapshot(evidence.resolve("fresh-release-result.json"))
-    val attempted = runCatching {
-        val review = mapper.readTree(reviewPath.toFile())
-        val snapshot = mapper.treeToValue(review.path("capture_session"), FreshInputSnapshot::class.java)
-        requireSnapshot(snapshot)
-        mapper.readTree(Path.of(snapshot.path).toFile())
-    }.getOrNull()
-    fun audit(status: String): Path {
-        val path = attempts.resolve("${java.util.UUID.randomUUID()}.json")
-        writeNewJson(path, mapOf("created_at" to Instant.now().toString(), "status" to status,
-            "review_path" to reviewPath.toAbsolutePath().normalize().toString(),
-            "visual_session_id" to attempted?.path("run_id")?.asText(),
-            "world_ownership_id" to attempted?.path("world_ownership_id")?.asText(),
-            "world_directory" to attempted?.path("world_directory")?.asText()?.takeIf { it.isNotBlank() }?.let {
-                runCatching { Path.of(it).toRealPath().toString() }.getOrElse { _ -> Path.of(it).toAbsolutePath().normalize().toString() }
-            }))
-        return path
-    }
+    var worldClaim = runCatching { attemptedVisualWorld(reviewPath, pair) }.getOrNull()
     try {
         val accepted = validateVisualReview(reviewPath, runId, pair, Instant.parse(pending.path("created_at").asText()), pending.path("runtime_worlds").map { it.asText() }.toSet())
+        worldClaim = accepted.worldClaim()
         requireUnusedVisualWorld(attempts, accepted.sessionId, Path.of(accepted.world), accepted.ownershipId)
         val allProofs = proofs + accepted.bindings + pendingSnapshot + resultSnapshot
         allProofs.forEach(::requireSnapshot); requireStableCandidates(pair)
-        val attempt = audit("validated")
+        val attempt = recordVisualAttempt(attempts, reviewPath, "validated", worldClaim)
         writeNewJson(pair.release.resolve("ready.json"), mapOf("schema" to "bc.release_ready.v3", "run_id" to runId, "status" to "passed",
             "created_at" to Instant.now().toString(), "candidates" to pair.document(), "required_gates" to listOf("smoke", "tele-soak", "in-world-visual"),
             "pending" to pendingSnapshot, "visual_review" to fileSnapshot(reviewPath), "proofs" to allProofs + fileSnapshot(attempt),
             "fresh_source_count" to plan.sources.size, "frozen_wlm_sha256" to FROZEN_WLM_SHA256, "frozen_supervisor_sha256" to FROZEN_SUPERVISOR_SHA256))
         println("fresh release ready after real in-world visual acceptance: ${pair.release.resolve("ready.json")}")
     } catch (error: Exception) {
-        runCatching { audit("failed") }.exceptionOrNull()?.let(error::addSuppressed)
+        runCatching { recordVisualAttempt(attempts, reviewPath, "failed", worldClaim) }.exceptionOrNull()?.let(error::addSuppressed)
         throw error
     }
 }

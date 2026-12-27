@@ -14,6 +14,35 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
+def artifact(project=1, file=2, path="mods/pinned.jar", sha=None):
+    return {"project_id": project, "file_id": file, "path": path, "url": "https://example.invalid/pinned",
+            "hash_format": "sha256", "hash": sha or "0" * 64}
+
+
+class ArtifactPlanUnitTest(unittest.TestCase):
+    def plan(self, entries, artifacts):
+        return module.client_artifact_plan({"files": entries}, {"schema": "bc.client_artifacts.v1", "artifacts": artifacts})
+
+    def test_allows_only_explicitly_exported_optional_ids(self):
+        required = {"projectID": 1, "fileID": 2}
+        optional = {"projectID": 3, "fileID": 4, "required": False}
+        second = artifact(3, 4, "mods/optional.jar")
+        self.assertEqual(1, len(self.plan([required, optional], [artifact()])))
+        self.assertEqual(2, len(self.plan([required, optional], [artifact(), second])))
+        with self.assertRaisesRegex(ValueError, "unexpected or duplicate"):
+            self.plan([required], [artifact(), second])
+        with self.assertRaisesRegex(ValueError, "missing exported"):
+            self.plan([required, optional], [second])
+        with self.assertRaisesRegex(ValueError, "positive exported"):
+            self.plan([required], [{key: val for key, val in artifact().items() if key != "project_id"}])
+
+    def test_rejects_duplicate_destinations_after_normalization(self):
+        manifest = [{"projectID": 1, "fileID": 2}, {"projectID": 3, "fileID": 4}]
+        for path in ("mods/pinned.jar", "mods//pinned.jar", "mods/PINNED.jar"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "duplicate client artifact destination"):
+                self.plan(manifest, [artifact(), artifact(3, 4, path)])
+
+
 class MaterializerTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -60,14 +89,14 @@ class MaterializerTest(unittest.TestCase):
         cached = self.cache / "sha256" / digest
         cached.parent.mkdir(parents=True)
         cached.write_bytes(payload)
-        self.bundle(artifacts=[{"path": "mods/pinned.jar", "url": "https://example.invalid/pinned", "hash_format": "sha256", "hash": digest}])
+        self.bundle(artifacts=[artifact(sha=digest)], files=[{"projectID": 1, "fileID": 2}])
         with patch.object(module.urllib.request, "urlopen", side_effect=AssertionError("unexpected network")):
             module.materialize(self.archive, self.client)
         self.assertEqual(payload, (self.client / "mods/pinned.jar").read_bytes())
 
     def test_wrong_download_cannot_populate_cache(self):
         digest = hashlib.sha256(b"expected").hexdigest()
-        self.bundle(artifacts=[{"path": "mods/pinned.jar", "url": "https://example.invalid/pinned", "hash_format": "sha256", "hash": digest}])
+        self.bundle(artifacts=[artifact(sha=digest)], files=[{"projectID": 1, "fileID": 2}])
         with patch.object(module.urllib.request, "urlopen", return_value=io.BytesIO(b"wrong")):
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
                 module.materialize(self.archive, self.client)

@@ -145,6 +145,12 @@ def relic_override(design, owners):
             {'condition': 'forge:loot_table_id', 'loot_table_id': key} for key in ids]}}]}
 
 
+def field_site_call(key, group, rates, sites, tools):
+    require(key in sites and group in tools and len(rates) == 3, f'invalid field equipment: {key}')
+    formatted = ', '.join(chance(rate) for rate in rates)
+    return f"    fieldSite('{key}', {json.dumps(tools[group])}, {formatted})"
+
+
 def projections(source, owners, design):
     remove = defaultdict(list)
     additions = []
@@ -181,9 +187,7 @@ def projections(source, owners, design):
     general = design['general']
     keys = sorted(k for k, row in owners.items() if 'general' in row)
     for key, (group, *rates) in field['sites'].items():
-        require(key in design['locations'] and group in groups and len(rates) == 3 and
-                all(0 <= p <= 1 for p in rates), f'invalid field equipment: {key}')
-        additions.append(f"    fieldSite('{key}', {json.dumps(groups[group])}, {', '.join(map(str, rates))})")
+        additions.append(field_site_call(key, group, rates, design['locations'], groups))
     # Deduplicate across professions: one general roll per tool ID, not one per appearance.
     tools = sorted({tool for group in groups.values() for tool in group})
     additions.append(f'    const fieldTools = {json.dumps(tools)}')

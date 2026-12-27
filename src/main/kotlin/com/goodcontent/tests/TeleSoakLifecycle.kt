@@ -10,16 +10,33 @@ interface TeleSoakDriver : SessionDriver {
     fun prepareLanding(dimension: String, progress: () -> Unit)
     /** A fresh, unvisited chunk at least 10,000 blocks from the last landing in this dimension.
      * The disposable test player is a spectator; remote terrain is not pre-generated. */
-    fun teleportTo(dimension: String)
+    fun teleportTo(dimension: String, deadline: ProbeDeadline)
     /** A live-client receipt during a hop; arrival is separately proven by a dimension-conditional marker. */
-    fun heartbeatDuringArrival()
+    fun heartbeatDuringArrival(deadline: ProbeDeadline)
     /** Wait for both server-player dimension and a fresh receipt in the connected client; call heartbeat while waiting. */
-    fun verifyArrival(dimension: String, progress: () -> Unit)
+    fun verifyArrival(dimension: String, deadline: ProbeDeadline, progress: (ProbeDeadline) -> Unit)
+    /** Refresh through a dimension-qualified client receipt before the previous lease expires. */
+    fun heartbeatInDimension(dimension: String, deadline: ProbeDeadline?)
     /** Refuse a vanished player, changed dimension, or stale client receipt. */
-    fun ensureInDimension(dimension: String)
+    fun ensureInDimension(dimension: String, deadline: ProbeDeadline?)
     /** Actual server TPS measured over a current sample; no warmup trimming or fabricated 20 TPS. */
-    fun currentTps(): Double
+    fun currentTps(deadline: ProbeDeadline): Double
     fun teleSoakEvent(name: String, fields: Map<String, Any>)
+}
+
+/** An absolute monotonic deadline reused through nested blocking probes. */
+class ProbeDeadline(private val clock: () -> Long, private val expires: Long) {
+    fun remainingNanos(): Long = expires - clock()
+    fun requireOpen(label: String): Duration = requireOpenAt(clock(), label)
+    fun requireOpenAt(observed: Long, label: String): Duration {
+        val left = expires - observed
+        check(left > 0) { "$label exceeded its deadline" }
+        return Duration.ofNanos(left)
+    }
+    // Both budgets share the same monotonic clock domain. Compare their cutoffs
+    // directly so choosing a bound cannot accidentally grant elapsed time back.
+    fun earlier(other: ProbeDeadline?): ProbeDeadline =
+        if (other != null && other.expires - expires < 0) other else this
 }
 
 private val SECOND = Duration.ofSeconds(1).toNanos()
@@ -65,43 +82,45 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
         "excluded_dimensions" to registered.filter { it !in dimensions }.sorted()))
     // Register destinations without generating or pre-loading remote target chunks.
     dimensions.forEach { driver.prepareLanding(it, ::maintainConnection) }
-    fun tick(dimension: String) {
+    fun tick(dimension: String, deadline: ProbeDeadline? = null, forceReceipt: Boolean = false) {
         driver.ensureConnected()
-        // A delayed /forge tps result can outlive the prior 30s arrival receipt.
-        // Refresh the server-conditional client receipt before enforcing its age;
-        // the >2s TPS sample gap still resets stability independently.
-        if (clock.nanos() >= nextHeartbeat) {
-            driver.heartbeat()
+        deadline?.requireOpen("dimension recovery in $dimension")
+        if (forceReceipt || clock.nanos() >= nextHeartbeat) {
+            driver.heartbeatInDimension(dimension, deadline)
             nextHeartbeat = clock.nanos() + HEARTBEAT
         }
-        driver.ensureInDimension(dimension)
+        driver.ensureInDimension(dimension, deadline)
+        deadline?.requireOpen("dimension recovery in $dimension")
     }
     fun visit(dimension: String, circuit: Int, relocation: Int = 0) {
         driver.ensureConnected()
         val started = clock.nanos()
+        val cutoff = started + RECOVERY
+        val deadline = ProbeDeadline(clock::nanos, cutoff)
         val fields = mapOf("dimension" to dimension, "circuit" to circuit, "relocation" to relocation)
         driver.teleSoakEvent(if (relocation == 0) "hop_started" else "relocation_started", fields)
-        driver.teleportTo(dimension)
-        driver.verifyArrival(dimension) {
+        driver.teleportTo(dimension, deadline)
+        deadline.requireOpen("travel to $dimension")
+        driver.verifyArrival(dimension, deadline) { arrivalBudget ->
             driver.ensureConnected()
+            arrivalBudget.requireOpen("arrival in $dimension")
             if (clock.nanos() >= nextHeartbeat) {
-                driver.heartbeatDuringArrival()
+                driver.heartbeatDuringArrival(arrivalBudget)
                 nextHeartbeat = clock.nanos() + HEARTBEAT
             }
         }
-        tick(dimension)
+        tick(dimension, deadline)
         val arrival = clock.nanos()
         driver.teleSoakEvent(if (relocation == 0) "arrival_verified" else "relocation_arrival_verified",
             fields + ("hop_seconds" to (arrival - started) / 1e9))
         var stableSince = -1L
         var priorSample = -1L
-        val deadline = started + RECOVERY
         while (true) {
-            tick(dimension)
-            val tps = driver.currentTps()
+            tick(dimension, deadline)
+            val tps = driver.currentTps(deadline)
             require(tps.isFinite() && tps >= 0.0 && tps <= 20.0001) { "invalid TPS sample for $dimension: $tps" }
             val at = clock.nanos()
-            check(at <= deadline) { "TPS recovery deadline exceeded after hop to $dimension (relocation $relocation)" }
+            check(at < cutoff) { "TPS recovery deadline exceeded after hop to $dimension (relocation $relocation)" }
             driver.teleSoakEvent(if (relocation == 0) "tps_sample" else "relocation_tps_sample",
                 fields + mapOf("elapsed_seconds" to (at - arrival) / 1e9, "tps" to tps))
             stableSince = if (tps >= MIN_TPS) {
@@ -109,7 +128,7 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
             } else -1L
             priorSample = at
             if (stableSince >= 0 && at - stableSince >= STABILITY) break
-            check(at + SECOND <= deadline) {
+            check(at + SECOND < cutoff) {
                 "TPS failed to recover to $MIN_TPS for 30 continuous seconds within 120 seconds in $dimension (relocation $relocation)"
             }
             clock.sleep(Duration.ofSeconds(1))
@@ -141,7 +160,7 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
             visit(dimension, circuit = 0, relocation = relocation)
         }
         waitUntil(end)
-        tick(dimension)
+        tick(dimension, forceReceipt = true)
         driver.teleSoakEvent("dwell_completed", mapOf("dimension" to dimension,
             "actual_seconds" to (clock.nanos() - from) / 1e9, "fresh_relocations" to count))
     }

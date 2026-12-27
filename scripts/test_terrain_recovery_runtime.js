@@ -8,14 +8,14 @@ const root = path.resolve(__dirname, '..')
 const source = fs.readFileSync(path.join(root, 'kubejs/server_scripts/processing/terrain_recovery.js'), 'utf8')
 const catalogue = JSON.parse(fs.readFileSync(path.join(root, 'kubejs/config/terrain_recovery.json'), 'utf8'))
 
-function load(data) {
-    const installed = [], removed = []
+function load(data, {installed = [], removed = [], missing, changed} = {}) {
     const event = {
         remove(selector) { removed.push(selector) },
         forEachRecipe(selector, callback) {
             const spec = data.recycling_exclusions.find(entry => entry.id === selector.id)
-            if (spec) callback({json: JSON.stringify({
-                type: 'create:crushing', ingredients: [{tag: spec.tag}], results: [{item: 'minecraft:gravel'}]
+            if (spec && spec.id !== missing) callback({json: JSON.stringify({
+                type: 'create:crushing', ingredients: [spec.id === changed ? {tag: spec.tag, type: 'forge:custom'} : {tag: spec.tag}],
+                results: [{item: 'minecraft:gravel'}]
             })})
         },
         custom(recipe) { return {id(id) { installed.push({id, recipe}) }} }
@@ -43,4 +43,11 @@ const unexpected = structuredClone(catalogue)
 unexpected.profiles.guano.chemical[0].item = 'minecraft:diamond'
 assert.throws(() => load(unexpected), /invalid chemical output guano/,
     'removed or unknown chemistry must not silently pass')
-console.log('PASS terrain recovery: retired audit, preserved guano and guanostone saltpeter bonuses, rejected unapproved chemical output')
+const later = catalogue.recycling_exclusions[1].id
+for (const [fault, expected] of [[{missing: later}, /missing required recycling recipe/], [{changed: later}, /unexpected recycling recipe/]]) {
+    const installed = [], removed = []
+    assert.throws(() => load(catalogue, {installed, removed, ...fault}), expected)
+    assert.deepEqual(installed, [], 'first valid recycling change must remain staged until the later recipe validates')
+    assert.deepEqual(removed, [], 'failed recycling lookup must leave all native originals intact')
+}
+console.log('PASS terrain recovery: retains native recipes on failed later validation and preserves reviewed saltpeter bonuses')

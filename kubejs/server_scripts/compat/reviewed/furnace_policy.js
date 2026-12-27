@@ -154,47 +154,11 @@
             return null
     }
 
-    // FIXED: build OR ingredients properly instead of Ingredient.of(''+jsonArray)
-    function ingredientToKjs(ingEl) {
-        if (!ingEl) return null
-
-            if (ingEl.isJsonArray && ingEl.isJsonArray()) {
-                try {
-                    var arr = ingEl.getAsJsonArray()
-                    var parts = []
-                    var i
-                    for (i = 0; i < arr.size(); i++) {
-                        var sub = arr.get(i)
-                        if (sub && sub.isJsonObject && sub.isJsonObject()) {
-                            var obj = sub.getAsJsonObject()
-                            if (obj.has('item')) parts.push('' + obj.get('item').getAsString())
-                                else if (obj.has('tag')) parts.push('#' + obj.get('tag').getAsString())
-                        }
-                    }
-                    if (parts.length === 0) return null
-                        return Ingredient.of(parts)
-                } catch (e0) { return null }
-            }
-
-            if (ingEl.isJsonObject && ingEl.isJsonObject()) {
-                var obj2 = ingEl.getAsJsonObject()
-                if (obj2.has('item')) {
-                    try { return Ingredient.of('' + obj2.get('item').getAsString()) } catch (e1) { return null }
-                }
-                if (obj2.has('tag')) {
-                    try { return Ingredient.of('#' + obj2.get('tag').getAsString()) } catch (e2) { return null }
-                }
-            }
-
-            return null
-    }
-
     ServerEvents.recipes(function (event) {
         var changed = 0
         var skippedUnsupportedResult = 0
         var skippedNotTarget = 0
         var skippedNoNugget = 0
-        var skippedCantConvertIngredient = 0
         var errored = 0
 
         TYPES.forEach(function (typeId) {
@@ -230,26 +194,17 @@
                             var nuggetId = pickNuggetId(base, res.ns)
                             if (!nuggetId) { skippedNoNugget++; return }
 
-                            var ing = ingredientToKjs(ingEl)
-                            if (!ing) { skippedCantConvertIngredient++; return }
-
+                            var replacement = JSON.parse(String(json))
+                            // Keep the original serializer and full input JSON, including typed
+                            // Forge predicates and every alternative. An unfamiliar envelope
+                            // cannot be safely rebuilt by coercing its ingredient.
+                            if (replacement.type !== typeId) throw new Error('unexpected cooking recipe serializer')
                             var outCount = (kind === 'raw_block') ? NUGGETS_RAW_BLOCK : NUGGETS_ORE_RAW
-                            var out = Item.of(nuggetId, outCount)
-
-                            // Preserve the native timing and reward metadata while
-                            // changing only the material yield.
-                            event.remove({ id: rid })
-                            var rebuilt = typeId === 'minecraft:smelting'
-                                ? event.smelting(out, ing)
-                                : event.blasting(out, ing)
-                            if (json.has('experience')) rebuilt.xp(json.get('experience').getAsFloat())
-                            if (json.has('cookingtime')) rebuilt.cookingTime(json.get('cookingtime').getAsLong())
-                            if (json.has('group')) rebuilt.group(json.get('group').getAsString())
-                            if (json.has('category')) rebuilt.merge({ category: json.get('category').getAsString() })
-                            rebuilt.id(rid)
-
-                                    changed++
-                                    if (DEBUG) log(typeId + ' ' + rid + ' : ' + resultId + ' (' + kind + ') -> ' + outCount + 'x ' + nuggetId)
+                            replacement.result = { item: nuggetId, count: outCount }
+                            event.custom(replacement).id(rid)
+                            r.removed = true
+                            changed++
+                            if (DEBUG) log(typeId + ' ' + rid + ' : ' + resultId + ' (' + kind + ') -> ' + outCount + 'x ' + nuggetId)
                 } catch (e) {
                     errored++
                     warn('ERROR at ' + rid + ': ' + e)
@@ -261,7 +216,6 @@
         ' skippedUnsupportedResult=' + skippedUnsupportedResult +
         ' skippedNotTarget=' + skippedNotTarget +
         ' skippedNoNugget=' + skippedNoNugget +
-        ' skippedCantConvertIngredient=' + skippedCantConvertIngredient +
         ' errored=' + errored)
     })
 })()

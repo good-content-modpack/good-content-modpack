@@ -79,22 +79,23 @@
             keys(recipe, ['id', 'tag', 'exclude'], 'recycling exclusion')
             if (recipe.exclude.length !== 1 || !seen[recipe.exclude[0]]) fail('invalid recycling exclusion')
         })
-        data.remove_recipes.forEach(function (recipe) { event.remove({ id: recipe.id }) })
-        data.recycling_exclusions.forEach(function (spec) {
+        var updates = data.recycling_exclusions.map(function (spec) {
             // Two pinned Create recipes only; retain their native outputs and
             // manufactured-family recycling while excluding the raw terrain item.
             var replacement = null
             event.forEachRecipe({ id: spec.id }, function (recipe) {
+                if (replacement !== null) fail('duplicate required recycling recipe ' + spec.id)
                 var json = JSON.parse('' + recipe.json)
-                if (json.type !== 'create:crushing' || json.ingredients.length !== 1 || json.ingredients[0].tag !== spec.tag) fail('unexpected recycling recipe ' + spec.id)
+                if (json.type !== 'create:crushing' || !Array.isArray(json.ingredients) || json.ingredients.length !== 1
+                    || !json.ingredients[0] || Object.keys(json.ingredients[0]).length !== 1 || json.ingredients[0].tag !== spec.tag)
+                    fail('unexpected recycling recipe ' + spec.id)
                 json.ingredients = [{ type: 'forge:difference', base: { tag: spec.tag }, subtracted: { item: spec.exclude[0] } }]
                 replacement = json
             })
             if (!replacement) fail('missing required recycling recipe ' + spec.id)
-            event.remove({ id: spec.id })
-            event.custom(replacement).id(spec.id)
+            return { id: spec.id, json: replacement }
         })
-        data.entries.forEach(function (entry) {
+        var installations = data.entries.map(function (entry) {
             var profile = data.profiles[entry.profile]
             var results = profile.physical.concat(profile.chemical).map(function (output) {
                 return { item: output.item, count: output.count, chance: output.chance }
@@ -107,8 +108,19 @@
                 json.ingredients.push({ item: 'createsifter:brass_mesh' })
                 json.waterlogged = true
             }
-            event.custom(json).id('kubejs:terrain_recovery/' + profile.route + '/' + entry.input.replace(':', '/'))
+            return { id: 'kubejs:terrain_recovery/' + profile.route + '/' + entry.input.replace(':', '/'), json: json }
         })
+        var removalIds = data.remove_recipes.map(function (recipe) { return recipe.id })
+        updates.forEach(function (update) { removalIds.push(update.id) })
+        if (new Set(removalIds).size !== removalIds.length) fail('duplicate exact removal')
+        var planned = updates.concat(installations)
+        var plannedIds = new Set()
+        planned.forEach(function (recipe) {
+            if (plannedIds.has(recipe.id)) fail('duplicate recipe install ' + recipe.id)
+            plannedIds.add(recipe.id)
+        })
+        removalIds.forEach(function (id) { event.remove({ id: id }) })
+        planned.forEach(function (recipe) { event.custom(recipe.json).id(recipe.id) })
         console.info('[terrain-recovery] installed ' + data.entries.length + ' exact terrain recipes; no ore assays or hand routes')
     })
 })()

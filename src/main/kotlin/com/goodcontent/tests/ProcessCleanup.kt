@@ -1,67 +1,141 @@
 package com.goodcontent.tests
 
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
+import java.time.Instant
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
-class ProcessCleanupException(val survivingPids: List<Long>) : IllegalStateException(
-    "process cleanup failed; surviving PIDs: ${survivingPids.joinToString()}",
+class ProcessCleanupException(val survivingPids: List<Long>, cause: Throwable? = null) : IllegalStateException(
+    if (survivingPids.isEmpty()) "process cleanup could not prove a complete census"
+    else "process cleanup failed; surviving PIDs: ${survivingPids.joinToString()}", cause,
 )
 
-/** Retains observed descendants even after their original parent exits. */
-internal class ProcessTracker(root: ProcessHandle) {
-    private val handles = ConcurrentHashMap<Long, ProcessHandle>().apply { put(root.pid(), root) }
-    private val starts = ConcurrentHashMap<Long, java.time.Instant>().apply {
-        root.info().startInstant().ifPresent { put(root.pid(), it) }
-    }
-    private val observer = Executors.newSingleThreadScheduledExecutor { action ->
-        Thread(action, "process-tree-${root.pid()}").apply { isDaemon = true }
-    }
+private fun processObserver(pid: Long) = Executors.newSingleThreadScheduledExecutor { action ->
+    Thread(action, "process-tree-$pid").apply { isDaemon = true }
+}
+
+/** Retains the exact lifetimes observed beneath the root, including already reparented descendants. */
+internal class ProcessTracker(root: ProcessHandle, private val observer: ScheduledExecutorService? = processObserver(root.pid())) {
+    private data class Lifetime(val pid: Long, val started: Instant)
+    private data class Owned(val identity: Lifetime, val handle: ProcessHandle)
+    private val scanLock = Any()
+    private val handles = mutableMapOf<Long, Owned>()
+    private var incomplete: Exception? = null
+    private var observing = true
 
     init {
-        discover()
-        observer.scheduleWithFixedDelay(::discover, 0, 25, TimeUnit.MILLISECONDS)
-    }
-
-    private fun discover() {
-        handles.values.toList().filter { it.isAlive }.forEach { handle ->
-            handle.descendants().use { descendants -> descendants.forEach {
-                handles.putIfAbsent(it.pid(), it)
-                it.info().startInstant().ifPresent { start -> starts.putIfAbsent(it.pid(), start) }
-            } }
+        try {
+            observe(root)
+            discover()
+            observer?.scheduleWithFixedDelay({ synchronized(scanLock) { if (observing) discover() } }, 0, 25, TimeUnit.MILLISECONDS)
+        } catch (failure: Throwable) {
+            runCatching { stop(Duration.ofMillis(200), Duration.ofSeconds(2)) }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
         }
     }
 
-    internal fun trackedPids(): Set<Long> = handles.keys.toSet()
-    internal fun processStarts(): Map<Long, java.time.Instant> = starts.toMap()
+    private fun issue(failure: Exception) {
+        val first = incomplete
+        if (first == null) incomplete = failure
+        else if (first !== failure && first.suppressed.size < 8) first.addSuppressed(failure)
+    }
+
+    private fun inspect(action: () -> Unit) {
+        try { action() } catch (failure: Exception) { issue(failure) }
+    }
+
+    private fun observe(handle: ProcessHandle) {
+        if (!handle.isAlive) return
+        val pid = handle.pid()
+        val start = handle.info().startInstant().orElse(null)
+        if (!handle.isAlive) return
+        check(start != null) { "missing start identity for live process $pid" }
+        val existing = handles[pid]
+        if (existing == null || start.isAfter(existing.identity.started)) handles[pid] = Owned(Lifetime(pid, start), handle)
+    }
+
+    private fun alive(owned: Owned): Boolean {
+        var verified = false
+        inspect {
+            if (owned.handle.isAlive) {
+                val current = owned.handle.info().startInstant().orElse(null)
+                if (owned.handle.isAlive) {
+                    check(current != null) { "lost start identity of ${owned.identity.pid}" }
+                    verified = current == owned.identity.started
+                }
+            }
+        }
+        return verified
+    }
+
+    private fun discover() {
+        for (owned in handles.values.toList()) if (alive(owned)) inspect {
+            owned.handle.descendants().use { descendants -> descendants.forEach { child -> inspect { observe(child) } } }
+        }
+    }
+
+    internal fun trackedPids(): Set<Long> = synchronized(scanLock) { handles.keys.toSet() }
+    internal fun processStarts(): Map<Long, Instant> = synchronized(scanLock) { handles.mapValues { it.value.identity.started } }
 
     @Synchronized
     fun stop(grace: Duration, force: Duration = Duration.ofSeconds(5)) {
         require(!grace.isNegative && !force.isNegative)
+        observer?.shutdown() // Do not interrupt discovery before it publishes already-observed descendants.
         try {
-            terminate(false, grace)
-            terminate(true, force)
-            val survivors = handles.values.filter { it.isAlive }.map { it.pid() }.sorted()
-            if (survivors.isNotEmpty()) throw ProcessCleanupException(survivors)
+            synchronized(scanLock) {
+                observing = false
+                terminate(false, grace)
+                terminate(true, force)
+                discover()
+                val survivors = handles.values.filter(::alive).map { it.identity.pid }.sorted()
+                if (survivors.isNotEmpty() || incomplete != null) throw ProcessCleanupException(survivors, incomplete)
+            }
         } finally {
-            observer.shutdownNow()
+            observer?.shutdownNow()
         }
     }
 
     private fun terminate(force: Boolean, timeout: Duration) {
-        val signalled = mutableSetOf<Long>()
+        val signalled = mutableSetOf<Lifetime>()
         val deadline = System.nanoTime() + timeout.toNanos()
         do {
             discover()
-            val alive = handles.values.filter { it.isAlive }.sortedByDescending { it.pid() }
-            if (alive.isEmpty()) return
-            alive.filter { signalled.add(it.pid()) }.forEach {
-                if (force) it.destroyForcibly() else it.destroy()
+            val live = handles.values.filter(::alive).sortedByDescending { it.identity.pid }
+            if (live.isEmpty()) return
+            live.filter { signalled.add(it.identity) && alive(it) }.forEach { owned ->
+                inspect { if (force) owned.handle.destroyForcibly() else owned.handle.destroy() }
             }
             if (System.nanoTime() >= deadline) return
             Thread.sleep(25)
         } while (true)
+    }
+}
+
+/** A child starts before its input/observer resources exist; it still needs a cleanup owner on failure. */
+internal fun <T> initialiseStartedProcess(process: Process, startTracker: (ProcessHandle) -> ProcessTracker = { ProcessTracker(it) },
+                                         openInput: (Process) -> T): Pair<T, ProcessTracker> {
+    var tracker: ProcessTracker? = null
+    try {
+        val observed = startTracker(process.toHandle())
+        tracker = observed
+        return openInput(process) to observed
+    } catch (failure: Throwable) {
+        try {
+            (tracker ?: ProcessTracker(process.toHandle(), observer = null)).stop(Duration.ofMillis(200), Duration.ofSeconds(2))
+        } catch (cleanup: Throwable) {
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+            // ProcessBuilder also retains the exact direct child if the OS refused the handle census.
+            try {
+                if (process.isAlive) {
+                    process.destroyForcibly()
+                    if (!process.waitFor(2, TimeUnit.SECONDS)) throw ProcessCleanupException(listOf(process.pid()))
+                }
+            } catch (fallback: Throwable) {
+                if (fallback !== failure) failure.addSuppressed(fallback)
+            }
+        }
+        throw failure
     }
 }
 

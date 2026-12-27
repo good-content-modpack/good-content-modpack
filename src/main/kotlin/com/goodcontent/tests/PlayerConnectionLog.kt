@@ -1,0 +1,54 @@
+package com.goodcontent.tests
+
+/** A connection witness consumes complete server records exactly once, including the final kick. */
+internal class PlayerConnectionLog(private val player: String) {
+    private enum class Phase { WAITING, ONLINE, KICK_SENT, REASON_SEEN, LEFT }
+    private val serverLine = Regex(
+        """^\[\d{2}:\d{2}:\d{2}(?:\.\d+)?] \[Server thread/INFO](?: \[([^\r\n]+)])?: (.*)$"""
+    )
+    private var phase = Phase.WAITING
+    private var expectedReason: String? = null
+    private var tail = ""
+    val online get() = phase == Phase.ONLINE
+    val departed get() = phase == Phase.LEFT
+
+    fun expectKick(reason: String) {
+        check(online && reason.isNotBlank() && '\n' !in reason && '\r' !in reason) { "$player is not ready for a controlled kick" }
+        expectedReason = reason
+        phase = Phase.KICK_SENT
+    }
+
+    fun append(chunk: String) {
+        if (chunk.isEmpty()) return
+        val text = tail + chunk
+        var start = 0
+        while (true) {
+            val newline = text.indexOf('\n', start)
+            if (newline < 0) break
+            record(text.substring(start, newline).removeSuffix("\r"))
+            start = newline + 1
+        }
+        tail = text.substring(start)
+        check(tail.length <= 65_536) { "oversized unterminated server log record" }
+    }
+
+    private fun record(line: String) {
+        val match = serverLine.matchEntire(line) ?: return
+        val logger = match.groupValues[1].trimEnd('/').substringAfterLast('/').substringAfterLast('.')
+        val message = match.groupValues[2]
+        val server = logger.isEmpty() || logger == "MinecraftServer" || logger == "PlayerList"
+        val listener = logger.isEmpty() || logger == "ServerGamePacketListenerImpl"
+        if (server && message == "$player joined the game") {
+            check(phase == Phase.WAITING) { "unexpected reconnect of $player" }
+            phase = Phase.ONLINE
+        } else if (listener && message.startsWith("$player lost connection: ")) {
+            check(phase == Phase.KICK_SENT && message == "$player lost connection: $expectedReason") {
+                "$player disconnected outside its controlled kick: $message"
+            }
+            phase = Phase.REASON_SEEN
+        } else if (server && message == "$player left the game") {
+            check(phase == Phase.REASON_SEEN) { "$player left without the matching controlled kick receipt" }
+            phase = Phase.LEFT
+        }
+    }
+}

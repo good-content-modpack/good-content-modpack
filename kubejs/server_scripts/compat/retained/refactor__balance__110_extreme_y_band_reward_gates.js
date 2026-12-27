@@ -34,7 +34,7 @@ function bcExtremeItemExists(id) {
     try { return Item.exists(id) } catch (e) { return false }
 }
 
-function bcExtremeRecipe(event, output, pattern, keys, id) {
+function bcExtremeRecipe(event, output, pattern, keys, id, serializer) {
     if (!bcExtremeItemExists(output)) {
         console.info('[extreme-y-rewards] Skipping recipe for missing optional output: ' + output)
         return
@@ -48,7 +48,11 @@ function bcExtremeRecipe(event, output, pattern, keys, id) {
     }
 
     event.remove({ output: output })
-    global.bcFactoryCrafting(event, id, output, 1, pattern, keys, true)
+    if (serializer) {
+        event.custom({ type: serializer, pattern: pattern, key: global.bcRecipeKey(keys), result: { item: output } }).id(id)
+    } else {
+        global.bcFactoryCrafting(event, id, output, 1, pattern, keys)
+    }
 }
 
 ServerEvents.recipes(function (event) {
@@ -160,6 +164,8 @@ ServerEvents.recipes(function (event) {
         B: BC_EXTREME.gate.ae2
     }, 'kubejs:extreme_y_rewards/lava_depths/universal_attractor')
 
+    // Native assembly copies the source container's state and updates its
+    // slot capacities. Ordinary shaped crafting would discard its contents ID.
      bcExtremeRecipe(event, 'sophisticatedstorage:netherite_chest', [
         'IDI',
         'OCO',
@@ -169,7 +175,7 @@ ServerEvents.recipes(function (event) {
         D: BC_EXTREME.lava.debris,
         O: BC_EXTREME.lava.osmium,
         C: 'sophisticatedstorage:diamond_chest'
-    }, 'kubejs:extreme_y_rewards/lava_depths/netherite_chest')
+    }, 'kubejs:extreme_y_rewards/lava_depths/netherite_chest', 'sophisticatedstorage:storage_tier_upgrade')
 
      bcExtremeRecipe(event, 'sophisticatedstorage:netherite_barrel', [
         'IDI',
@@ -180,5 +186,5 @@ ServerEvents.recipes(function (event) {
         D: BC_EXTREME.lava.debris,
         O: BC_EXTREME.lava.osmium,
         C: 'sophisticatedstorage:diamond_barrel'
-    }, 'kubejs:extreme_y_rewards/lava_depths/netherite_barrel')
+    }, 'kubejs:extreme_y_rewards/lava_depths/netherite_barrel', 'sophisticatedstorage:storage_tier_upgrade')
 })

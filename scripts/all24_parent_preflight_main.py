@@ -78,6 +78,21 @@ def materializer():
     return module
 
 
+def validate_overrides(overrides, inventory, features, source_hashes):
+    need(isinstance(overrides, list) and len(overrides) == len(features)
+         and all(isinstance(row, dict) for row in overrides)
+         and {row.get('repository'): row.get('path') for row in overrides} ==
+             {repo: 'mods/' + artifact for repo, artifact in features.items()},
+         'Wrong exact production JAR overrides')
+    for row in overrides:
+        pinned = source_hashes[row['repository']]
+        need(row.get('mode') == 'already_packaged_exact_source_build_no_replacement' and row.get('sha256') == pinned,
+             'Wrong exact production JAR override: ' + row['path'])
+        entry = inventory.get(row['path'])
+        need(isinstance(entry, dict) and entry.get('sha256') == pinned,
+             'Copied JAR inventory differs from pinned source build: ' + row['path'])
+
+
 def validate_runtime(runtime, receipt_sha256, *, lab=ROOT):
     """Read-only exact main Build22 admission before any synthetic fixture writes."""
     need(safe(lab) == safe(ROOT), 'All-24 preparation is main-pack only')
@@ -109,13 +124,7 @@ def validate_runtime(runtime, receipt_sha256, *, lab=ROOT):
     need(required <= inventory.keys(), 'Required native/projector inputs absent')
     need(report.get('eula') == 'explicit_user_permission_flag'
          and safe(runtime / 'eula.txt').read_bytes() == b'eula=true\n', 'Disposable EULA binding changed')
-    overrides = report.get('overrides')
-    need(isinstance(overrides, list) and len(overrides) == len(module.FEATURES)
-         and {row.get('repository'): row.get('path') for row in overrides} ==
-             {repo: 'mods/' + artifact for repo, artifact in module.FEATURES.items()}
-         and all(row.get('mode') == 'already_packaged_exact_source_build_no_replacement'
-                 and row.get('sha256') == pins['source_build_sha256'][row['repository']] for row in overrides),
-         'Wrong exact production JAR overrides')
+    validate_overrides(report.get('overrides'), inventory, module.FEATURES, pins['source_build_sha256'])
     forbidden_root = {'world', 'saves', 'logs', 'crash-reports', '.lineage', '.prestige',
                       'ops.json', 'whitelist.json', 'usercache.json', 'playerdata', 'advancements', 'stats'}
     need(not any((runtime / name).exists() for name in forbidden_root)
