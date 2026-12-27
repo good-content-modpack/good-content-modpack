@@ -201,7 +201,27 @@ class SessionLifecycleTest {
         val repo = Path.of(System.getProperty("bc.repo.root"))
         // Separate local shell-transaction suite, not part of the materializer's
         // 30-second budget and not a change to any runtime acceptance deadline.
-        Commands.run(listOf("python3", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_world_axiom_supervisor.py", "-v"), repo, root.resolve("supervisor-python.log"),
-            mapOf("TMPDIR" to root.toString()), Duration.ofMinutes(3))
+        // Discovery now includes 31 process-heavy scenarios. Bound each batch separately,
+        // retaining the original watchdog and running every discovered case exactly once.
+        val tests = repo.resolve("src/test/python")
+        val inventory = root.resolve("supervisor-cases.txt")
+        val discover = """
+            import pathlib, sys, unittest
+            def cases(suite):
+                for item in suite:
+                    if isinstance(item, unittest.TestSuite): yield from cases(item)
+                    else: yield item.id()
+            suite = unittest.defaultTestLoader.discover('.', pattern='test_world_axiom_supervisor.py')
+            pathlib.Path(sys.argv[1]).write_text('\n'.join(cases(suite)))
+        """.trimIndent()
+        val env = mapOf("TMPDIR" to root.toString())
+        Commands.run(listOf("python3", "-c", discover, inventory.toString()), tests,
+            root.resolve("supervisor-discovery.log"), env, Duration.ofSeconds(30))
+        val ids = java.nio.file.Files.readAllLines(inventory)
+        check(ids.isNotEmpty() && ids.distinct().size == ids.size)
+        ids.chunked(8).forEachIndexed { index, batch ->
+            Commands.run(listOf("python3", "-m", "unittest", "-v") + batch, tests,
+                root.resolve("supervisor-python-$index.log"), env, Duration.ofMinutes(3))
+        }
     }
 }
