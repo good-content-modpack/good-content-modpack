@@ -576,6 +576,10 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         // Resetting this clock on every jump starves the one-minute refill forever.
         if (requestedLanding == null) {
             lastFontRefill = System.nanoTime()
+            // The remote Deep Void column can end in non-sturdy terrain. Provide
+            // a floor only in already loaded air in this disposable fixture. The
+            // Font still validates clearance and is the only way into Bumblezone.
+            server!!.send("execute at $username if loaded ~2 300 ~2 run setblock ~2 300 ~2 minecraft:bedrock keep")
             server!!.send("execute as $username run font harness_enter bumblezone")
             evidence.event("font_entry_requested", mapOf("dimension" to dimension, "path" to "test-gated real Font interaction"))
         } else {
