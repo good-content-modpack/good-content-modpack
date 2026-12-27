@@ -211,11 +211,13 @@ final class FoodTrials {
             }
             if (tick<200) return false;
             var carried=inventory.getItem(index);
-            var nested=slot.getStackInSlot(0).getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow().getStackInSlot(0);
+            var equipped=slot.getStackInSlot(0);
+            var handler=equipped.getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow();
+            var nested=handler.getStackInSlot(0);
             var control=age(carried);
             var inside=age(nested);
             sample("settled","carried",control.getDouble("decay"),"nested",inside.getDouble("decay"));
-            require(carried.is(Items.BEEF) && nested.is(Items.BEEF) && control.getDouble("decay")>.25 && inside.equals(control),"Curios missed or duplicated carried time");
+            require(carried.is(Items.BEEF) && nested.is(Items.BEEF) && control.getDouble("decay")>.25 && inside.equals(control),"Curios missed or duplicated carried time: direct="+control+" nested="+inside+" handler="+handler.getClass().getName()+" slot="+slot.getClass().getName()+" copied="+age(equipped.copy().getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow().getStackInSlot(0)));
             return true;
         }
     }

@@ -90,6 +90,12 @@ final class EnvironmentTrials {
         Exposure(int sign) { super(sign>0?"player_hot":"player_cold",360); this.sign=sign; }
         double read(int index, Temperature.Trait trait) {return Temperature.get(player(level,index),trait);}
         boolean observe() {
+            if (tick==0) {
+                // Re-establish the independent exposure control after the ambient trial.
+                level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false,level.getServer());
+                level.setDayTime(6000);
+                level.setWeatherParameters(18000,0,false,false);
+            }
             if (tick==0) for (int i=0;i<2;i++) {
                 var p=PAIR.get(i); var player=player(level,i);
                 player.getInventory().clearContent(); player.removeAllEffects();
@@ -102,7 +108,7 @@ final class EnvironmentTrials {
             for (int i=0;i<2;i++) {
                 var p=PAIR.get(i);
                 require(player(level,i).blockPosition().equals(p.north(2)),"player moved from controlled position");
-                require(!level.isRaining() && level.getDayTime()%24000==6000,"weather/time drift");
+                require(!level.isRaining() && level.getDayTime()%24000==6000,"weather/time drift: rain="+level.isRaining()+" dayTime="+level.getDayTime());
             }
             if (tick==100) {
                 baseline=read(0,WORLD)-read(1,WORLD);

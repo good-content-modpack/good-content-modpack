@@ -32,11 +32,16 @@ public final class HeatFixture {
     private String phase;
     private ServerLevel level;
     private long start;
+    private static final List<BlockPos> PADS = List.of(A,B,A.east(480));
+    private static final net.minecraft.server.level.TicketType<BlockPos> PAD_TICKET =
+        net.minecraft.server.level.TicketType.create("bc_heat_pad", Comparator.<BlockPos>naturalOrder());
+    private boolean preparingPads;
 
     public HeatFixture() {
         if (!Boolean.getBoolean("bc.heat.fixture")) throw new IllegalStateException("Disposable test profile required");
         MinecraftForge.EVENT_BUS.addListener(this::commands);
         MinecraftForge.EVENT_BUS.addListener(this::tick);
+        MinecraftForge.EVENT_BUS.addListener(this::holdExposureClock);
         MinecraftForge.EVENT_BUS.addGenericListener(net.minecraft.world.level.block.entity.BlockEntity.class, GridTrial::attach);
     }
 
@@ -61,18 +66,18 @@ public final class HeatFixture {
                     rules.getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
                     rules.getRule(net.minecraft.world.level.GameRules.RULE_WEATHER_CYCLE).set(false, level.getServer());
                     rules.getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, level.getServer());
-                    for (BlockPos p : List.of(A,B,A.east(480))) {
-                        for (var q : BlockPos.betweenClosed(p.offset(-3,-1,-3),p.offset(9,-1,3)))
-                            // Overworld RBP applies gravity to floating stone, including the player pads.
-                            level.setBlockAndUpdate(q, Blocks.BEDROCK.defaultBlockState());
-                    }
+                    // Synchronous generation of the distant pads in one console tick
+                    // can exceed a real client's keepalive deadline. No permanent tickets.
+                    preparingPads = true;
+                    for (var p : PADS) level.getChunkSource().addRegionTicket(PAD_TICKET,
+                        new net.minecraft.world.level.ChunkPos(p),2,p);
                     pending.addAll(TransferTrials.all());
                     pending.add(new GridTrial());
                     pending.addAll(FoodTrials.all());
                     pending.addAll(EnvironmentTrials.all());
                 }
                 pending.add(new PersistenceTrial(mode.equals("restore")));
-                move(level, A);
+                if (!preparingPads) move(level, A);
                 return 1;
             }));
         }
@@ -91,8 +96,29 @@ public final class HeatFixture {
         }
     }
 
+    private void holdExposureClock(TickEvent.PlayerTickEvent event) {
+        // Simple Day Length Extender writes the daylight gamerule every world tick.
+        // Supply the same noon input before both players sample Cold Sweat; the
+        // independent END-tick checks still reject any subsequent drift or rain.
+        if (event.phase == TickEvent.Phase.START && level != null && event.player.level() == level
+                && active instanceof EnvironmentTrials.Exposure) level.setDayTime(6000);
+    }
+
     private void tick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || level == null) return;
+        if (preparingPads) {
+            for (var p : PADS) if (level.getChunkSource().getChunkNow(p.getX() >> 4,p.getZ() >> 4)==null) return;
+            try {
+                for (var p : PADS) for (var q : BlockPos.betweenClosed(p.offset(-3,-1,-3),p.offset(9,-1,3)))
+                    level.setBlockAndUpdate(q, Blocks.BEDROCK.defaultBlockState());
+                move(level, A);
+                start = level.getGameTime();
+            } finally {
+                preparingPads = false;
+                for (var p : PADS) level.getChunkSource().removeRegionTicket(PAD_TICKET,
+                    new net.minecraft.world.level.ChunkPos(p),2,p);
+            }
+        }
         long now = level.getGameTime();
         if (now - start == 60 && phase.equals("qualify")) {
             // fillbiome rejects unloaded corners. Both platforms now have real player tickets.

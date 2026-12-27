@@ -423,6 +423,20 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         DimensionFonts.requireAudit(weights)
         evidence.event("font_roster", mapOf("audit" to weights, "destinations" to DimensionFonts.destinations))
         heartbeatFor(overworld)
+        // This fresh-world travel fixture must not depend on finding a sturdy
+        // natural surface two blocks diagonally from a random spawn. Keep every
+        // existing block; stage the player once, before any measured round trip.
+        val spawn = readPlayerLanding()
+        val sx = kotlin.math.floor(spawn.x).toInt()
+        val sz = kotlin.math.floor(spawn.z).toInt()
+        server!!.send("fill ${sx-2} 300 ${sz-2} ${sx+10} 300 ${sz+10} minecraft:bedrock keep")
+        val ready = "BC_FONT_PAD_${UUID.randomUUID()}"
+        probe("execute as $username if block $sx 300 $sz minecraft:bedrock if block $sx 301 $sz minecraft:air " +
+            "if block $sx 302 $sz minecraft:air run say $ready", Regex("\\[$username] $ready"))
+        server!!.send("tp $username ${sx + 0.5} 301 ${sz + 0.5}")
+        heartbeatFor(overworld)
+        check(readPlayerLanding().y == 301.0) { "Font fixture pad landing failed" }
+        evidence.event("font_fixture_pad", mapOf("x" to sx, "y" to 300, "z" to sz))
         for ((font, destination) in DimensionFonts.destinations) {
             evidence.event("font_case_started", mapOf("font" to font, "destination" to destination))
             val asPlayer = "execute as $username at @s run font"

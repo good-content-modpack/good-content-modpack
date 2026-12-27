@@ -54,10 +54,14 @@ final class GridTrial extends Trial {
         return ((IInWorldGridNodeHost)be(pos)).getGridNode(Direction.EAST).getGrid().getEnergyService();
     }
 
-    // AE2's getStoredPower() can lag injections for 90 ticks. Ask the actual providers
-    // what can be withdrawn now, without mutating their charge.
-    private static double available(IEnergyService grid) {
-        return grid.extractAEPower(grid.getMaxStoredPower(),Actionable.SIMULATE,PowerMultiplier.ONE);
+    // Grid extraction is metered by Ars Source. Measure total stored energy via
+    // live acceptance capacity, including AE2's grid-local buffer, not just the cell.
+    private static double stored(IEnergyService grid) {
+        return grid.getMaxStoredPower()-grid.getEnergyDemand(Double.MAX_VALUE);
+    }
+
+    private appeng.api.networking.energy.IAEPowerStorage cell(BlockPos p) {
+        return (appeng.api.networking.energy.IAEPowerStorage)be(p.east());
     }
 
     boolean observe() {
@@ -73,17 +77,19 @@ final class GridTrial extends Trial {
             var grid=grid(p);
             var source=sources.get(p.west());
             var fe=be(p).getCapability(ForgeCapabilities.ENERGY).resolve().orElseThrow();
-            int cost=CFG.transducerFePerUnit();
+            // Assert the shipped heat_pipes-common.toml fee independently of the
+            // transducer's private load-time containment snapshot.
+            final int cost=2_000;
             if (tick==40) {
                 require(grid.getMaxStoredPower()>=AE*2 && grid(p.east())==grid,"no real AE2 cell on transducer grid");
                 if (p.equals(B)) near(grid.injectPower(grid.getMaxStoredPower(), Actionable.MODULATE),0,.001,"fill control grid");
                 require(fe.receiveEnergy(cost,false)==cost,"FE input");
-                baseline.put(p,available(grid));
+                baseline.put(p,stored(grid));
                 require((grid.getEnergyDemand(AE)>=AE)==p.equals(A),"expected one full grid");
             }
             var tag=be(p).saveWithoutMetadata();
             double pending=tag.getDouble("PendingAE");
-            double delivered=available(grid)-baseline.get(p);
+            double delivered=stored(grid)-baseline.get(p);
             if (tick%20==0) sample(p.equals(A)?"open":"backpressure", "spent",source.spent,
                 "preview",source.previews,"fe",fe.getEnergyStored(),"heat",h(p),"pending",pending,"delivered",delivered);
             if (tick==60 || tick==80 || tick==100) {
@@ -93,8 +99,8 @@ final class GridTrial extends Trial {
                 near(delivered+pending,AE*expected,.001,"AE ledger");
                 near(pending,tick==80 && p.equals(B) ? AE : 0,.001,"wrong pending AE");
                 if ((tick==60 || tick==80) && p.equals(B)) {
-                    near(grid.extractAEPower(AE*2,Actionable.MODULATE,PowerMultiplier.ONE),AE*2,.001,"release backpressure");
-                    baseline.put(p,available(grid));
+                    near(cell(p).extractAEPower(AE*2,Actionable.MODULATE,PowerMultiplier.ONE),AE*2,.001,"release backpressure");
+                    baseline.put(p,stored(grid));
                     // A competing producer fills the real cell between preview and commit. Count its
                     // energy separately, so only actual pending output can satisfy the final ledger.
                     if (tick==60) source.onDebit = () -> {
