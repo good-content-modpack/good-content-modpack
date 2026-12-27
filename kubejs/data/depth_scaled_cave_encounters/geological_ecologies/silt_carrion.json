@@ -69,15 +69,6 @@
           "born_in_chaos_v1:maggot": 4
         }
       }
-    },
-    {
-      "entity": "minecraft:drowned",
-      "role": "heavy",
-      "minimum_depth": 0.75,
-      "cost": 7,
-      "maximum_per_packet": 1,
-      "maximum_per_encounter": 2,
-      "condition": "water_nearby"
     }
   ]
 }

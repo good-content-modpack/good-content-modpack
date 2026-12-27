@@ -1,6 +1,22 @@
 [
   {
     "when": "position",
+    "mob": "minecraft:drowned",
+    "result": "deny"
+  },
+  {
+    "when": "finalize",
+    "mob": "minecraft:drowned",
+    "result": "deny"
+  },
+  {
+    "when": "onjoin",
+    "firstjoin": true,
+    "mob": "minecraft:drowned",
+    "result": "deny"
+  },
+  {
+    "when": "position",
     "dimension": "the_deep_void:deep_void",
     "result": "deny"
   },
