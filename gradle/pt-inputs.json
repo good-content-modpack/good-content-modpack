@@ -3,7 +3,7 @@
   "installer": "a60f4e219abc6ae5ab5c9c0458741fbb8aba15deaf444810ff61bf3e94e907f4",
   "libraries": "9645b01e436f9346bc29e27c7a146b6ae568e75a2923b08f6cd82cd4e677bc9d",
   "maven": "95f9331e570a47b3cd5dee0d7b18c08831b5a6d739d4c20ce05dd2465019ef01",
-  "diet_bootstrap": "4f3491f63d5815799ba09e59065681114afda98bc0da9598919c8e53635dc934",
+  "diet_bootstrap": "6ea9a4bedb3307d8f77874378daf8145c41f2e529eda93861587e47404953ccf",
   "powergrid": {
     "source": "d681ac986adb92553ed4177c57e2e02bedb01672",
     "libpowergridNative7.so": "d7e77c2579bb95ecca77291c0f192ef5d16598188cc8c655c93c8a1d06d98ad5"
