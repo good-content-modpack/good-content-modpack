@@ -120,6 +120,34 @@ class ProfileChecks(unittest.TestCase):
         self.assertEqual([records.get(f'attempts/1/{n}/result.json')['status'] for n in calls],
                          ['blocked', 'unsupported', 'interrupted'])
 
+    def test_metropolis_requires_every_pure_program_not_gradle_or_junit_success(self):
+        repo = self.root / 'underwater-city-dimension'
+        src = repo / 'src/test/java/com/goodcontent/underwatercity/AuthoredPaletteContracts.java'
+        src.parent.mkdir(parents=True)
+        src.touch()
+        log = self.root / 'gradle.log'
+        witnesses = {
+            'planner:plannerSafetyUnits': 'Planner safety units: 4 passed',
+            'planner:contracts': 'PASS planner contracts: 1 assertions; 32 seeds;',
+            'planner:fluidInterfaceContracts': 'PASS fluid-interface selection: 1 assertions;',
+            'planner:hullContracts': 'PASS complete dry-envelope adjacency: 1 air cells, six faces;',
+            'planner:metropolisContracts': 'PASS metropolis candidate: 1 assertions, 40 seeds x 3 regions;',
+            'planner:metropolisJourneyContracts': 'PASS pure metropolis journey intentions checks=1 native_traversal=false',
+            'planner:metropolisSupportContracts': 'MetropolisSupportContracts PASS checks=1 cells=1',
+            'authoredPaletteContracts': 'PASS AuthoredPaletteContracts: 1 pure checks; native registry/physics NOT RUN',
+        }
+        def verify(omit=None):
+            raw = ''.join(f'> Task :{task}\n{line}\n' for task, line in witnesses.items() if task != omit)
+            log.write_text(raw + '> Task :verifyGeneration\nBUILD SUCCESSFUL\n')
+            return results(repo, log, False, ['verifyGeneration'])
+        self.assertEqual(verify(), [])
+        for task in witnesses:
+            with self.assertRaisesRegex(ValueError, task):
+                verify(task)
+        src.with_name('AnotherTest.java').touch()
+        with self.assertRaises(UnsupportedProfile):
+            verify()
+
     def test_no_source_is_not_a_unit_pass_even_with_old_xml(self):
         (self.root / 'src/test').mkdir(parents=True)
         xml = self.root / 'build/test-results/test/TEST-old.xml'

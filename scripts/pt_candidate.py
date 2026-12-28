@@ -52,6 +52,8 @@ def versions(pack, report, prior):
         for path in filter(None, diff.split('\0')):
             if name == PACK and path in ('release.main.kts', 'test.main.kts', 'gradle/pt-policy.json'):
                 continue
+            if name == 'underwater-city-dimension' and path in ('scripts/gradle_isolated.sh', 'scripts/locked_gradle.py'):
+                continue
             if name == PACK and path == 'gradle/pt-inputs.json':
                 def production_pins(commit):
                     pins = json.loads(git(root, 'show', f'{commit}:{path}'))

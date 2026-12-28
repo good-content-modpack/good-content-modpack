@@ -75,6 +75,31 @@ def gradle(env, offline):
             *(['--offline'] if offline else []), '-I', env['GC_PT_GRADLE_INIT']]
 
 
+# This project's test source sets contain JavaExec entry points, not JUnit cases.
+# Bind each program to its own completion witness; :test and verifyGeneration alone
+# can both succeed without any JUnit XML or native acceptance.
+CITY_PROGRAMS = {
+    'planner:plannerSafetyUnits': r'Planner safety units: 4 passed',
+    'planner:contracts': r'PASS planner contracts: [1-9]\d* assertions; 32 seeds;',
+    'planner:fluidInterfaceContracts': r'PASS fluid-interface selection: [1-9]\d* assertions;',
+    'planner:hullContracts': r'PASS complete dry-envelope adjacency: [1-9]\d* air cells, six faces;',
+    'planner:metropolisContracts': r'PASS metropolis candidate: [1-9]\d* assertions, 40 seeds x 3 regions;',
+    'planner:metropolisJourneyContracts': r'PASS pure metropolis journey intentions checks=[1-9]\d* native_traversal=false',
+    'planner:metropolisSupportContracts': r'MetropolisSupportContracts PASS checks=[1-9]\d* cells=',
+    'authoredPaletteContracts': r'PASS AuthoredPaletteContracts: [1-9]\d* pure checks; native registry/physics NOT RUN',
+}
+
+
+def city_programs(repo, text):
+    sources = {str(p.relative_to(repo / 'src/test')) for p in (repo / 'src/test').rglob('*') if p.is_file()}
+    if sources != {'java/com/goodcontent/underwatercity/AuthoredPaletteContracts.java'}:
+        raise UnsupportedProfile('review changed Underwater City test source population')
+    for task, witness in CITY_PROGRAMS.items():
+        if (not re.search(rf'^> Task :{task}\s*$', text, re.M) or
+                not re.search('^' + witness, text, re.M)):
+            raise ValueError(f'missing executed Underwater City contract: {task}')
+
+
 def results(repo, log, native, expected):
     text = log.read_text(errors='replace')
     if 'BUILD SUCCESSFUL' not in text or 'Failed to start the minecraft server' in text:
@@ -95,7 +120,9 @@ def results(repo, log, native, expected):
         raise ValueError('invalid JUnit evidence') from error
     if any(case.find('failure') is not None or case.find('error') is not None for case in cases):
         raise ValueError('JUnit failure in retained test evidence')
-    if (repo / 'src/test').is_dir() and (not re.search(r'^> Task :test\s*$', text, re.M)
+    if repo.name == 'underwater-city-dimension' and 'verifyGeneration' in expected:
+        city_programs(repo, text)
+    elif (repo / 'src/test').is_dir() and (not re.search(r'^> Task :test\s*$', text, re.M)
             or not any(case.find('skipped') is None for case in cases)):
         raise ValueError('test sources present without executed JUnit evidence')
     return xml

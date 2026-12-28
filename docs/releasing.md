@@ -112,7 +112,10 @@ owners an executed `:test` and non-skipped JUnit evidence are required. Unit XML
 before the aggregate lane can overwrite it. The latter runs the manifest's verification tasks and
 explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
 minimums are lower bounds from actual required GameTest summaries, not claimed passes. Heat requires
-two profile summaries; Metropolis scenarios have separate receipts. Zero-case fixtures do not count.
+two profile summaries; Metropolis scenarios have separate receipts. Underwater City's pure
+generation tests use JavaExec main classes, not JUnit. The runner requires all eight explicit
+program tasks and their completion summaries; these do not replace any native physics gate.
+Zero-case fixtures do not count.
 Malum and Timed Expeditions share an isolated flat directory containing the pinned Celestial
 compile API plus candidate providers. Their optional Celestial runtime flags are explicitly off;
 the fixture must never enter the active runtime stage. Both release routes collect independent

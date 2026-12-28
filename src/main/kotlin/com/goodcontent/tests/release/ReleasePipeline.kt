@@ -585,7 +585,12 @@ internal fun isProductionInput(path: String): Boolean {
         path !in setOf(".gitignore", ".gitattributes", "LICENSE", "LICENSE.txt")
 }
 
-internal fun productionFingerprint(repository: Path): String = fingerprintInputs(repository, ::isProductionInput)
+internal fun productionFingerprint(repository: Path): String = fingerprintInputs(repository, { path ->
+    // The release builds City through gradlew jar, never these two verification
+    // launchers. They must still invalidate source verification (below).
+    isProductionInput(path) && !(repository.fileName.toString() == "underwater-city-dimension" &&
+        path in setOf("scripts/gradle_isolated.sh", "scripts/locked_gradle.py"))
+})
 
 internal fun sourceVerificationFingerprint(repository: Path): String = fingerprintInputs(repository, { path ->
     isProductionInput(path) || path.startsWith("src/") || path.substringBefore('/') in

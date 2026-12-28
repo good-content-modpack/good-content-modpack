@@ -65,6 +65,20 @@ class ReleaseRuntimeInputUnitTest {
         }.message!!.contains("placement differs"))
     }
 
+    @Test fun `city launchers affect verification but the shared path resolver also affects production`() {
+        val city = root.resolve("underwater-city-dimension")
+        val scripts = Files.createDirectories(city.resolve("scripts"))
+        val production = productionFingerprint(city)
+        for (name in listOf("gradle_isolated.sh", "locked_gradle.py")) {
+            val verification = sourceVerificationFingerprint(city)
+            Files.writeString(scripts.resolve(name), "test launcher")
+            assertNotEquals(verification, sourceVerificationFingerprint(city))
+            assertEquals(production, productionFingerprint(city))
+        }
+        Files.writeString(scripts.resolve("work_paths.py"), "used during Gradle configuration")
+        assertNotEquals(production, productionFingerprint(city))
+    }
+
     @Test fun `PT label is scoped to the selected mod and keeps upstream and Forge contracts intact`() {
         val descriptor = listOf("displayName=\"Top\"", "[[mods]]", "modId=\"fixture\"", "version=\"1.3.1\"",
             "displayName = \"Owned Mod\"", "[[dependencies.fixture]]", "versionRange=\"[47,)\"",
