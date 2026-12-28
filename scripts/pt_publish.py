@@ -123,6 +123,63 @@ def tested_kit(summary, pair):
     return path
 
 
+def changes_for(records, history, name):
+    changes = {}
+    for previous in reversed(history):
+        component = previous['components'][name]
+        published = f"published/{name}/pt-{component['version']}.json"
+        if (records.root / published).exists():
+            records.get(published)  # Never truncate the changelog at an unauthenticated marker.
+            break
+        for change in component['changes']:
+            changes.setdefault(change['commit'], change)
+    return list(changes.values())
+
+
+def review_inventory(records, history):
+    """Read-only inputs for the rights reviewer. Never create or infer approval."""
+    item = history[-1]
+    validate_files(item)
+    pair = item['pair']
+    kit = None
+    for path in sorted((records.root / 'attempts').glob('*/server-kit/result.json'), reverse=True):
+        result = records.get(path.relative_to(records.root))
+        if result['serial'] != item['serial']:
+            continue
+        if result['status'] == 'passed' and records.receipt('server-kit', result['fingerprint']) == result:
+            kit = tested_kit({'results': {'server-kit': result}}, pair)
+        break
+    components = {}
+    for name, row in item['components'].items():
+        tag = 'pt-' + row['version']
+        source = Path(item['work']) / (PACK if name == PACK else 'mod_source/' + name)
+        head = row.get('compiled_commit', row['commit'])
+        texts = git(source, 'ls-tree', '--name-only', head).splitlines()
+        changes = changes_for(records, history, name)
+        assets = ({'client.zip': pair['client_sha256'], 'server-kit.zip': jar_hash(kit) if kit else None}
+                  if name == PACK else {Path(row['artifact']).name: row['sha256']})
+        components[name] = {'tag': tag, 'source_commit': head, 'origin': row['origin'],
+                            'upstream': row.get('upstream'), 'forge_version': row.get('forge_version'),
+                            'declared_license': row.get('declared_license'), 'notices': row.get('notices', []),
+                            'source_notices': [t for t in texts if re.match(r'(?i)(license|copying|notice)', t)],
+                            'assets': assets, 'changelog': changes, 'changelog_digest': key(changes),
+                            'needs_migration_notes': any(c['impact'] == 'breaking' for c in changes),
+                            'rights_record': f'rights/{name}/{tag}.json'}
+    return {'schema': 'gc.pt.review.v1', 'serial': item['serial'], 'components': components}
+
+
+def reviewed_notes(review, changes):
+    if review.get('changelog_digest') != key(changes):
+        raise ValueError('unreviewed changelog')
+    migration = review.get('migration', '').strip()
+    if any(c['impact'] == 'breaking' for c in changes) and not migration:
+        raise ValueError('breaking change without reviewed migration notes')
+    lines = [f"- {c['impact']}: {c['subject']} ({c['commit'][:12]})" for c in changes]
+    if migration:
+        lines.extend(['', '## Compatibility and migration', '', migration])
+    return '\n'.join(lines)
+
+
 def publish(records, item, summary, policy):
     gate(records, item, summary, policy)
     history = list(records.history())
@@ -165,14 +222,9 @@ def publish(records, item, summary, policy):
             assets.append(target)
         title = f'{name} PT {row["version"]}'
         notes = folder / 'CHANGELOG.md'
-        changes = []
-        for previous in reversed(history):
-            component = previous['components'][name]
-            if (records.root / f"published/{name}/pt-{component['version']}.json").exists():
-                break
-            changes.extend(f"- {c['impact']}: {c['subject']} ({c['commit'][:12]})" for c in component['changes'])
+        changes = changes_for(records, history, name)
         notes.write_text(f'# {title}\n\nSource: https://github.com/{repo}/tree/{head}\n\n'
-                         + review['license'] + '\n\n' + review['notices'] + '\n\n' + '\n'.join(changes))
+                         + review['license'] + '\n\n' + review['notices'] + '\n\n' + reviewed_notes(review, changes))
         public = {k: {f: v for f, v in c.items() if f in ('commit', 'version', 'compiled_commit', 'upstream', 'sha256',
                                                                           'forge_version', 'declared_license', 'notices')}
                   for k, c in item['components'].items()}

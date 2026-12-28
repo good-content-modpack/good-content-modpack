@@ -8,7 +8,7 @@ import kotlin.system.exitProcess
 // Cached Kotlin scripts can retain __FILE__ from a byte-identical development checkout.
 val root = System.getenv("GC_PT_RELEASE_ROOT")?.let { java.io.File(it).canonicalFile }
     ?: __FILE__.canonicalFile.parentFile
-if (args.firstOrNull() in setOf("build", "test", "release", "resume", "recover")) {
+if (args.firstOrNull() in setOf("build", "test", "release", "resume", "recover", "review")) {
     exitProcess(ProcessBuilder(listOf("python3", "-B", root.resolve("scripts/pt_release.py").path) + args)
         .directory(root).inheritIO().start().waitFor())
 }

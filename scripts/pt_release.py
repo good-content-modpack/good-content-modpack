@@ -122,6 +122,12 @@ def dispatch(opts, pack, records):
         print('Recovered packaged candidate', recover(records, pack)['serial'])
         return
     history = list(records.history())
+    if opts.action == 'review':
+        if not history:
+            raise ValueError('no packaged candidate to review')
+        from pt_publish import review_inventory
+        print(json.dumps(review_inventory(records, history), indent=2, sort_keys=True))
+        return
     prior = history[-1] if history else None
     report = plan(pack, prior)
     planned = versions(pack, report, prior)
@@ -154,7 +160,7 @@ def dispatch(opts, pack, records):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['build', 'test', 'release', 'resume', 'recover'])
+    parser.add_argument('action', choices=['build', 'test', 'release', 'resume', 'recover', 'review'])
     parser.add_argument('serial', nargs='?', type=int)
     for flag in ('force-build', 'force-test', 'force-all', 'offline'):
         parser.add_argument('--' + flag, action='store_true')
@@ -163,7 +169,7 @@ def main():
         opts.force_build = opts.force_test = True
     if ((opts.serial is not None and (opts.action != 'resume' or opts.serial < 1)) or
             (opts.force_build and opts.action not in ('build', 'release')) or
-            (opts.force_test and opts.action in ('build', 'recover'))):
+            (opts.force_test and opts.action in ('build', 'recover', 'review'))):
         parser.error('incompatible PT arguments')
     state = Path.home() / '.local/state/good-content/pt'
     state.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -45,6 +45,7 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 ./release.main.kts plan --explain         # projected changes, dependencies and ordered suites
 ./release.main.kts build                  # package or return an identical candidate
 ./release.main.kts test                   # latest candidate, never publish
+./release.main.kts review                 # exact assets and changelogs; no rights granted
 ./release.main.kts resume SERIAL          # latest serial only; publishes only if enabled and qualified
 ./release.main.kts release --force-all    # full rebuild + test; release intent
 ./release.main.kts recover                # reconcile interrupted successful packaging
@@ -149,8 +150,12 @@ Use Python 3.13 and the same zlib for byte reproducibility. The installer does n
 launch Minecraft or overwrite an existing ZIP. A kit is not a substitute for checking the rights to
 its text and the full client. The current policy intentionally blocks publication. Exact rights
 reviews are local signed `rights/<repository>/pt-X.Y.Z.json` records binding `source_commit`,
-`source_reviewed`, `license`, `notices` and `approved_assets` (file name to SHA-256). These must
-come from the licensing review, never from a successful test. The first public release requires every mod.
+`source_reviewed`, `license`, `notices`, `changelog_digest` and `approved_assets` (file name to
+SHA-256). Breaking changes also require nonempty `migration` notes. `review` reports these
+inputs for the latest packaged serial, including changes since the last authenticated publication.
+A null kit digest means no intact tested kit is available. The report does **not** sign approvals.
+Rights must come from the licensing review, never from a successful test. The first public
+release requires every mod.
 
 Run the planner tests with `python3 -B -m unittest discover -s scripts -p 'test_pt*.py'` and the release unit checks with
 `./gradlew test --tests 'com.goodcontent.tests.release.*'`. See [testing.md](testing.md) for the

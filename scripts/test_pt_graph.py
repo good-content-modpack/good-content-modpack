@@ -11,7 +11,8 @@ from pt_checks import (ArtifactDrift, PrerequisiteError, UnsupportedProfile, bin
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
-from pt_publish import scan, tested_kit as verified_kit
+from pt_inputs import key
+from pt_publish import changes_for, reviewed_notes, scan, tested_kit as verified_kit
 from pt_records import Records
 from pt_release import execute_all
 
@@ -139,6 +140,22 @@ class ProfileChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(*counts)
         self.assertEqual(check(4, 5), [])
+
+    def test_changelog_review_covers_unpublished_versions_and_breaks(self):
+        records = Records(self.root)
+        change = {'impact': 'breaking', 'commit': 'a' * 40, 'subject': 'Schema changed'}
+        history = [{'components': {'mod': {'changes': [dict(change, commit=commit)], 'version': version}}}
+                   for commit, version in [('old', '0.0.0'), ('a' * 40, '0.1.0'), ('a' * 40, '0.1.0')]]
+        records.put('published/mod/pt-0.0.0.json', {'attempt': 'earlier'})
+        changes = changes_for(records, history, 'mod')
+        self.assertEqual(changes, [change])
+        review = {'changelog_digest': key(changes)}
+        with self.assertRaisesRegex(ValueError, 'migration'):
+            reviewed_notes(review, changes)
+        review['migration'] = 'Back up before migration.'
+        self.assertIn('Back up', reviewed_notes(review, changes))
+        with self.assertRaisesRegex(ValueError, 'unreviewed changelog'):
+            reviewed_notes(review, [dict(change, subject='Different')])
 
     def test_publication_requires_the_tested_kit_for_this_exact_pair(self):
         kit = self.root / 'server-kit.zip'
