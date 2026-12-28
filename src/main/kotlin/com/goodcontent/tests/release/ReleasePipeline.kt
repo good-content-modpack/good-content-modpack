@@ -125,12 +125,19 @@ fun main(args: Array<String>) {
     Files.writeString(evidence.resolve("provider-inputs.tsv"), providers.joinToString("\n", postfix = "\n") {
         "${it.name}\t${Hashes.sha256(it)}"
     })
+    val ptVersions = System.getenv("GC_PT_VERSIONS")?.let { file ->
+        mapper.readValue<Map<String, String>>(Path.of(file).toFile()).also { versions ->
+            require(versions.keys == repositories && versions.values.all { it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) })
+        }
+    }
     val sourceUpdates = manifest.mods.map { mod ->
         if (useBundledMods) SourceUpdate(mod.repository, mod.artifact, "not-inspected",
             readSourceCommit(root.resolve("mods").resolve(mod.artifact), mod), "bundled-input")
         else inspectSourceUpdate(root, workspace, mod).let { update ->
             when {
                 forceRebuildAll && update.status == "same" -> update.copy(status = "forced-rebuild")
+                ptVersions != null && readSourceProperties(root.resolve("mods").resolve(mod.artifact), mod)
+                    ?.getProperty("pt_version") != ptVersions[mod.repository] -> update.copy(status = "version-changed")
                 mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning" && update.status == "same" -> update.copy(status = "typed-provider-rebuild")
                 else -> update
             }
@@ -180,7 +187,7 @@ fun main(args: Array<String>) {
                 build(root, workspace, evidence, staging, mod, sourceUpdatesByRepository.getValue(mod.repository).let { update ->
                     if (mod.dependsOn.any { it in rebuiltRepositories })
                         update.copy(status = "dependency-changed") else update
-                })
+                }, ptVersion = ptVersions?.get(mod.repository))
             })
         }
         executor.shutdown()
@@ -334,6 +341,7 @@ internal fun build(
     mod: ActiveMod,
     sourceUpdate: SourceUpdate,
     nativeLock: Path = Path.of(System.getProperty("user.home"), ".tmp", "better-content-gradle.lock"),
+    ptVersion: String? = null,
 ): BuiltMod {
     val repository = workspace.resolve("mod_source").resolve(mod.repository)
     val log = evidence.resolve("mod-${mod.repository}.log")
@@ -355,6 +363,8 @@ internal fun build(
     Files.createDirectories(nativeLock.parent)
     val buildCommand = listOf("flock", "--wait", "1800", nativeLock.toString(),
         repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2") +
+        (System.getenv("GC_PT_GRADLE_INIT")?.let { listOf("-I", it) } ?: emptyList()) +
+        (if (System.getenv("GC_PT_OFFLINE") == "1") listOf("--offline") else emptyList()) +
         // Force a real source compilation for a requested all-source rebuild;
         // merely invoking stageRuntimeJar can otherwise reuse UP-TO-DATE outputs.
         (if (System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1")
@@ -414,7 +424,7 @@ internal fun build(
     val commit = localSourceIdentity(repository)
     require(commit == sourceUpdate.localCommit) { "source identity changed during build: ${mod.repository}" }
     require(productionFingerprint(repository) == fingerprint) { "production inputs changed during build: ${mod.repository}" }
-    annotateJar(staged, mod, commit, fingerprint)
+    annotateJar(staged, mod, commit, fingerprint, ptVersion)
     return BuiltMod(mod, commit, staged, Hashes.sha256(staged), "rebuilt")
 }
 
@@ -476,14 +486,15 @@ private fun readSourceProperties(path: Path, mod: ActiveMod): java.util.Properti
     }
 }.getOrNull()
 
-internal fun annotateJar(path: Path, mod: ActiveMod, commit: String, fingerprint: String? = null) {
+internal fun annotateJar(path: Path, mod: ActiveMod, commit: String, fingerprint: String? = null, ptVersion: String? = null) {
     val temporary = path.resolveSibling(".${path.fileName}.source-metadata.tmp")
     val metadata = """
         schema=$SOURCE_METADATA_SCHEMA
         repository=${mod.repository}
         mod_id=${mod.modId}
         commit=$commit
-    """.trimIndent() + "\n" + (fingerprint?.let { "production_fingerprint=$it\n" } ?: "")
+    """.trimIndent() + "\n" + (fingerprint?.let { "production_fingerprint=$it\n" } ?: "") +
+        (ptVersion?.let { "pt_version=$it\npt_display=PT $it\n" } ?: "")
     // Use a fixed DOS-local time, not a timezone-dependent epoch or Gradle's build time.
     fun stableEntry(name: String) = JarEntry(name).apply {
         setTimeLocal(java.time.LocalDateTime.of(2000, 1, 1, 0, 0))

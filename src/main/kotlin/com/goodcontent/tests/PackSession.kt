@@ -114,6 +114,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private lateinit var serverRoot: Path
     private var supervisedWorldLaunch = false
     private var server: ManagedProcess? = null
+    private var tickObserver: TickStallMonitor? = null
     private var client: ManagedProcess? = null
     private var display: ManagedProcess? = null
     private var joined = false
@@ -165,6 +166,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         values.setProperty("online-mode", "false")
         values.setProperty("server-ip", "127.0.0.1")
         values.setProperty("server-port", port.toString())
+        values.setProperty("max-tick-time", "30000") // Disposable extracted copy only.
         values.setProperty("level-name", "world")
         // Fresh remote chunks in modded Overworld can generate faster than a
         // 9x9 server view can finish; a 5x5 view still loads fresh terrain on
@@ -176,7 +178,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         Files.newOutputStream(props).use { values.store(it, "Disposable session profile; packaged inputs remain unchanged") }
         val serverHeap = if (request.tier.isTeleSoak) "-Xms4G\n-Xmx10G\n"
             else "-Xms1G\n-Xmx6G\n"
-        serverRoot.resolve("user_jvm_args.txt").writeText(serverHeap + "-XX:+UseG1GC\n-Dfile.encoding=UTF-8\n" +
+        serverRoot.resolve("user_jvm_args.txt").writeText(serverHeap + "-XX:+UseG1GC\n-Dfile.encoding=UTF-8\n-Dgc.fixture.monitorTicks=true\n" +
             when {
                 request.tier.isTeleSoak -> "-Dbc.pack_test.debug=true\n-Xlog:gc*:file=tele-soak-gc.log:time,uptime,level,tags:filecount=3,filesize=10m\n"
                 request.tier == SessionTier.DIMENSION_FONTS -> "-Dbc.pack_test.debug=true\n"
@@ -219,6 +221,8 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         check(server == null) { "server may only start once" }
         server = ManagedProcess("server", listOf("./run.sh", "nogui"), serverRoot, serverLog,
             mapOf("BC_JAVA" to java.toString()))
+        tickObserver = TickStallMonitor(server!!.pid, serverRoot.resolve("gc-fixture-ticks.bin"),
+            evidence.directory.resolve("tick-stalls"), java.resolveSibling("jcmd"))
         evidence.event("server_started", launchIdentity(server!!))
     }
 
@@ -387,6 +391,8 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         check(stopped && disconnected && peer == null && server?.alive == false)
         suite.requireRestartFixture()
         server!!.close()
+        tickObserver?.close()
+        tickObserver = null
         for (log in listOf(serverLog, clientLog, suite.peerLog, evidence.directory.resolve("display.log"))) {
             Files.move(log, qualificationLog(log))
         }
@@ -803,6 +809,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             // Best effort graceful shutdown on failure, without hiding the original failure.
             runCatching { server!!.send("stop"); server!!.waitForExit(Duration.ofMinutes(2)) }
         }
+        tickObserver?.let(resources::add)
         server?.let(resources::add)
         cleanupFixtures(resources) { result ->
             evidence.event("process_cleanup", result)

@@ -265,6 +265,10 @@ package_dist() {
   [ -n "$current_build" ] || fail 'pack version must end in a numeric build number'
   next_build=$((10#$current_build + 1))
   version="$(printf '%s' "$current_version" | sed -E "s/[0-9]+$/$next_build/")"
+  if [[ -n ${GC_PT_VERSION:-} ]]; then
+    [[ $GC_PT_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ${GC_PT_BUILD:-} =~ ^[1-9][0-9]*$ ]] || fail 'invalid PT identity'
+    version="PT $GC_PT_VERSION Build $GC_PT_BUILD"
+  fi
   version_dir_name="$(printf '%s' "$version" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9._-')"
   # Previous accepted/failed candidates are evidence, not scratch space.
   mkdir -p "$out_root"
@@ -334,6 +338,9 @@ Mojang's EULA. This archive is packaging output and carries no validation,
 verification, compatibility, or runtime-health claim.
 TXT
   archive_server_tree "$server_dir"
+  if [[ -n ${GC_PT_VERSION:-} ]]; then
+    python3 -B "$ROOT/scripts/pt_archive.py" "$client_dir/good-content.zip" "$server_dir/good-content.zip"
+  fi
   printf 'version: %s\nclient: %s\nserver: %s\n' "$version" "$client_dir/good-content.zip" "$server_dir/good-content.zip"
 }
 
