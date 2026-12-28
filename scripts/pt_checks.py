@@ -86,7 +86,11 @@ def gradle(env, offline):
 # Bind each program to its own completion witness; :test and verifyGeneration alone
 # can both succeed without any JUnit XML or native acceptance.
 CITY_PROGRAMS = {
-    'planner:plannerSafetyUnits': r'Planner safety units: 4 passed',
+    'planner:plannerSafetyUnits': r'Planner safety units: 5 passed',
+    'runFixtureCellsTest': r'Fixture cell units: 3 passed',
+    'runFixtureTemplateBoundsUnit': r'Fixture rotated-corner bounds unit passed',
+    'runMetropolisScenesUnit': r'All 32 seed-bound camera poses are distinct, excluding ID and kind',
+    'runWalkTransitionsTest': r'Walk transition units: 4 passed',
     'planner:contracts': r'PASS planner contracts: [1-9]\d* assertions; 32 seeds;',
     'planner:fluidInterfaceContracts': r'PASS fluid-interface selection: [1-9]\d* assertions;',
     'planner:hullContracts': r'PASS complete dry-envelope adjacency: [1-9]\d* air cells, six faces;',
@@ -99,7 +103,8 @@ CITY_PROGRAMS = {
 
 def city_programs(repo, text):
     sources = {str(p.relative_to(repo / 'src/test')) for p in (repo / 'src/test').rglob('*') if p.is_file()}
-    if sources != {'java/com/goodcontent/underwatercity/AuthoredPaletteContracts.java'}:
+    programs = {'AuthoredPaletteContracts'} | {task[3:] for task in CITY_PROGRAMS if task.startswith('run')}
+    if sources != {f'java/com/goodcontent/underwatercity/{name}.java' for name in programs}:
         raise UnsupportedProfile('review changed Underwater City test source population')
     for task, witness in CITY_PROGRAMS.items():
         if (not re.search(rf'^> Task :{task}\s*$', text, re.M) or

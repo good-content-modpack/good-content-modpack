@@ -194,9 +194,15 @@ class ProfileChecks(unittest.TestCase):
         src = repo / 'src/test/java/com/goodcontent/underwatercity/AuthoredPaletteContracts.java'
         src.parent.mkdir(parents=True)
         src.touch()
+        for program in ('FixtureCellsTest', 'FixtureTemplateBoundsUnit', 'MetropolisScenesUnit', 'WalkTransitionsTest'):
+            src.with_name(program + '.java').touch()
         log = self.root / 'gradle.log'
         witnesses = {
-            'planner:plannerSafetyUnits': 'Planner safety units: 4 passed',
+            'planner:plannerSafetyUnits': 'Planner safety units: 5 passed',
+            'runFixtureCellsTest': 'Fixture cell units: 3 passed',
+            'runFixtureTemplateBoundsUnit': 'Fixture rotated-corner bounds unit passed',
+            'runMetropolisScenesUnit': 'All 32 seed-bound camera poses are distinct, excluding ID and kind',
+            'runWalkTransitionsTest': 'Walk transition units: 4 passed',
             'planner:contracts': 'PASS planner contracts: 1 assertions; 32 seeds;',
             'planner:fluidInterfaceContracts': 'PASS fluid-interface selection: 1 assertions;',
             'planner:hullContracts': 'PASS complete dry-envelope adjacency: 1 air cells, six faces;',

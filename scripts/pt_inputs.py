@@ -57,6 +57,18 @@ def preflight(pack, cache):
                 inputs[name] = digest
             except (KeyError, ValueError, OSError) as error:
                 errors.append(f'{manifest.name}: {error}')
+    # Cross-Mod Fixes verifies a historical startup override offline. Freeze
+    # its original in the private download cache, never in the pack manifest.
+    for filename, expected in pins.get('startup_contract_originals', {}).items():
+        name = f'mods/{filename}'
+        try:
+            if Path(filename).name != filename or not filename.endswith('.jar') or name in inputs:
+                raise ValueError('unsafe or duplicate startup original')
+            if jar_hash(downloads / name) != expected:
+                raise ValueError('startup original differs from reviewed pin')
+            inputs[name] = expected
+        except (ValueError, OSError) as error:
+            errors.append(f'{name}: {error}')
     if errors:
         raise ValueError('PT dependency preflight failed:\n' + '\n'.join(errors))
     return inputs, downloads
