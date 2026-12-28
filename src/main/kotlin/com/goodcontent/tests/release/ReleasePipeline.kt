@@ -179,14 +179,19 @@ fun main(args: Array<String>) {
             continue
         }
         val completed = built.map { it.definition.repository }.toSet()
-        val rebuiltRepositories = built.filter { it.mode == "rebuilt" }.map { it.definition.repository }.toSet()
+        val changedProviders = built.filter { item ->
+            if (item.mode != "rebuilt") return@filter false
+            val previous = root.resolve("mods").resolve(item.definition.artifact)
+            // An identical verified PT provider is still the same compilation input.
+            ptVersions == null || !Files.isRegularFile(previous) || Hashes.sha256(previous) != item.sha256
+        }.map { it.definition.repository }.toSet()
         val ready = pending.values.filter { mod -> mod.dependsOn.all { it in completed } }
         require(ready.isNotEmpty()) { "active-mod release dependencies contain a cycle: ${pending.keys.sorted()}" }
         val executor = Executors.newFixedThreadPool(jobs)
         val futures = ready.associateWith { mod ->
             executor.submit(Callable {
                 build(root, workspace, evidence, staging, mod, sourceUpdatesByRepository.getValue(mod.repository).let { update ->
-                    if (mod.dependsOn.any { it in rebuiltRepositories })
+                    if (mod.dependsOn.any { it in changedProviders })
                         update.copy(status = "dependency-changed") else update
                 }, ptVersion = ptVersions?.get(mod.repository))
             })
@@ -367,9 +372,8 @@ internal fun build(
         repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2") +
         (System.getenv("GC_PT_GRADLE_INIT")?.let { listOf("-I", it) } ?: emptyList()) +
         (if (System.getenv("GC_PT_OFFLINE") == "1") listOf("--offline") else emptyList()) +
-        // Force a real source compilation for a requested all-source rebuild;
-        // merely invoking stageRuntimeJar can otherwise reuse UP-TO-DATE outputs.
-        (if (System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1")
+        // PT cache hits already returned above. A selected rebuild must really compile.
+        (if (ptVersion != null || System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1")
             listOf("--no-build-cache", "--rerun-tasks") else emptyList()) +
         (if (mod.repository == "better-spaceflight") {
             val tmp = evidence.resolve("spaceflight-gradle-tmp").also { Files.createDirectories(it) }
@@ -1423,6 +1427,8 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
         preserveQualificationProofs(plan, evidence.resolve("qualified-proof-copies"))
         val staging = evidence.resolve("fresh-raw-jars").also { Files.createDirectory(it) }
         val built = mutableListOf<BuiltMod>()
+        val nativeLock = Path.of(System.getProperty("user.home"), ".tmp", "better-content-gradle.lock")
+        Files.createDirectories(nativeLock.parent)
         order.forEach { mod ->
                 val source = byRepository.getValue(mod.repository)
                 val repository = root.parent.resolve("mod_source/${mod.repository}")
@@ -1433,7 +1439,9 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                     require(name == Path.of(name).fileName.toString() && Hashes.sha256(staging.resolve(name)) == hash) { "fresh typed provider changed/not yet built: $name" }
                 }
                 val runtime = runtimeJarBuild(repository, evidence, mod)
-                runLogged(repository, listOf(repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2", runtime.task) +
+                runLogged(repository, listOf("flock", "--wait", "1800", nativeLock.toString(),
+                    repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2",
+                    "--no-build-cache", "--rerun-tasks", runtime.task) +
                     freshGradleProperties(source, staging), evidence.resolve("fresh-${mod.repository}.log"),
                     providerBuildEnvironment(staging) + runtime.environment)
                 validateSource(source) // Includes equality to owner-qualified raw SHA.
@@ -1494,11 +1502,11 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
         ReleaseMarkers.packageReady(pair, runId, evidence.resolve("provenance.json"), archiveInventory, tiers)
         val started = Instant.now()
         val passed = linkedMapOf<String, Path>()
-        var running: String? = null
+        val failed = linkedMapOf<String, String>()
         try {
-            tiers.tiers.forEach { tier ->
-                running = tier
-                requireStableCandidates(pair)
+            runIndependentTiers(tiers, passed, failed, {
+                requirePlanStable(); requireSnapshot(supervisor); requireStableCandidates(pair)
+            }) { tier ->
                 runLogged(root, listOf(root.resolve("test.main.kts").toString(), tier, "--client", pair.client.toString(), "--server", pair.server.toString()),
                     evidence.resolve("$tier.log"), mapOf("BC_TEST_RUN_ID" to runId))
                 requireStableCandidates(pair)
@@ -1512,15 +1520,14 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                     val clientBytes = validateMaterializedClientBytes(root, runId, pair, manifest.mods)
                     writeNewJson(evidence.resolve("client-binary-inventory.json"), clientBytes)
                 }
-                passed[tier] = receipt
-                running = null
+                receipt
             }
             requirePlanStable(); requireSnapshot(supervisor); requireStableCandidates(pair)
             if ("smoke" in passed) ReleaseMarkers.ready(pair, runId, tiers, passed)
             ReleaseMarkers.result(evidence, runId, tiers, passed, null)
         } catch (error: Exception) {
             val message = error.message ?: error.toString()
-            ReleaseMarkers.result(evidence, runId, tiers, passed, message, running?.let { mapOf(it to message) }.orEmpty())
+            ReleaseMarkers.result(evidence, runId, tiers, passed, message, failed)
             throw error
         }
         println("fresh-source package: ${pair.release.resolve("package-ready.json")}")
