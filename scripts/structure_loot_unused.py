@@ -39,7 +39,22 @@ def scanned_entries(jar):
         yield name, jar.read(name)
 
 
+def loose_scan(root, archive_paths):
+    """The normalized files actually searched, excluding archives scanned entry-by-entry."""
+    for directory in ('kubejs', 'config', 'defaultconfigs', 'datapacks', 'global_packs'):
+        for path in sorted((root / directory).rglob('*')):
+            relative = path.relative_to(root).as_posix()
+            if relative not in archive_paths and path.is_file():
+                yield relative, path.read_bytes()
+
+
+def consumer_scan_digest(archive_scan, loose_scan_hashes):
+    return fingerprint({'archive_members': sorted(archive_scan), 'loose_files': sorted(loose_scan_hashes)})
+
+
 def compute(root):
+    if not __debug__:
+        raise RuntimeError('Structure loot evidence validation requires assertions; disable Python optimization')
     root = Path(root)
     cache = Path.home() / '.cache/bc/packwiz-downloads'
     pins = [('vanilla', VANILLA)] + [(p.name, tomllib.loads(p.read_text())) for p in sorted((root/'mods').glob('*.pw.toml'))]
@@ -84,16 +99,15 @@ def compute(root):
                         field = 'classes' if is_class else 'external_data'
                         hits[key][field].append({'source': owner+'!'+name, 'sha256': sha(raw)})
         scan_inputs.append([owner, fingerprint(scanned)])
-    for directory in ['kubejs', 'config', 'defaultconfigs', 'datapacks', 'global_packs']:
-        for path in sorted((root/directory).rglob('*')):
-            if not path.is_file():
-                continue
-            raw = path.read_bytes()
-            if path.suffix == '.nbt' and raw[:2] == b'\x1f\x8b':
-                raw = gzip.decompress(raw)
-            for key in CONTEXTS:
-                if any(needle in raw for needle in [key.encode(), key.split(':',1)[1].encode()]):
-                    hits[key]['pack_inputs'].append({'source': str(path.relative_to(root)), 'sha256': sha(raw)})
+    archive_paths = {path.relative_to(root).as_posix() for _, path in archives if path.is_relative_to(root)}
+    loose = []
+    for name, raw in loose_scan(root, archive_paths):
+        loose.append([name, sha(raw)])
+        if name.endswith('.nbt') and raw[:2] == b'\x1f\x8b':
+            raw = gzip.decompress(raw)
+        for key in CONTEXTS:
+            if any(needle in raw for needle in [key.encode(), key.split(':',1)[1].encode()]):
+                hits[key]['pack_inputs'].append({'source': name, 'sha256': sha(raw)})
     records = []
     for key, context in CONTEXTS.items():
         expected = context['owner']+'!'+context['class']
@@ -125,8 +139,8 @@ def compute(root):
     assert len(blocks)==1
     block=blocks[0]; state=nbt['palette'][block['state']]['Name']
     assert state=='minecraft:suspicious_gravel' and block['nbt']['id']=='minecraft:brushable_block'
-    return dict(schema='bc.structure_loot_unused.v2', scan_identity='sorted-class-and-data-entry-sha256',
-        scan_input_sha256=fingerprint(scan_inputs),
+    return dict(schema='bc.structure_loot_unused.v3', scan_identity='sorted-archive-entry-and-loose-path-sha256',
+        scan_input_sha256=consumer_scan_digest(scan_inputs, loose),
         limits='Automatic structure-container consumers only, not arbitrary administrator /loot commands. Closed pinned source contexts only; literal search cannot prove arbitrary dynamic code impossible. Positive native selected consumers invalidate unused classification. Registry existence or absence is not a consumer verdict.',
         definitions=records, nonphysical_context=dict(id='goety:archaelogy/ruined_monastery',
             template='goety:ruined_monastery/rubbles_4', resource=resource, template_sha256=sha(raw),

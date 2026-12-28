@@ -1,6 +1,7 @@
 package com.goodcontent.tests
 
 import java.io.DataInputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.GZIPInputStream
@@ -8,7 +9,11 @@ import java.util.zip.GZIPInputStream
 /** Parse the entire saved NBT, not just a gzip/header prefix. No Minecraft installation needed. */
 fun validateWorldSave(path: Path) {
     check(Files.isRegularFile(path) && Files.size(path) > 0) { "world save is missing: $path" }
-    DataInputStream(GZIPInputStream(Files.newInputStream(path))).use { input ->
+    validateWorldSaveStream(Files.newInputStream(path))
+}
+
+internal fun validateWorldSaveStream(stream: InputStream) = stream.use { raw ->
+    DataInputStream(GZIPInputStream(raw)).use { input ->
         check(input.readUnsignedByte() == 10) { "level.dat root must be a compound" }
         input.readUTF()
         var hasData = false

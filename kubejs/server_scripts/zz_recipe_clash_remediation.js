@@ -72,28 +72,75 @@ function bcClashCounts(pattern) {
     return JSON.stringify(Object.keys(counts).sort().map(function (ch) { return [ch, counts[ch]] }))
 }
 
-function bcClashNativeData(recipe, id) {
+function bcClashRead(recipe) {
     // RecipeJS stores replacements in component values; serialize before reading
     // json or cloning it would silently discard preceding progression gates.
     recipe.serialize()
-    var data = JSON.parse('' + recipe.json)
+    var data = JSON.parse(String(recipe.json))
+    if (!data || typeof data.type !== 'string') throw new Error('invalid source recipe object')
+    return data
+}
+
+function bcClashNativeData(recipe, id) {
+    var data = bcClashRead(recipe)
     if (data.type !== 'minecraft:crafting_shaped' && data.type !== 'minecraft:crafting_shapeless') {
         throw new Error('[recipe-clash] refusing nonstandard serializer for ' + id + ': ' + data.type)
     }
     return data
 }
 
-function bcClashRewrite(event, id, transform) {
-    event.forEachRecipe({ id: id }, function (recipe) {
-        var data = bcClashNativeData(recipe, id)
+function bcClashCollect(event, id, transform, reader) {
+    var entries = []
+    event.forEachRecipe({id:id}, function (recipe) {
+        if (recipe.removed) return
+        var data = (reader || bcClashNativeData)(recipe,id)
         transform(data)
-        event.remove({ id: id })
-        event.custom(data).id(id)
+        if (typeof data.type !== 'string' || !data.type) throw new Error('missing translated serializer')
+        entries.push({id:id,data:data})
     })
+    return entries
 }
 
-function bcClashFinish(event, id, base, sticks, count) {
+function bcClashApply(event, entries) {
+    var staged = []
+    try {
+        entries.forEach(function (entry) {
+            var builder = event.custom(entry.data)
+            if (!builder || builder.json === null) throw new Error('serializer rejected ' + entry.id)
+            staged.push(builder)
+            builder.id(entry.id)
+        })
+        entries.forEach(function (entry) { if (entry.retire !== false) event.remove({id:entry.id}) })
+    } catch (error) {
+        staged.forEach(function (builder) { builder.removed = true })
+        throw error
+    }
+}
+
+function bcClashRewrite(event, id, transform, reader) {
+    try { bcClashApply(event, bcClashCollect(event,id,transform,reader)) }
+    catch (error) { console.error('[recipe-clash] incomplete; kept ' + id + ': ' + error) }
+}
+
+function bcClashFinish(event, id, base, sticks, expected, count) {
     bcClashRewrite(event, id, function (data) {
+        var paid
+        if (data.type === 'minecraft:crafting_shaped') {
+            if (!Array.isArray(data.pattern) || !data.key || !data.pattern.length ||
+                data.pattern.some(function (row) { return typeof row !== 'string' || row.length !== data.pattern[0].length }))
+                throw new Error('unexpected finishing grid')
+            var symbols = data.pattern.join('').split('').filter(function (symbol) { return symbol !== ' ' })
+            if (Object.keys(data.key).length !== new Set(symbols).size) throw new Error('unexpected finishing key')
+            paid = symbols.map(function (symbol) { return data.key[symbol] })
+        } else if (data.type === 'minecraft:crafting_shapeless') paid = data.ingredients
+        var output = data.result
+        if (data.type !== expected[0] || !Array.isArray(paid) || paid.length !== expected[2] ||
+            !paid.every(function (ingredient) {
+                return ingredient && Object.keys(ingredient).length === 1 && ingredient.item === expected[1]
+            }) || !output || output.item !== expected[3] || (output.count === undefined ? 1 : output.count) !== expected[4] ||
+            Object.keys(output).some(function (field) { return field !== 'item' && field !== 'count' })) {
+            throw new Error('unexpected finishing source bill or output')
+        }
         // Only stateless decorative/material substrates. StrictNBTIngredient's
         // absent nbt field represents a pristine stack; named/state-bearing
         // inputs are not silently erased. No storage/equipment upgrade uses it.
@@ -114,6 +161,30 @@ function bcClashCanonical(value) {
         return sorted
     }
     return value
+}
+
+function bcClashShapeFromRoles(data, pattern, roles) {
+    if (data.type !== 'minecraft:crafting_shapeless' || !Array.isArray(data.ingredients)) throw new Error('expected a shapeless role bill')
+    var remaining = data.ingredients.slice(), keys = {}
+    var used = pattern.join('').split('').filter(function (symbol) { return symbol !== ' ' })
+    Object.keys(roles).forEach(function (symbol) {
+        var allowed = roles[symbol].map(function (entry) { return JSON.stringify(bcClashCanonical(entry)) })
+        var expected = used.filter(function (placed) { return placed === symbol }).length
+        if (!expected) throw new Error('unused ingredient role ' + symbol)
+        for (var i = 0; i < expected; i++) {
+            var match = remaining.findIndex(function (entry) { return allowed.indexOf(JSON.stringify(bcClashCanonical(entry))) >= 0 })
+            if (match < 0) throw new Error('unmatched ingredient role ' + symbol)
+            var chosen = remaining.splice(match, 1)[0]
+            if (keys[symbol] && JSON.stringify(bcClashCanonical(keys[symbol])) !== JSON.stringify(bcClashCanonical(chosen)))
+                throw new Error('mixed predicates within ingredient role ' + symbol)
+            keys[symbol] = chosen
+        }
+    })
+    if (remaining.length || used.some(function (symbol) { return !keys[symbol] })) throw new Error('unexpected extra shapeless ingredients or role')
+    data.type = 'minecraft:crafting_shaped'
+    data.pattern = pattern
+    data.key = keys
+    delete data.ingredients
 }
 
 function bcClashCoalesce(event, ids) {
@@ -141,6 +212,19 @@ ServerEvents.recipes(function (event) {
     // A pristine Cursed Cage costs eight Demon Slates. The ninth stays
     // explicit; never consume a configured cage or a bound focus.
     bcClashRewrite(event, 'goety:focus/sensing_focus', function (data) {
+        // The upstream pattern has three different symbols. Earlier gating
+        // makes every one a Demon Slate without coalescing the serialized key.
+        var fullGrid = Array.isArray(data.pattern) && data.pattern.length === 3 && data.pattern.every(function (row) {
+            return typeof row === 'string' && row.length === 3 && row.indexOf(' ') < 0
+        })
+        var symbols = fullGrid ? new Set(data.pattern.join('').split('')) : new Set()
+        if (data.type !== 'minecraft:crafting_shaped' || !fullGrid || !data.key || Object.keys(data.key).length !== symbols.size ||
+            !Array.from(symbols).every(function (symbol) {
+                var slate = data.key[symbol]
+                return slate && Object.keys(slate).length === 1 && slate.item === 'bloodmagic:demonslate'
+            }) || !data.result || data.result.item !== 'goety:sensing_focus' || (data.result.count !== undefined && data.result.count !== 1)) {
+            throw new Error('expected the exact nine-Demon-Slate sensing focus bill')
+        }
         data.pattern = ['C', 'S']
         data.key = { C: { type: 'forge:nbt', item: 'goety:cursed_cage' }, S: { item: 'bloodmagic:demonslate' } }
     })
@@ -170,9 +254,11 @@ ServerEvents.recipes(function (event) {
     // Retain native direct compression; alternative cosmetic crates finish
     // the exact primary crate, retaining all nine produce units on round trips.
     ;['beetroot', 'carrot', 'potato'].forEach(function (crop) {
-        bcClashFinish(event, 'quark:building/crafting/compressed/' + crop + '_crate', 'farmersdelight:' + crop + '_crate', 1)
+        bcClashFinish(event, 'quark:building/crafting/compressed/' + crop + '_crate', 'farmersdelight:' + crop + '_crate', 1,
+            ['minecraft:crafting_shaped', 'minecraft:' + crop, 9, 'quark:' + crop + '_crate', 1])
     })
-    bcClashFinish(event, 'quark:building/crafting/compressed/apple_crate', 'fruitsdelight:apple_crate', 1)
+    bcClashFinish(event, 'quark:building/crafting/compressed/apple_crate', 'fruitsdelight:apple_crate', 1,
+        ['minecraft:crafting_shaped', 'minecraft:apple', 9, 'quark:apple_crate', 1])
     bcClashRewrite(event, 'rats:assorted_vegetables', function (data) {
         if (data.type !== 'minecraft:crafting_shapeless' || data.ingredients.length !== 9) {
             throw new Error('[recipe-clash] unexpected assorted vegetables batch')
@@ -184,17 +270,23 @@ ServerEvents.recipes(function (event) {
             for (var i = 0; i < 3; i++) data.ingredients.push({ tag: 'forge:crops/' + crop })
         })
     })
-    bcClashFinish(event, 'hexerei:polished_mahogany_button', 'hexerei:mahogany_button', 1)
-    bcClashFinish(event, 'dawnoftimebuilder:curved_raked_gravel', 'minecraft:gravel', 1, 1)
-    bcClashFinish(event, 'dawnoftimebuilder:straight_raked_gravel', 'minecraft:gravel', 2, 1)
-    bcClashFinish(event, 'tconstruct:common/materials/netherite_nugget_from_ingot', 'minecraft:netherite_ingot', 1)
+    bcClashFinish(event, 'hexerei:polished_mahogany_button', 'hexerei:mahogany_button', 1,
+        ['minecraft:crafting_shaped', 'hexerei:polished_mahogany_planks', 1, 'hexerei:polished_mahogany_button', 1])
+    bcClashFinish(event, 'dawnoftimebuilder:curved_raked_gravel', 'minecraft:gravel', 1,
+        ['minecraft:crafting_shaped', 'minecraft:gravel', 3, 'dawnoftimebuilder:curved_raked_gravel', 3], 1)
+    bcClashFinish(event, 'dawnoftimebuilder:straight_raked_gravel', 'minecraft:gravel', 2,
+        ['minecraft:crafting_shaped', 'minecraft:gravel', 3, 'dawnoftimebuilder:straight_raked_gravel', 3], 1)
+    bcClashFinish(event, 'tconstruct:common/materials/netherite_nugget_from_ingot', 'minecraft:netherite_ingot', 1,
+        ['minecraft:crafting_shapeless', 'minecraft:netherite_ingot', 1, 'tconstruct:netherite_nugget', 9])
     // One stick is already occupied by the ordinary torch recipe.
-    bcClashFinish(event, 'quark:tweaks/crafting/utility/misc/charcoal_to_black_dye', 'minecraft:charcoal', 2)
+    bcClashFinish(event, 'quark:tweaks/crafting/utility/misc/charcoal_to_black_dye', 'minecraft:charcoal', 2,
+        ['minecraft:crafting_shapeless', 'minecraft:charcoal', 1, 'minecraft:black_dye', 1])
 
     // Identical native serializers, predicates, actions and result state mean
     // the same item's remainder behavior applies to both recipes. Only the
     // count differs; no new wrench, damage or container behavior is invented.
-    bcClashCoalesce(event, ['fallout_wastelands_:heavycalibercasingcraft', 'fallout_wastelands_:heavycalibercrafting'])
+    try { bcClashCoalesce(event, ['fallout_wastelands_:heavycalibercasingcraft', 'fallout_wastelands_:heavycalibercrafting']) }
+    catch (error) { console.error('[recipe-clash] incomplete; kept heavy-caliber routes: ' + error) }
 
     Object.keys(BC_CLASH_PATTERNS).forEach(function (id) {
         bcClashRewrite(event, id, function (data) {
@@ -217,23 +309,19 @@ ServerEvents.recipes(function (event) {
     function exclude(base, subtracted) {
         return { type: 'forge:difference', base: base, subtracted: subtracted }
     }
-    event.forEachRecipe({ id: 'minecraft:charcoal' }, function (recipe) {
-        recipe.serialize()
-        var data = JSON.parse('' + recipe.json)
-        if (data.type !== 'minecraft:smelting') throw new Error('[recipe-clash] unexpected charcoal station')
+    bcClashRewrite(event, 'minecraft:charcoal', function (data) {
+        if (data.type !== 'minecraft:smelting' || !data.ingredient || data.result !== 'minecraft:charcoal') {
+            throw new Error('unexpected charcoal cooking recipe')
+        }
         data.ingredient = exclude(data.ingredient, [{ tag: 'malum:runewood_logs' }, { tag: 'malum:soulwood_logs' }])
-        event.remove({ id: 'minecraft:charcoal' })
-        event.custom(data).id('minecraft:charcoal')
-    })
+    },bcClashRead)
     // Charring retains its native one-log smoking/blasting choices and their
     // time/XP. A smoker is four logs around a furnace: no later metal gate.
     // Retire only the superseded competing furnace route. Campfire would lose
     // furnace XP, so it is not a safe substitute merely by retaining JSON fields.
     event.remove({ id: 'dawnoftimebuilder:charred_spruce_log_stripped_from_smelting' })
 
-    event.forEachRecipe({ id: 'immersive_weathering:cracked_bricks' }, function (recipe) {
-        recipe.serialize()
-        var data = JSON.parse('' + recipe.json)
+    bcClashRewrite(event, 'immersive_weathering:cracked_bricks', function (data) {
         if (data.type !== 'minecraft:smelting' || data.result !== 'immersive_weathering:cracked_bricks' ||
                 data.cookingtime !== 200 || data.experience !== 0.1) {
             throw new Error('[recipe-clash] unexpected cracked-brick cooking semantics')
@@ -246,20 +334,47 @@ ServerEvents.recipes(function (event) {
         delete data.ingredient
         delete data.cookingtime
         delete data.experience
-        event.remove({ id: 'immersive_weathering:cracked_bricks' })
-        event.custom(data).id('immersive_weathering:cracked_bricks')
-    })
+    },bcClashRead)
 
-    bcClashRewrite(event, 'minecraft:stick', function (data) {
-        data.key['#'] = exclude({ tag: 'minecraft:planks' }, { tag: 'aether:skyroot_stick_crafting' })
-    })
-    ;['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray',
-        'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].forEach(function (color) {
-        bcClashRewrite(event, 'minecraft:' + color + '_bed', function (data) {
-            data.key.X = exclude({ tag: 'minecraft:planks' }, { tag: 'aether:planks_crafting' })
-            data.key['#'] = { item: 'minecraft:' + color + '_wool' }
+    function splitPlanks(name, aetherTag, wool) {
+        const id = 'minecraft:' + name
+        const tag = { tag: aetherTag }
+        const planks = { tag: 'minecraft:planks' }
+        const normal = exclude(planks, tag)
+        const aetherPlank = { type: 'forge:intersection', children: [planks, tag] }
+        const extras = []
+        try {
+            const entries = bcClashCollect(event, id, function (data) {
+                const keys = wool ? {'#': {item: wool}, X: planks} : {'#': planks}
+                const pattern = wool ? ['###', 'XXX'] : ['#', '#']
+                if (data.type !== 'minecraft:crafting_shaped' || JSON.stringify(data.pattern) !== JSON.stringify(pattern) ||
+                    JSON.stringify(bcClashCanonical(data.key)) !== JSON.stringify(bcClashCanonical(keys)) ||
+                    !data.result || data.result.item !== id || (data.result.count === undefined ? 1 : data.result.count) !== (wool ? 1 : 4)) {
+                    throw new Error('unexpected native plank recipe shape or bill')
+                }
+                const alternate = JSON.parse(JSON.stringify(data))
+                if (wool) {
+                    // Center non-Aether; or center Aether with a non-Aether side.
+                    // Standard horizontal mirroring covers either side in the second case.
+                    data.pattern = ['###', 'PNP']; data.key = {'#': keys['#'], P: planks, N: normal}
+                    alternate.pattern = ['###', 'NAP']; alternate.key = {'#': keys['#'], N: normal, A: aetherPlank, P: planks}
+                } else {
+                    // Top non-Aether; or top Aether and bottom non-Aether.
+                    data.pattern = ['N', 'P']; data.key = {N: normal, P: planks}
+                    alternate.pattern = ['A', 'N']; alternate.key = {A: aetherPlank, N: normal}
+                }
+                extras.push({id:'kubejs:recipe_clash_finish/mixed_plank_' + name, data:alternate, retire:false})
+            })
+            bcClashApply(event, entries.concat(extras))
+        } catch (error) { console.error('[recipe-clash] incomplete; kept ' + id + ': ' + error) }
+    }
+    if (Platform.isLoaded('aether')) {
+        splitPlanks('stick', 'aether:skyroot_stick_crafting', null)
+        ;['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray',
+            'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].forEach(function (color) {
+            splitPlanks(color + '_bed', 'aether:planks_crafting', 'minecraft:' + color + '_wool')
         })
-    })
+    }
     var tiers = ['', 'copper_', 'iron_', 'gold_', 'diamond_', 'netherite_']
     bcClashRewrite(event, 'minecraft:shulker_box', function (data) {
         data.key['#'] = exclude({ tag: 'forge:chests' }, tiers.map(function (tier) {
@@ -337,71 +452,50 @@ ServerEvents.recipes(function (event) {
     // at a corner rather than the competing generic recipe's center.
     ;['dawnoftimebuilder:waxed_acacia_log_stripped', 'dawnoftimebuilder:waxed_oak_log_stripped'].forEach(function (id) {
         bcClashRewrite(event, id, function (data) {
-            if (data.type !== 'minecraft:crafting_shapeless' || data.ingredients.length !== 9 ||
-                    !data.ingredients.slice(1).every(function (v) { return JSON.stringify(v) === JSON.stringify(data.ingredients[1]) })) {
-                throw new Error('[recipe-clash] unexpected wax batch ' + id)
-            }
-            data.type = 'minecraft:crafting_shaped'
-            data.pattern = ['HWW', 'WWW', 'WWW']
-            data.key = { H: data.ingredients[0], W: data.ingredients[1] }
-            delete data.ingredients
+            var wood = id.indexOf('acacia') >= 0 ? 'acacia' : 'oak'
+            bcClashShapeFromRoles(data, ['HWW', 'WWW', 'WWW'], {
+                H:[{item:'minecraft:honeycomb'}], W:[{item:'minecraft:stripped_' + wood + '_log'}]
+            })
         })
     })
 
     // The native cells are ordinary shapeless recipes, not state-copying upgrade
     // serializers. Keep the layouts and exact components; the housing pays proof.
     ;[
-        ['arseng:portable_source_cell_64k', ['AB', 'CD']],
-        ['arseng:portable_source_cell_256k', ['AC', 'DB']]
+        ['arseng:portable_source_cell_64k', ['AB', 'CD'], '64k'],
+        ['arseng:portable_source_cell_256k', ['AC', 'DB'], '256k']
     ].forEach(function (cell) {
         bcClashRewrite(event, cell[0], function (data) {
-            if (data.type !== 'minecraft:crafting_shapeless' || data.ingredients.length !== 4) {
-                throw new Error('[recipe-clash] unexpected portable cell inputs ' + cell[0])
-            }
-            data.type = 'minecraft:crafting_shaped'
-            data.pattern = cell[1]
-            data.key = { A: data.ingredients[0], B: data.ingredients[1], C: data.ingredients[2], D: data.ingredients[3] }
-            delete data.ingredients
+            bcClashShapeFromRoles(data, cell[1], { A:[{item:'ae2:chest'}], B:[{item:'ae2:cell_component_' + cell[2]}],
+                C:[{item:'ae2:energy_cell'}], D:[{item:'arseng:source_cell_housing'}] })
         })
     })
 
     ;['fire', 'ice', 'lightning'].forEach(function (kind) {
         bcClashRewrite(event, 'iceandfire:banners/banner_pattern_' + kind + '_head', function (data) {
-            if (data.type !== 'minecraft:crafting_shapeless' || data.ingredients.length !== 2) {
-                throw new Error('[recipe-clash] unexpected typed dragon banner inputs')
-            }
-            data.type = 'minecraft:crafting_shaped'
-            data.pattern = ['S', 'P']
-            data.key = { S: data.ingredients[0], P: data.ingredients[1] }
-            delete data.ingredients
+            bcClashShapeFromRoles(data, ['S', 'P'], {S:[{item:'iceandfire:dragon_skull_' + kind}], P:[{item:'minecraft:paper'}]})
         })
     })
     bcClashRewrite(event, 'supplementaries:dragon_banne_pattern', function (data) {
-        if (data.type !== 'minecraft:crafting_shapeless' || data.ingredients.length !== 2) {
-            throw new Error('[recipe-clash] unexpected generic dragon banner inputs')
-        }
-        data.type = 'minecraft:crafting_shaped'
-        data.pattern = ['PS']
-        data.key = { P: data.ingredients[0], S: data.ingredients[1] }
-        delete data.ingredients
+        bcClashShapeFromRoles(data, ['PS'], {P:[{item:'minecraft:paper'}],
+            S:[{item:'minecraft:dragon_head'}, {tag:'forge:skulls/dragon'}]})
     })
 
     // Both moss/vine routes are changed together. Keeping either shapeless
     // opponent would still capture every arrangement of the same two inputs.
-    ;[
-        ['createdeco:mossy_red_bricks_from_moss_block', ['AB']],
-        ['createdeco:mossy_red_bricks_from_vine', ['AB']],
-        ['immersive_weathering:mossy_bricks_from_moss_block', ['A', 'B']],
-        ['immersive_weathering:mossy_bricks_from_vine', ['A', 'B']]
-    ].forEach(function (mossing) {
-        bcClashRewrite(event, mossing[0], function (data) {
-            if (data.type !== 'minecraft:crafting_shapeless' || data.ingredients.length !== 2) {
-                throw new Error('[recipe-clash] unexpected mossing inputs ' + mossing[0])
-            }
-            data.type = 'minecraft:crafting_shaped'
-            data.pattern = mossing[1]
-            data.key = { A: data.ingredients[0], B: data.ingredients[1] }
-            delete data.ingredients
+    try {
+        var mossPlan = []
+        ;[
+            ['createdeco:mossy_red_bricks_from_moss_block', ['AB']],
+            ['createdeco:mossy_red_bricks_from_vine', ['AB']],
+            ['immersive_weathering:mossy_bricks_from_moss_block', ['A', 'B']],
+            ['immersive_weathering:mossy_bricks_from_vine', ['A', 'B']]
+        ].forEach(function (mossing) {
+            mossPlan = mossPlan.concat(bcClashCollect(event, mossing[0], function (data) {
+                var coating = mossing[0].endsWith('_vine') ? 'minecraft:vine' : 'minecraft:moss_block'
+                bcClashShapeFromRoles(data, mossing[1], {A:[{item:'minecraft:bricks'}], B:[{item:coating}]})
+            }))
         })
-    })
+        bcClashApply(event, mossPlan)
+    } catch (error) { console.error('[recipe-clash] incomplete; kept coupled mossing routes: ' + error) }
 })

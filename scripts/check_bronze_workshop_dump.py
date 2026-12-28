@@ -7,6 +7,8 @@ from pathlib import Path
 
 
 def check(root):
+    if not __debug__:
+        raise RuntimeError('Bronze Workshop evidence validation requires assertions; disable Python optimization')
     snapshot = json.loads((root / 'snapshot.json').read_bytes())['snapshot_id']
 
     def load(name):

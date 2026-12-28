@@ -113,6 +113,33 @@
       "smith": ["tconstruct:pickaxe", "tconstruct:hand_axe", "tconstruct:pickadze", "tconstruct:mattock", "additionalweaponry:wrench", "tconstruct:sword"],
       "arms": ["tconstruct:sword", "tconstruct:dagger", "additionalweaponry:cutlass", "tinker_rapier:estoc_tic", "tinkers_battle_spades:battle_spade", "tinkersweaponry:lance", "tinkersweaponry:pike", "tinkersweaponry:greatsword"]
     },
+    "local_supplies": {
+      "rod": {
+        "minecraft:chests/village/village_fisher": ["minecraft:chests/village/village_fisher"],
+        "artifacts:chests/campsite_chest": [
+          "artifacts:chests/campsite_chest", "artifacts:chests/campsite_barrel",
+          "minecraft:chests/shipwreck_supply", "kaisyn:outpost/exclusives/outpost_beach_barrel",
+          "good_content:expeditions/ocean_mothership"
+        ],
+        "takesapillage:chests/villager_campsite/tent": ["takesapillage:chests/villager_campsite/tent", "takesapillage:chests/villager_campsite/storage"]
+      },
+      "bowl": {
+        "minecraft:chests/village/village_plains_house": [
+          "minecraft:chests/village/village_desert_house", "minecraft:chests/village/village_plains_house",
+          "minecraft:chests/village/village_savanna_house", "minecraft:chests/village/village_snowy_house",
+          "minecraft:chests/village/village_taiga_house", "kaisyn:village/exclusives/village_mediterranean_house",
+          "kaisyn:village/exclusives/village_piglin_house", "kaisyn:village/village_badlands_house",
+          "kaisyn:village/village_birch_forest_house", "kaisyn:village/village_jungle_house",
+          "kaisyn:village/village_mushroom_house", "kaisyn:village/village_swamp_house"
+        ],
+        "artifacts:chests/campsite_chest": [
+          "artifacts:chests/campsite_chest", "artifacts:chests/campsite_barrel",
+          "minecraft:chests/shipwreck_supply", "kaisyn:outpost/common/food",
+          "kaleidoscope_cookery:chest/village_chest", "forgottenruins:chest/farming"
+        ],
+        "takesapillage:chests/villager_campsite/tent": ["takesapillage:chests/villager_campsite/tent", "takesapillage:chests/villager_campsite/storage"]
+      }
+    },
     "sites": {
       "artifacts:chests/campsite_chest": ["camp", 0.30, 0, 0],
       "forgottenruins:chest/exterior": ["home", 0.35, 0.60, 0.45],

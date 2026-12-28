@@ -3,14 +3,27 @@
 ServerEvents.recipes(event => {
     function revise(id, change) {
         event.forEachRecipe({ id: id }, recipe => {
-            recipe.serialize()
-            const data = JSON.parse('' + recipe.json)
-            change(data)
-            event.remove({ id: id })
-            event.custom(data).id(id)
+            if (recipe.removed) return
+            try {
+                recipe.serialize()
+                const data = JSON.parse('' + recipe.json)
+                change(data)
+                const staged = event.custom(data)
+                if (!staged || staged.json === null) throw new Error('serializer rejected replacement')
+                staged.id(id)
+                recipe.removed = true
+            } catch (error) {
+                console.warn('[recycling] keeping original ' + id + ': ' + error)
+            }
         })
     }
-    revise('powergrid:cutting/copper_wire_cutting', data => { data.results[0].count = 2 })
+    revise('powergrid:cutting/copper_wire_cutting', data => {
+        if (data.type !== 'create:cutting' || !Array.isArray(data.results) || data.results.length !== 1 ||
+            !data.results[0] || data.results[0].item !== 'powergrid:wire') {
+            throw new Error('expected exactly one Power Grid copper wire output')
+        }
+        data.results[0].count = 2
+    })
     const diesel = 'createdieselgenerators:'
     revise(diesel + 'compression_molding/chain', data => {
         // 110 mB bronze without requiring eleven basin inputs.

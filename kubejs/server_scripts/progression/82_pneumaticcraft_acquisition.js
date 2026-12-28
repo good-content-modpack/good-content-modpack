@@ -1,14 +1,5 @@
 // Replace low-tier emerald-only service acquisition with authored pressure
 // routes. The combined Drill+Laser program keeps its native combination recipe.
-var BC_PNCR_SERVICE_OFFERS = [
-    'pneumaticcraft:assembly_program_drill',
-    'pneumaticcraft:assembly_program_laser',
-    'pneumaticcraft:assembly_program_drill_laser',
-    'pneumaticcraft:pcb_blueprint',
-    'pneumaticcraft:printed_circuit_board',
-    'pneumaticcraft:drone'
-]
-
 ServerEvents.recipes(function (event) {
     ;[
         'pneumaticcraft:amadron/assembly_program_drill',
@@ -64,7 +55,7 @@ ServerEvents.recipes(function (event) {
 })
 
 MoreJSEvents.villagerTrades(function (event) {
-    BC_PNCR_SERVICE_OFFERS.forEach(function (item) {
+    global.BC_PNCR_SERVICE_OFFERS.forEach(function (item) {
         event.removeTrades(MoreJS.ofTradeFilter({
             firstItem: '*',
             secondItem: '*',

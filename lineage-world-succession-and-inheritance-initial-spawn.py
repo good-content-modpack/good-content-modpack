@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Closed, generation-zero dedicated-world staging. Never touches an existing playable save.
+"""Inactive, explicitly invoked generation-zero staging tool; not ordinary startup.
 
-Invoked only by lineage-world-succession-and-inheritance-server.sh under its exclusive supervisor lock.
-The old server.properties bytes are restored even on an ordinary failure. A process-kill
-leaves an active marker: recover the property backup and inspect the retained stages.
+The Lineage supervisor starts Forge normally for generation zero. It does not invoke
+this tool or apply its staging admission and recovery checks. Explicit tooling and
+its fixtures must supply the matching exclusive supervisor lock and unoccupied save.
+Ordinary staging failures restore server.properties; after forced termination inspect
+the retained stages and recover the property backup using the active marker.
 """
 from __future__ import annotations
 
@@ -455,6 +457,10 @@ def run_stage(root: Path, stage: Path, mode: str, target: str, identity: str,
             stopped(process)
 
 
+class VisibleWorldRecovery(RuntimeError):
+    """Publication moved the save; do not treat the transaction as safe to retry."""
+
+
 def publish_verified_stage(stage: Path, final: Path, status: str, deadline: float) -> None:
     for durable in (stage / RECEIPT, stage / 'level.dat'):
         descriptor = os.open(durable, os.O_RDONLY | os.O_NOFOLLOW)
@@ -470,7 +476,11 @@ def publish_verified_stage(stage: Path, final: Path, status: str, deadline: floa
         atomic_bytes(stage / STATUS, b'pending\n')
         fail('ten-minute candidate preparation/verification budget expired before publication; candidate retained')
     rename_noreplace(stage, final)
-    sync_directory(final.parent)
+    try:
+        sync_directory(final.parent)
+        sync_directory(stage.parent)
+    except (OSError, KeyboardInterrupt) as error:
+        raise VisibleWorldRecovery('world rename could not be confirmed durable') from error
 
 
 def run(root: Path, world: str, forge_args: list[str]) -> None:
@@ -509,6 +519,7 @@ def run(root: Path, world: str, forge_args: list[str]) -> None:
     atomic_bytes(active, f'BC_INITIAL_SPAWN_ACTIVE_V2\nrun\t{run_id}\ntarget\t{world}\n'.encode())
     used: set[int] = set()
     deadline = None
+    visible = False
     published = False
     try:
         for number in range(1, 10_000):
@@ -541,19 +552,31 @@ def run(root: Path, world: str, forge_args: list[str]) -> None:
                 log(f'phase=retry attempt={number} elapsed={int(BUDGET - deadline + time.monotonic())}s reason=no safe native site')
                 continue
             status = receipt_info(stage, identity, world, mode, number, expected_seed=expected_seed)
-            publish_verified_stage(stage, final, status, deadline)
-            published = True
+            try:
+                publish_verified_stage(stage, final, status, deadline)
+            except VisibleWorldRecovery:
+                visible = True
+                raise
+            visible = published = True
             log(f'phase=published attempt={number} elapsed={int(BUDGET - deadline + time.monotonic())}s; reopening verified save')
             break
     finally:
         # This is the only property restoration on ordinary exits. SIGKILL retains active-v2.tsv
         # and the protected backup; the supervisor refuses a new launch until manual recovery.
-        atomic_bytes(original_file, original)
-        if original_file.read_bytes() != original:
-            fail('server.properties could not be restored byte for byte')
+        try:
+            atomic_bytes(original_file, original)
+            if original_file.read_bytes() != original:
+                fail('server.properties could not be restored byte for byte')
+        except (OSError, RuntimeError, KeyboardInterrupt) as error:
+            if visible:
+                raise VisibleWorldRecovery('server.properties restoration incomplete') from error
+            raise
         if published:
-            active.unlink()
-            sync_directory(state)
+            try:
+                active.unlink()
+                sync_directory(state)
+            except (OSError, KeyboardInterrupt) as error:
+                raise VisibleWorldRecovery('recovery marker cleanup unconfirmed') from error
 
 
 def main() -> int:
@@ -566,6 +589,9 @@ def main() -> int:
     try:
         run(args.root.resolve(strict=True), args.world, forge_args)
         return 0
+    except VisibleWorldRecovery as error:
+        log(f'FAILED: {error}. The final world exists; inspect it and .lineage/initial-spawn/ before retrying.')
+        return 1
     except (RuntimeError, OSError, ValueError, KeyboardInterrupt, EOFError) as error:
         # Do not put protected stage paths or raw seed settings in the public console line.
         summary = 'filesystem error; inspect the protected transaction' if isinstance(error, OSError) else str(error)

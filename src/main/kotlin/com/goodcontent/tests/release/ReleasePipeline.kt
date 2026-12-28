@@ -3,6 +3,7 @@ package com.goodcontent.tests.release
 import com.goodcontent.tests.Hashes
 import com.goodcontent.tests.CandidateLocator
 import com.goodcontent.tests.CandidatePair
+import com.goodcontent.tests.TELE_SOAK_MIN_SPACING_BLOCKS
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import java.nio.file.Files
@@ -14,7 +15,10 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
@@ -72,6 +76,13 @@ private fun typedSourceClasses(workspace: Path, repository: String, marker: Stri
         }
     }
 
+private fun requireReleaseMutex(root: Path) {
+    require(!System.getenv("BC_PACK_TEST_LOCK_TOKEN").isNullOrBlank()) { "invoke release.main.kts with the runtime mutex" }
+    val status = ProcessBuilder(root.resolve("pack-test-lock.main.kts").toString(), "verify", "release")
+        .directory(root.toFile()).inheritIO().start().waitFor()
+    check(status == 0) { "release has no matching live pack-test lock owner (status $status)" }
+}
+
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "--visual-tier") {
         require(args.size == 4) { "usage: ReleasePipeline --visual-tier ROOT PACKAGE_READY REVIEW" }
@@ -85,14 +96,16 @@ fun main(args: Array<String>) {
     }
     require(args.size in 5..6) { "usage: ReleasePipeline ROOT JOBS SOAK_MINUTES USE_BUNDLED_MODS RUNTIME_TIERS [FRESH_SOURCE_PLAN]" }
     val root = Path.of(args[0]).toAbsolutePath().normalize()
+    val producerId = releaseProducerId(System.getenv())
     val jobs = args[1].toInt()
     val obsoleteSoakMinutes = args[2].toInt()
     val useBundledMods = args[3].toBooleanStrict()
     val tiers = ReleaseTierSelection.parse(args[4], obsoleteSoakMinutes)
     require(jobs in 1..4) { "release jobs must be between 1 and 4" }
+    requireReleaseMutex(root)
     if (args.size == 6) {
         require(!useBundledMods) { "fresh-source release cannot use bundled inputs" }
-        runFreshSourceRelease(root, jobs, Path.of(args[5]), tiers)
+        runFreshSourceRelease(root, jobs, Path.of(args[5]), tiers, producerId)
         return
     }
     require(!useBundledMods) {
@@ -105,6 +118,8 @@ fun main(args: Array<String>) {
     val repositories = manifest.mods.map { it.repository }.toSet()
     require(repositories.size == manifest.mods.size) { "duplicate repository in active-mod manifest" }
     require(manifest.mods.map { it.modId }.toSet().size == manifest.mods.size) { "duplicate mod ID in active-mod manifest" }
+    require(manifest.mods.map { it.artifact }.toSet().size == manifest.mods.size &&
+        manifest.mods.all { it.artifact.matches(Regex("[a-zA-Z0-9_.+-]+\\.jar")) }) { "unsafe or duplicate active-mod artifact name" }
     require(manifest.mods.none { it.repository == "better-cooking" || it.modId == "better_cooking" }) {
         "retired Cooking must not enter the next source release"
     }
@@ -200,27 +215,29 @@ fun main(args: Array<String>) {
         }.map { it.definition.repository }.toSet()
         val ready = pending.values.filter { mod -> mod.dependsOn.all { it in completed } }
         require(ready.isNotEmpty()) { "active-mod release dependencies contain a cycle: ${pending.keys.sorted()}" }
-        val executor = Executors.newFixedThreadPool(jobs)
-        val futures = ready.associateWith { mod ->
-            executor.submit(Callable {
-                build(root, workspace, evidence, staging, mod, sourceUpdatesByRepository.getValue(mod.repository).let { update ->
-                    if (mod.dependsOn.any { it in changedProviders })
-                        update.copy(status = "dependency-changed") else update
-                }, ptVersion = ptVersions?.get(mod.repository), contingent = mod.repository in contingent)
-            })
-        }
-        executor.shutdown()
-        futures.forEach { (mod, future) ->
-            try {
-                built += future.get()
-                pending.remove(mod.repository)
-            } catch (error: java.util.concurrent.ExecutionException) {
-                if (error.cause is InterruptedException || error.cause is Error) throw error
-                unavailable += mod.repository
-                pending.remove(mod.repository)
-                failures += "${mod.repository}: ${error.cause?.message ?: error.message}"
+        val privateOutputs = Files.createTempDirectory(evidence, "mod-wave-")
+        val completedWave = withReleaseWorkers(Executors.newFixedThreadPool(jobs)) { wave ->
+            val futures = ready.associateWith { mod ->
+                wave.submit {
+                    build(root, workspace, evidence, staging, privateOutputs, mod, sourceUpdatesByRepository.getValue(mod.repository).let { update ->
+                        if (mod.dependsOn.any { it in changedProviders })
+                            update.copy(status = "dependency-changed") else update
+                    }, ptVersion = ptVersions?.get(mod.repository), contingent = mod.repository in contingent)
+                }
+            }
+            futures.mapNotNull { (mod, future) ->
+                try {
+                    future.get()
+                } catch (error: java.util.concurrent.ExecutionException) {
+                    if (error.cause is InterruptedException || error.cause is Error) throw error
+                    unavailable += mod.repository
+                    failures += "${mod.repository}: ${error.cause?.message ?: error.message}"
+                    null
+                }
             }
         }
+        built += publishProviderWave(staging, privateOutputs, completedWave)
+        ready.forEach { pending.remove(it.repository) }
     }
     if (failures.isNotEmpty()) Files.writeString(evidence.resolve("failures.txt"), failures.joinToString("\n", postfix = "\n"))
     require(failures.isEmpty()) { "custom-mod validation failed; nothing was deployed:\n${failures.joinToString("\n")}" }
@@ -257,6 +274,7 @@ fun main(args: Array<String>) {
     val members = validateOrdinaryReleaseMembers(candidates, built)
     val provenance = mapOf(
         "schema" to "bc.fresh_dist_provenance.v1",
+        "producer_id" to producerId,
         "created_at" to Instant.now().toString(),
         "runtime_tiers" to tiers.tiers,
         "runtime_inputs" to if (useBundledMods) "bundled" else "source-aware",
@@ -294,7 +312,7 @@ fun main(args: Array<String>) {
         "members" to members))
     ReleaseMarkers.packageReady(candidates, runId, evidence.resolve("provenance.json"), inventory, tiers)
     val started = Instant.now()
-    val passed = linkedMapOf<String, Path>()
+    val passed = linkedMapOf<String, ValidatedRuntimeReceipt>()
     val failed = linkedMapOf<String, String>()
     try {
         runIndependentTiers(tiers, passed, failed, { requireStableCandidates(candidates) }) { tier ->
@@ -309,7 +327,6 @@ fun main(args: Array<String>) {
                 "overworld-tele-soak" -> validateOverworldTeleSoakReceipt(receipt, runId, candidates, started)
                 else -> validateSmokeEvidence(receipt, runId, candidates, started, tier)
             }
-            receipt
         }
         if ("smoke" in passed) ReleaseMarkers.ready(candidates, runId, tiers, passed)
         ReleaseMarkers.result(evidence, runId, tiers, passed, null)
@@ -352,11 +369,18 @@ internal fun runtimeJarBuild(repository: Path, evidence: Path, mod: ActiveMod): 
         else emptyMap())
 }
 
+internal fun providerGradleFlags(init: String?, offline: Boolean, force: Boolean): List<String> =
+    listOf("--no-daemon", "--max-workers=2") +
+        (init?.let { listOf("-I", it) } ?: emptyList()) +
+        (if (offline) listOf("--offline") else emptyList()) +
+        (if (force) listOf("--no-build-cache", "--rerun-tasks") else emptyList())
+
 internal fun build(
     root: Path,
     workspace: Path,
     evidence: Path,
     staging: Path,
+    privateOutputs: Path,
     mod: ActiveMod,
     sourceUpdate: SourceUpdate,
     nativeLock: Path = Path.of(System.getProperty("user.home"), ".tmp", "better-content-gradle.lock"),
@@ -366,7 +390,7 @@ internal fun build(
     val repository = workspace.resolve("mod_source").resolve(mod.repository)
     val log = evidence.resolve("mod-${mod.repository}.log")
     val bundled = root.resolve("mods").resolve(mod.artifact)
-    val staged = staging.resolve(mod.artifact)
+    val staged = privateOutputs.resolve(mod.artifact)
     val fingerprint = productionFingerprint(repository)
     require(sourceUpdate.productionFingerprint == null || sourceUpdate.productionFingerprint == fingerprint) {
         "production inputs changed during release preparation: ${mod.repository}"
@@ -375,20 +399,17 @@ internal fun build(
         require(Files.isRegularFile(bundled) && jarDeclaresMod(bundled, mod.modId)) {
             "unchanged ${mod.repository} has no valid bundled artifact to reuse"
         }
-        Files.copy(bundled, staged, StandardCopyOption.REPLACE_EXISTING)
+        Files.copy(bundled, staged)
         // A test-only commit may be newer than the source that produced these exact bytes.
         val commit = readSourceCommit(staged, mod) ?: error("missing source provenance for ${mod.repository}")
         return BuiltMod(mod, commit, staged, Hashes.sha256(staged), "reused")
     }
     val runtime = runtimeJarBuild(repository, evidence, mod)
     Files.createDirectories(nativeLock.parent)
-    val buildCommand = listOf("flock", "--wait", "1800", nativeLock.toString(),
-        repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2") +
-        (System.getenv("GC_PT_GRADLE_INIT")?.let { listOf("-I", it) } ?: emptyList()) +
-        (if (System.getenv("GC_PT_OFFLINE") == "1") listOf("--offline") else emptyList()) +
-        // PT cache hits already returned above. A selected rebuild must really compile.
-        (if (ptVersion != null || System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1")
-            listOf("--no-build-cache", "--rerun-tasks") else emptyList()) +
+    // PT cache hits already returned above. A selected rebuild must really compile.
+    val buildCommand = listOf(repository.resolve("gradlew").toString()) + providerGradleFlags(
+        System.getenv("GC_PT_GRADLE_INIT"), System.getenv("GC_PT_OFFLINE") == "1",
+        ptVersion != null || System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1") +
         (if (mod.repository == "better-spaceflight") {
             val tmp = evidence.resolve("spaceflight-gradle-tmp").also { Files.createDirectories(it) }
             listOf("-Dorg.gradle.jvmargs=-Xmx2G -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=$tmp")
@@ -436,11 +457,8 @@ internal fun build(
         }
         else -> emptyMap()
     }
-    runLogged(repository, buildCommand, log, buildEnvironment)
-    val jar = runtime.output
-    require(Files.isRegularFile(jar)) { "${mod.repository} did not stage ${mod.artifact}" }
-    require(jarDeclaresMod(jar, mod.modId)) { "${mod.artifact} does not declare ${mod.modId}" }
-    Files.copy(jar, staged, StandardCopyOption.REPLACE_EXISTING)
+    runLogged(repository, lockedRuntimeCapture(nativeLock, runtime.output, staged, buildCommand), log, buildEnvironment, supervisorRoot = root)
+    require(Files.isRegularFile(staged) && jarDeclaresMod(staged, mod.modId)) { "${mod.artifact} does not declare ${mod.modId}" }
     val commit = localSourceIdentity(repository)
     require(commit == sourceUpdate.localCommit) { "source identity changed during build: ${mod.repository}" }
     require(productionFingerprint(repository) == fingerprint) { "production inputs changed during build: ${mod.repository}" }
@@ -681,13 +699,14 @@ internal fun requireAmbientAttributionEnabled(serverLog: Path) {
     }) { "ambient temperature rate attribution disabled or raw server log missing: $serverLog" }
 }
 
-internal fun validateSmokeEvidence(path: Path, runId: String, candidates: CandidatePair, started: Instant, tier: String = "smoke") {
+internal fun validateSmokeEvidence(path: Path, runId: String, candidates: CandidatePair, started: Instant, tier: String = "smoke"): ValidatedRuntimeReceipt {
     require(tier == "smoke") { "unknown runtime tier" }
     require(Files.isRegularFile(path)) { "missing successful $tier evidence: $path" }
     require(!Files.getLastModifiedTime(path).toInstant().isBefore(started.truncatedTo(java.time.temporal.ChronoUnit.SECONDS))) {
         "stale $tier evidence: $path"
     }
-    val result = mapper.readTree(path.toFile())
+    val bytes = Files.readAllBytes(path)
+    val result = mapper.readTree(bytes)
     require(result.path("run_id").asText() == runId && result.path("tier").asText() == tier &&
         result.path("status").asText() == "passed") { "$tier evidence is not a successful result for release $runId" }
     val pair = result.path("candidates")
@@ -732,6 +751,7 @@ internal fun validateSmokeEvidence(path: Path, runId: String, candidates: Candid
         } }
         require(seen) { "Missing KubeJS startup summary in $log" }
     }
+    return ValidatedRuntimeReceipt.fromValidatedBytes(path, bytes)
 }
 
 internal fun requireReleaseRunId(runId: String) {
@@ -840,11 +860,89 @@ internal fun seedProviderStaging(bundled: Path, staging: Path, compileFixtures: 
 internal fun providerBuildEnvironment(staging: Path): Map<String, String> =
     mapOf("BC_CUSTOM_MOD_JAR_DIR" to staging.toAbsolutePath().normalize().toString())
 
-private fun runLogged(cwd: Path, command: List<String>, log: Path, environment: Map<String, String> = emptyMap()) {
+internal class ReleaseWorkerWave(private val executor: ExecutorService) {
+    private val submitted = mutableListOf<Future<*>>()
+    fun <T> submit(work: () -> T): Future<T> = executor.submit(Callable(work)).also { submitted.add(it) }
+    fun cancel() { submitted.forEach { it.cancel(true) }; executor.shutdownNow() }
+}
+
+internal fun <T> withReleaseWorkers(executor: ExecutorService, execute: (ReleaseWorkerWave) -> T): T {
+    val wave = ReleaseWorkerWave(executor)
+    var primary: Throwable? = null
+    try {
+        return execute(wave)
+    } catch (error: Throwable) {
+        primary = error
+        throw error
+    } finally {
+        if (primary == null) executor.shutdown() else wave.cancel()
+        var interrupted: InterruptedException? = primary as? InterruptedException
+        while (!executor.isTerminated) {
+            try { executor.awaitTermination(1, TimeUnit.SECONDS) }
+            catch (error: InterruptedException) {
+                if (interrupted == null) interrupted = error
+                wave.cancel()
+            }
+        }
+        if (interrupted != null) {
+            Thread.currentThread().interrupt()
+            if (primary == null) throw interrupted
+            if (primary !== interrupted) primary.addSuppressed(interrupted)
+        }
+    }
+}
+
+internal fun publishProviderWave(staging: Path, privateOutputs: Path, built: List<BuiltMod>): List<BuiltMod> {
+    require(built.map { it.definition.artifact }.toSet().size == built.size) { "duplicate provider outputs in wave" }
+    // No worker reads or writes staging after the wave closes and before all
+    // of its independently verified outputs move into the next input view.
+    built.forEach { artifact ->
+        require(artifact.jar == privateOutputs.resolve(artifact.definition.artifact) && artifact.jar.parent == privateOutputs &&
+            Files.isRegularFile(artifact.jar, NOFOLLOW_LINKS) && Hashes.sha256(artifact.jar) == artifact.sha256) {
+            "invalid or changed private provider output: ${artifact.definition.repository}"
+        }
+    }
+    return built.map { artifact ->
+        val destination = staging.resolve(artifact.definition.artifact)
+        Files.move(artifact.jar, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        artifact.copy(jar = destination)
+    }
+}
+
+internal fun lockedRuntimeCapture(lock: Path, raw: Path, output: Path, command: List<String>): List<String> {
+    require(command.isNotEmpty())
+    // Keep the shared Gradle lock through the copy, before another build can
+    // replace build/libs. Annotation happens only on the private copy.
+    val capture = "input=\"\$1\"; output=\"\$2\"; shift 2; \"\$@\" && cp -- \"\$input\" \"\$output\""
+    return listOf("flock", "--wait", "1800", lock.toString(), "bash", "-c", capture, "capture-release-runtime",
+        raw.toString(), output.toString()) + command
+}
+
+internal fun waitForLoggedWorkload(process: Process): Int {
+    try { return process.waitFor() }
+    catch (error: InterruptedException) {
+        try {
+            if (process.isAlive) process.destroy()
+            while (process.isAlive) {
+                try { process.waitFor(1, TimeUnit.SECONDS) }
+                catch (interrupted: InterruptedException) { error.addSuppressed(interrupted) }
+            }
+        } finally {
+            Thread.currentThread().interrupt()
+        }
+        throw error
+    }
+}
+
+private fun runLogged(cwd: Path, command: List<String>, log: Path, environment: Map<String, String> = emptyMap(),
+                      supervisorRoot: Path = cwd) {
+    val supervisor = supervisorRoot.resolve("scripts/pack_test_children.py").toAbsolutePath().normalize()
+    require(Files.isRegularFile(supervisor, NOFOLLOW_LINKS)) { "release workload supervisor is missing: $supervisor" }
     log.parent.createDirectories()
-    val process = ProcessBuilder(command).directory(cwd.toFile()).redirectErrorStream(true).redirectOutput(log.toFile())
+    val managed = listOf("python3", "-B", supervisor.toString()) + command
+    val process = ProcessBuilder(managed).directory(cwd.toFile()).redirectErrorStream(true).redirectOutput(log.toFile())
         .apply { environment().putAll(environment) }.start()
-    val status = process.waitFor()
+    val status = waitForLoggedWorkload(process)
     require(status == 0) { "command failed ($status): ${command.joinToString(" ")}; see $log" }
 }
 
@@ -877,6 +975,9 @@ data class FreshSourcePlan(
 )
 
 internal class FreshReleaseBlocked(message: String) : IllegalStateException(message)
+private const val GAMEPLAY_NOTICES_PROPERTY = "gameplayNoticesRuntimeJar"
+private const val GAMEPLAY_NOTICES_ARTIFACT = "hud-notification-library-1.0.1.jar"
+private val HUD_RUNTIME_CONSUMERS = setOf("thirst-was-taken-water-collection-and-purification", "diet-nutrition-and-metabolism")
 private const val FROZEN_WLM_REPOSITORY = "lineage-world-succession-and-inheritance"
 private const val FROZEN_WLM_ARTIFACT = "lineage-world-succession-and-inheritance-0.1.0.jar"
 private const val FROZEN_WLM_SHA256 = "a212e5145e138f3108442796bf5a5a73e0666d9590da20c1822e532ed5fc5a8d"
@@ -1087,9 +1188,15 @@ internal fun validateQualifiedFreshSource(
 
 internal fun freshGradleProperties(source: QualifiedFreshSource, staging: Path): List<String> {
     val allowed = setOf("drinkingWaterRuntimeJar", "spicyFarmersProviderJar", "typedWaterCompileClasses",
-        "typedSpiceCompileClasses", "kaleidoscopeJar")
+        "typedSpiceCompileClasses", "kaleidoscopeJar", GAMEPLAY_NOTICES_PROPERTY)
     require(source.gradleProperties.keys.all { it in allowed }) { "unapproved Gradle property in fresh-source plan" }
     return source.gradleProperties.toSortedMap().map { (key, value) ->
+        if (key == GAMEPLAY_NOTICES_PROPERTY) {
+            require(source.repository in HUD_RUNTIME_CONSUMERS && value == "@staging/$GAMEPLAY_NOTICES_ARTIFACT" &&
+                source.providerSha256[GAMEPLAY_NOTICES_ARTIFACT]?.matches(Regex("[0-9a-f]{64}")) == true) {
+                "HUD runtime property must bind the exact qualified staged HUD provider of an authorized consumer"
+            }
+        }
         val path = if (value.startsWith("@staging/")) {
             val name = value.removePrefix("@staging/")
             require(name == Path.of(name).fileName.toString() && name in source.providerSha256) { "unsafe/unqualified staged property: $key" }
@@ -1139,9 +1246,9 @@ private fun archiveMemberHash(archive: Path, suffix: String): String = java.util
     digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-internal fun validateTeleSoakReceipt(path: Path, runId: String, pair: CandidatePair, started: Instant) {
-    // Existing generic validator deliberately admits only legacy tiers; do not broaden it.
-    val receipt = mapper.readTree(path.toFile())
+internal fun validateTeleSoakReceipt(path: Path, runId: String, pair: CandidatePair, started: Instant): ValidatedRuntimeReceipt {
+    val bytes = Files.readAllBytes(path)
+    val receipt = mapper.readTree(bytes)
     require(Files.getLastModifiedTime(path).toInstant() >= started.truncatedTo(java.time.temporal.ChronoUnit.SECONDS) &&
         receipt.path("run_id").asText() == runId && receipt.path("tier").asText() == "tele-soak" &&
         receipt.path("status").asText() == "passed" && receipt.path("scenario_completed").asBoolean() &&
@@ -1168,6 +1275,7 @@ internal fun validateTeleSoakReceipt(path: Path, runId: String, pair: CandidateP
     }
     requireStableCandidates(pair)
     requireAmbientAttributionEnabled(path.resolveSibling("server.log"))
+    return ValidatedRuntimeReceipt.fromValidatedBytes(path, bytes)
 }
 
 internal fun validateTeleSoakEvents(path: Path, dimensions: List<String>) {
@@ -1225,7 +1333,7 @@ internal fun validateTeleSoakEvents(path: Path, dimensions: List<String>) {
             val actualDistance = kotlin.math.hypot(x - beforeX, z - beforeZ)
             val reported = landing.path("distance_from_previous").asDouble(Double.NaN)
             require(reported.isFinite() && kotlin.math.abs(actualDistance - reported) <= 1.0 &&
-                actualDistance >= 9999.0) {
+                actualDistance >= TELE_SOAK_MIN_SPACING_BLOCKS) {
                 "TeleSoak relocation (including native Font entry) moved less than 10,000 blocks or reported false coordinates"
             }
         }
@@ -1404,14 +1512,13 @@ internal fun validateTeleClientEvidence(events: List<com.fasterxml.jackson.datab
     }
 }
 
-private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: ReleaseTierSelection) {
+private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: ReleaseTierSelection, producerId: String?) {
     require(jobs in 1..4)
     val runId = System.getenv("BC_TEST_RUN_ID")?.takeIf { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")) }
         ?: error("fresh releases require a fresh BC_TEST_RUN_ID from release.main.kts")
     val evidence = root.resolve("generated/test-evidence/$runId/release").also { it.createDirectories() }
     try {
         val authorization = requireFreshRuntimeAuthorization(System.getenv())
-        require(!System.getenv("BC_PACK_TEST_LOCK_TOKEN").isNullOrBlank()) { "invoke release.main.kts with the runtime mutex" }
         val manifestPath = root.resolve("gradle/active-custom-mods.json")
         val manifestHash = Hashes.sha256(manifestPath)
         val planHash = Hashes.sha256(planPath)
@@ -1474,7 +1581,7 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                     repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2",
                     "--no-build-cache", "--rerun-tasks", runtime.task) +
                     freshGradleProperties(source, staging), evidence.resolve("fresh-${mod.repository}.log"),
-                    providerBuildEnvironment(staging) + runtime.environment)
+                    providerBuildEnvironment(staging) + runtime.environment, supervisorRoot = root)
                 validateSource(source) // Includes equality to owner-qualified raw SHA.
                 val jar = staging.resolve(mod.artifact)
                 Files.copy(runtime.output, jar)
@@ -1523,7 +1630,7 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
         val archiveInventory = evidence.resolve("archive-members.json")
         val members = validatePackagedInventory(root, pair, manifest.mods)
         writeNewJson(archiveInventory, mapOf("schema" to "bc.archive_members.v1", "candidates" to pair.document(), "members" to members))
-        val provenance = mapOf("schema" to "bc.fresh_dist_provenance.v4", "run_id" to runId,
+        val provenance = mapOf("schema" to "bc.fresh_dist_provenance.v4", "run_id" to runId, "producer_id" to producerId,
             "runtime_inputs" to "all-active-qualified-fresh-sources", "authorization_reference" to authorization,
             "observed_request_lower_bound_utc" to System.getenv("BC_FRESH_SOURCE_REQUEST_NOT_BEFORE_UTC"),
             "plan_sha256" to planHash, "manifest_sha256" to manifestHash, "plan" to plan, "mods" to distributionMods, "candidates" to pair.document(),
@@ -1532,7 +1639,7 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
         mapper.writerWithDefaultPrettyPrinter().writeValue(evidence.resolve("provenance.json").toFile(), provenance)
         ReleaseMarkers.packageReady(pair, runId, evidence.resolve("provenance.json"), archiveInventory, tiers)
         val started = Instant.now()
-        val passed = linkedMapOf<String, Path>()
+        val passed = linkedMapOf<String, ValidatedRuntimeReceipt>()
         val failed = linkedMapOf<String, String>()
         try {
             runIndependentTiers(tiers, passed, failed, {
@@ -1542,7 +1649,7 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                     evidence.resolve("$tier.log"), mapOf("BC_TEST_RUN_ID" to runId))
                 requireStableCandidates(pair)
                 val receipt = evidence.parent.resolve("$tier/run.json")
-                when (tier) {
+                val validated = when (tier) {
                     "tele-soak" -> validateTeleSoakReceipt(receipt, runId, pair, started)
                     "overworld-tele-soak" -> validateOverworldTeleSoakReceipt(receipt, runId, pair, started)
                     else -> validateSmokeEvidence(receipt, runId, pair, started, tier)
@@ -1551,7 +1658,7 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                     val clientBytes = validateMaterializedClientBytes(root, runId, pair, manifest.mods)
                     writeNewJson(evidence.resolve("client-binary-inventory.json"), clientBytes)
                 }
-                receipt
+                validated
             }
             requirePlanStable(); requireSnapshot(supervisor); requireStableCandidates(pair)
             if ("smoke" in passed) ReleaseMarkers.ready(pair, runId, tiers, passed)
@@ -1856,7 +1963,8 @@ private fun createVisualPending(evidence: Path, runId: String, pair: CandidatePa
     return path
 }
 
-internal data class VisualAcceptance(val sessionId: String, val world: String, val ownershipId: String, val bindings: List<FreshInputSnapshot>)
+internal data class VisualAcceptance(val sessionId: String, val world: String, val ownershipId: String, val reviewerId: String,
+                                     val bindings: List<FreshInputSnapshot>)
 internal data class VisualWorldClaim(val sessionId: String, val world: Path, val ownershipId: String)
 
 private fun VisualAcceptance.worldClaim() = VisualWorldClaim(sessionId, Path.of(world), ownershipId)
@@ -1921,8 +2029,32 @@ internal fun requireUnusedVisualWorld(attempts: Path, sessionId: String, world: 
         require(oldSession != sessionId && oldWorld != actualWorld && oldIdentity != ownershipId) { "prior/failed visual world or copied ownership marker cannot be reused" }
     } }
 }
-internal fun validateVisualReview(path: Path, runId: String, pair: CandidatePair, pendingCreated: Instant, forbiddenWorlds: Set<String>): VisualAcceptance {
-    val review = mapper.readTree(path.toFile())
+private val visualActorId = Regex("(?:human|agent):[a-z0-9][a-z0-9_.@/-]{0,127}")
+
+internal fun releaseProducerId(environment: Map<String, String>): String? =
+    environment["BC_RELEASE_PRODUCER_ID"]?.also { require(visualActorId.matches(it)) { "invalid stable release producer identity" } }
+
+internal fun requireIndependentVisualReviewer(producerId: String?, reviewer: com.fasterxml.jackson.databind.JsonNode): String {
+    require(producerId != null && visualActorId.matches(producerId)) { "packaging provenance lacks a stable producer identity for visual review" }
+    val id = reviewer.path("id").textValue()
+    require(id != null && visualActorId.matches(id) && id.substringBefore(':') == reviewer.path("kind").asText()) {
+        "visual reviewer must provide a stable identity matching the approved reviewer kind"
+    }
+    require(id != producerId) { "visual reviewer must be independent of the recorded candidate producer" }
+    return id
+}
+
+private fun readBoundVisualProvenance(path: Path, sha: String): com.fasterxml.jackson.databind.JsonNode {
+    val bytes = Files.readAllBytes(path)
+    require(Hashes.sha256(bytes) == sha) { "visual package producer/source provenance changed" }
+    return mapper.readTree(bytes)
+}
+
+internal fun validateVisualReview(path: Path, runId: String, pair: CandidatePair, pendingCreated: Instant,
+                                  forbiddenWorlds: Set<String>, producerId: String?): VisualAcceptance {
+    val reviewBytes = Files.readAllBytes(path)
+    val reviewSnapshot = FreshInputSnapshot(path.toAbsolutePath().normalize().toString(), Hashes.sha256(reviewBytes))
+    val review = mapper.readTree(reviewBytes)
     val schema = review.path("schema").asText()
     val roleNeutral = schema == "bc.in_world_visual_review.v2"
     require((schema == "bc.in_world_visual_review.v1" || roleNeutral) && review.path("status").asText() == "passed" &&
@@ -1936,6 +2068,7 @@ internal fun validateVisualReview(path: Path, runId: String, pair: CandidatePair
     require(reviewer.path("kind").asText() in (if (roleNeutral) setOf("human", "agent") else setOf("human")) &&
         reviewer.path("name").asText().isNotBlank() && reviewer.path("approval_reference").asText().isNotBlank() &&
         (!roleNeutral || approved.isBoolean) && approved.asBoolean()) { "actual independent visual approval with reviewer identity/reference is required; receipt structure cannot infer it" }
+    val reviewerId = requireIndependentVisualReviewer(producerId, reviewer)
     val sessionSnapshot = mapper.treeToValue(review.path("capture_session"), FreshInputSnapshot::class.java)
     requireSnapshot(sessionSnapshot)
     val sessionPath = Path.of(sessionSnapshot.path).toAbsolutePath().normalize()
@@ -1990,7 +2123,8 @@ internal fun validateVisualReview(path: Path, runId: String, pair: CandidatePair
     }
     require(screenshotBindings.map { it.path }.toSet().size == screenshotBindings.size && screenshotBindings.map { it.sha256 }.toSet().size == screenshotBindings.size) { "each visual view must reference an independently captured screenshot file" }
     requireStableCandidates(pair)
-    return VisualAcceptance(sessionId, world, ownershipId, listOf(fileSnapshot(path), sessionSnapshot, inputLog, events, fileSnapshot(worldPath.resolve(".bc-visual-world-id"))) + screenshotBindings)
+    return VisualAcceptance(sessionId, world, ownershipId, reviewerId,
+        listOf(reviewSnapshot, sessionSnapshot, inputLog, events, fileSnapshot(worldPath.resolve(".bc-visual-world-id"))) + screenshotBindings)
 }
 
 internal fun validatePendingVisualSeal(pendingPath: Path, resultPath: Path, pair: CandidatePair): com.fasterxml.jackson.databind.JsonNode {
@@ -2008,7 +2142,7 @@ internal fun validatePendingVisualSeal(pendingPath: Path, resultPath: Path, pair
 }
 
 private fun validateStandaloneVisualTier(root: Path, marker: Path, reviewPath: Path) {
-    require(!System.getenv("BC_PACK_TEST_LOCK_TOKEN").isNullOrBlank()) { "visual tier requires the shared release mutex" }
+    requireReleaseMutex(root)
     val (pair, packageMarker) = validateVisualPackageBinding(root, marker)
     val runId = packageMarker.path("run_id").asText()
     val evidence = root.resolve("generated/test-evidence/$runId/release").toAbsolutePath().normalize()
@@ -2023,14 +2157,20 @@ private fun validateStandaloneVisualTier(root: Path, marker: Path, reviewPath: P
     val attempts = evidence.parent.resolve("visual/attempts").also { it.createDirectories() }
     var worldClaim = runCatching { attemptedVisualWorld(reviewPath, pair) }.getOrNull()
     try {
-        val accepted = validateVisualReview(reviewPath, runId, pair, Instant.parse(packageMarker.path("created_at").asText()), forbiddenWorlds)
+        val provenance = readBoundVisualProvenance(evidence.resolve("provenance.json"),
+            packageMarker.path("proofs_sha256").path("provenance.json").asText())
+        val producerId = provenance.path("producer_id").textValue()
+        val accepted = validateVisualReview(reviewPath, runId, pair, Instant.parse(packageMarker.path("created_at").asText()),
+            forbiddenWorlds, producerId)
         worldClaim = accepted.worldClaim()
         requireUnusedVisualWorld(attempts, accepted.sessionId, Path.of(accepted.world), accepted.ownershipId)
+        accepted.bindings.forEach(::requireSnapshot)
         requireStableCandidates(pair)
         val receipt = evidence.parent.resolve("visual/receipt.json")
         writeNewJson(receipt, mapOf("schema" to "bc.visual_tier.v1", "status" to "passed", "run_id" to runId,
             "candidates" to pair.document(), "package_ready" to fileSnapshot(marker),
-            "review" to fileSnapshot(reviewPath), "bindings" to accepted.bindings +
+            "producer_id" to producerId, "reviewer_id" to accepted.reviewerId,
+            "review" to accepted.bindings.first(), "bindings" to accepted.bindings +
                 fileSnapshot(recordVisualAttempt(attempts, reviewPath, "validated", worldClaim))))
         println("independent visual tier passed (release markers unchanged): $receipt")
     } catch (error: Exception) {
@@ -2060,9 +2200,24 @@ internal fun validateVisualPackageBinding(root: Path, marker: Path): Pair<Candid
     return pair to packageMarker
 }
 
+internal fun legacyVisualMemberHashes(schema: String, runtimeInputs: String, sources: List<QualifiedFreshSource>,
+                                      mods: List<ActiveMod>): Map<String, String> {
+    require(schema == "bc.fresh_dist_provenance.v3" && runtimeInputs == "48-fresh-sources-plus-accepted-build1-wlm") {
+        "historical visual finalization only accepts the recognized frozen World Management provenance"
+    }
+    val byRepository = mods.associateBy { it.repository }
+    val wlm = byRepository[FROZEN_WLM_REPOSITORY]
+    require(wlm?.artifact == FROZEN_WLM_ARTIFACT && sources.size == 48 && mods.size == byRepository.size &&
+        mods.map { it.artifact }.toSet().size == mods.size && sources.none { it.repository == FROZEN_WLM_REPOSITORY } && sources.size == sources.map { it.repository }.toSet().size &&
+        sources.map { it.repository }.toSet() == byRepository.keys - FROZEN_WLM_REPOSITORY) {
+        "historical plan must exclude the frozen World Management target and bind every other artifact exactly once"
+    }
+    return sources.associate { byRepository.getValue(it.repository).artifact to it.rawSha256 } + (FROZEN_WLM_ARTIFACT to FROZEN_WLM_SHA256)
+}
+
 private fun finalizeVisualRelease(root: Path, pendingPath: Path, reviewPath: Path) {
     requireFreshRuntimeAuthorization(System.getenv())
-    require(!System.getenv("BC_PACK_TEST_LOCK_TOKEN").isNullOrBlank()) { "finalization requires release mutex" }
+    requireReleaseMutex(root)
     val pending = mapper.readTree(pendingPath.toFile())
     val runId = pending.path("run_id").asText()
     require(runId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")))
@@ -2079,15 +2234,21 @@ private fun finalizeVisualRelease(root: Path, pendingPath: Path, reviewPath: Pat
     val proofs = pending.path("proofs").map { mapper.treeToValue(it, FreshInputSnapshot::class.java) }
     require(proofs.isNotEmpty()); proofs.forEach(::requireSnapshot)
     validateWorkspacePreservation(evidence.resolve("pre-mutation-backup/receipt.json"))
-    val provenance = mapper.readTree(evidence.resolve("provenance.json").toFile())
+    val provenancePath = evidence.resolve("provenance.json")
+    val provenanceProof = proofs.singleOrNull { it.kind == "file" && Path.of(it.path).toAbsolutePath().normalize() == provenancePath }
+        ?: error("pending visual seal lacks the exact packaging provenance")
+    val provenance = readBoundVisualProvenance(provenancePath, provenanceProof.sha256)
+    val producerId = provenance.path("producer_id").textValue()
     val plan = mapper.treeToValue(provenance.path("plan"), FreshSourcePlan::class.java)
     val mods = provenance.path("mods").map { mapper.treeToValue(it.path("definition"), ActiveMod::class.java) }
+    val expectedMembers = legacyVisualMemberHashes(provenance.path("schema").asText(),
+        provenance.path("runtime_inputs").asText(), plan.sources, mods)
     val inventory = mapper.readTree(evidence.resolve("archive-members.json").toFile())
     val current = validatePackagedInventory(root, pair, mods)
     require(inventory.path("members") == mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(current)) { "full ZIP member inventory changed" }
     val currentClient = validateMaterializedClientBytes(root, runId, pair, mods)
     require(mapper.readTree(evidence.resolve("client-binary-inventory.json").toFile()) == mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(currentClient)) { "materialized client byte inventory changed since Smoke" }
-    requireRawCustomMembers(current, plan.sources.associate { source -> mods.single { it.repository == source.repository }.artifact to source.rawSha256 } + (FROZEN_WLM_ARTIFACT to FROZEN_WLM_SHA256))
+    requireRawCustomMembers(current, expectedMembers)
     val start = Instant.parse(pending.path("runtime_started_at").asText())
     validateSmokeEvidence(evidence.parent.resolve("smoke/run.json"), runId, pair, start)
     validateTeleSoakReceipt(evidence.parent.resolve("tele-soak/run.json"), runId, pair, start)
@@ -2096,7 +2257,8 @@ private fun finalizeVisualRelease(root: Path, pendingPath: Path, reviewPath: Pat
     val resultSnapshot = fileSnapshot(evidence.resolve("fresh-release-result.json"))
     var worldClaim = runCatching { attemptedVisualWorld(reviewPath, pair) }.getOrNull()
     try {
-        val accepted = validateVisualReview(reviewPath, runId, pair, Instant.parse(pending.path("created_at").asText()), pending.path("runtime_worlds").map { it.asText() }.toSet())
+        val accepted = validateVisualReview(reviewPath, runId, pair, Instant.parse(pending.path("created_at").asText()),
+            pending.path("runtime_worlds").map { it.asText() }.toSet(), producerId)
         worldClaim = accepted.worldClaim()
         requireUnusedVisualWorld(attempts, accepted.sessionId, Path.of(accepted.world), accepted.ownershipId)
         val allProofs = proofs + accepted.bindings + pendingSnapshot + resultSnapshot
@@ -2104,7 +2266,8 @@ private fun finalizeVisualRelease(root: Path, pendingPath: Path, reviewPath: Pat
         val attempt = recordVisualAttempt(attempts, reviewPath, "validated", worldClaim)
         writeNewJson(pair.release.resolve("ready.json"), mapOf("schema" to "bc.release_ready.v3", "run_id" to runId, "status" to "passed",
             "created_at" to Instant.now().toString(), "candidates" to pair.document(), "required_gates" to listOf("smoke", "tele-soak", "in-world-visual"),
-            "pending" to pendingSnapshot, "visual_review" to fileSnapshot(reviewPath), "proofs" to allProofs + fileSnapshot(attempt),
+            "producer_id" to producerId, "reviewer_id" to accepted.reviewerId,
+            "pending" to pendingSnapshot, "visual_review" to accepted.bindings.first(), "proofs" to allProofs + fileSnapshot(attempt),
             "fresh_source_count" to plan.sources.size, "frozen_wlm_sha256" to FROZEN_WLM_SHA256, "frozen_supervisor_sha256" to FROZEN_SUPERVISOR_SHA256))
         println("fresh release ready after real in-world visual acceptance: ${pair.release.resolve("ready.json")}")
     } catch (error: Exception) {

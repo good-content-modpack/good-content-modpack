@@ -1,8 +1,8 @@
 """Real local Forge peers, each with its own work directory and X display."""
-import hashlib, json, os, re, secrets, shutil, signal, subprocess, sys, time, uuid
+import hashlib, json, os, re, secrets, shutil, subprocess, sys, time, uuid
 from contextlib import contextmanager
 from pathlib import Path
-from session import PACK, JAVA, require, port, sha
+from session import PACK, JAVA, finish_cleanup, managed_fixture_process, require, port, sha, stop_owned
 
 
 def instrument(run, root):
@@ -63,6 +63,14 @@ def materialize(run,root):
     dh.write_text(re.sub('(?m)numberOfThreads = [0-9]+','numberOfThreads = 1',re.sub('(?m)generatorPlan = ".*?"','generatorPlan = "DISABLED"',text)).replace('enableDistantGeneration = true','enableDistantGeneration = false'))
 
 
+def finish_client(c, name, processes, primary):
+    def kick():
+        if c.proc.poll() is None and len(processes) == 2 and processes[-1].poll() is None:
+            c.send('kick ' + name + ' End of disposable session')
+            time.sleep(2)
+    finish_cleanup(primary, kick, *(lambda p=p: stop_owned(p) for p in reversed(processes)))
+
+
 @contextmanager
 def client(run,c,name,label):
     main=Path(os.environ['BC_TEST_CLIENT_MAIN']).resolve(strict=True)
@@ -78,7 +86,8 @@ def client(run,c,name,label):
     procs=[]
     def launch(cmd,filename):
         with (out/filename).open('wb') as f:
-            procs.append(subprocess.Popen(cmd,cwd=root,env=env,stdout=f,stderr=subprocess.STDOUT,start_new_session=True))
+            procs.append(managed_fixture_process(cmd, cwd=root, env=env, stdout=f, stderr=subprocess.STDOUT))
+    primary = None
     try:
         launch(['Xvfb',':'+str(display),'-screen','0','1280x720x24','-nolisten','unix','-listen','tcp','-nolock','-auth',auth],'display.log')
         time.sleep(1)
@@ -104,16 +113,11 @@ def client(run,c,name,label):
         expect(root,'dimension','minecraft:overworld')
         run.record('joined',client=name,label=label)
         yield root
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        if c.proc.poll() is None and len(procs)==2 and procs[-1].poll() is None:
-            c.send('kick '+name+' End of disposable session')
-            time.sleep(2)
-        for p in reversed(procs):
-            if p.poll() is None:
-                os.killpg(p.pid,signal.SIGTERM)
-                try:p.wait(30)
-                except subprocess.TimeoutExpired:
-                    os.killpg(p.pid,signal.SIGKILL);p.wait()
+        finish_client(c, name, procs, primary)
     # A client can keep responding even after DH has lost render worker threads.
     log=latest.read_text(errors='replace')
     require(not re.search(r'DH-Render Loader Thread.*(?:NoClassDefFoundError|LinkageError|NoSuchMethodError|NoSuchFieldError)',log),

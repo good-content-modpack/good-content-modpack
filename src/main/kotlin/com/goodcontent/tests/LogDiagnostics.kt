@@ -4,6 +4,33 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 
+internal data class RuntimeLogHeader(val level: String, val time: IntRange? = null) {
+    val diagnostic get() = level == "WARN" || level == "ERROR" || level == "FATAL"
+}
+
+private val level = "TRACE|DEBUG|INFO|WARN|ERROR|FATAL"
+private val clock = "\\[\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?]"
+private val runtimeLogHeaders = listOf(
+    Regex("""^($clock)[ \t]+\[[^]\r\n]+/($level)](?:[ \t]|$)"""), // Forge console
+    Regex("""^($clock)[ \t]+\[[^]\r\n]+][ \t]+\[($level)](?:[ \t]|$)"""), // client launcher
+    Regex("""^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:[.,]\d{3})?)[ \t]+($level)(?:[ \t]|$)"""), // ISO
+    Regex("""^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})[ \t]+\S+[ \t]+($level)(?:[ \t]|$)"""), // Log4j status
+    Regex("""^prestige supervisor: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)[ \t]+\[($level)](?:[ \t]|$)"""),
+)
+private val launcherProgress = Regex("""^\[[ \t]*(?:\.\.|OK)[ \t]*](?:[ \t]|$)""")
+
+internal fun runtimeLogHeader(source: String, line: String): RuntimeLogHeader? {
+    for (pattern in runtimeLogHeaders) pattern.find(line)?.let { header ->
+        return RuntimeLogHeader(header.groupValues[2], header.groups[1]?.range)
+    }
+    if (source.removePrefix("qualify-") == "client" && launcherProgress.containsMatchIn(line)) return RuntimeLogHeader("INFO")
+    if (source.removePrefix("qualify-") == "display") {
+        if (line.startsWith("Warning: ")) return RuntimeLogHeader("WARN")
+        if (line == "Fatal server error:") return RuntimeLogHeader("FATAL")
+    }
+    return null
+}
+
 internal fun qualificationLog(log: Path): Path = log.resolveSibling("qualify-${log.fileName}")
 
 internal fun runtimeDiagnosticLogs(directory: Path, peerLog: Path?): Map<String, Path> {
@@ -16,7 +43,6 @@ internal fun runtimeDiagnosticLogs(directory: Path, peerLog: Path?): Map<String,
 
 /** Keep an indexed view of nonfatal messages as well as the complete raw logs. */
 internal fun recordLogDiagnostics(directory: Path, logs: Map<String, Path>): Map<String, Any> {
-    val pattern = Regex("""(?:\[[^]\r\n]*/|\s)(WARN|ERROR|FATAL)\b""")
     val mapper = jacksonObjectMapper()
     val output = directory.resolve("log-diagnostics.jsonl")
     val counts = linkedMapOf<String, MutableMap<String, Int>>()
@@ -29,7 +55,7 @@ internal fun recordLogDiagnostics(directory: Path, logs: Map<String, Path>): Map
                 while (true) {
                     val line = reader.readLine() ?: break
                     number++
-                    val level = pattern.find(line)?.groupValues?.get(1) ?: continue
+                    val level = runtimeLogHeader(name, line)?.takeIf { it.diagnostic }?.level ?: continue
                     levels[level] = levels.getValue(level) + 1
                     writer.write(mapper.writeValueAsString(mapOf(
                         "log" to name, "line" to number, "level" to level, "text" to line)))

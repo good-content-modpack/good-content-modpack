@@ -9,6 +9,7 @@ function add(id, data, list=rows) {
     return row
 }
 const tags=[]
+global.Platform = {isLoaded: id => id === 'fission_reactors'}
 global.ServerEvents = {
     tags:(type,cb)=>cb({add:(tag,item)=>tags.push([type,tag,item]),remove:()=>{}}),
     recipes:cb=>cb({addedRecipes:queued, forEachRecipe:(_,visit)=>rows.forEach(visit),
@@ -17,8 +18,13 @@ global.ServerEvents = {
 const old='tconstruct:smeltery/casting/metal/iron/ingot_gold_cast'
 const cast=add(old,{result:'minecraft:iron_ingot'})
 const melt='tconstruct:smeltery/melting/metal/'
-add(melt+'bronze/ingot',{temperature:700,result:{amount:90,tag:'forge:molten_bronze'}})
-add(melt+'uranium/nugget',{temperature:950,result:{amount:10,tag:'forge:molten_uranium'}})
+add(melt+'bronze/ingot',{type:'tconstruct:melting',temperature:700,result:{amount:90,tag:'forge:molten_bronze'}})
+add(melt+'uranium/nugget',{type:'tconstruct:melting',temperature:950,result:{amount:10,tag:'forge:molten_uranium'}})
+const conditions = [{type:'forge:item_exists', item:'alexscaves:uranium'}]
+const wrapped = {type:'forge:conditional', recipes:[{conditions,recipe:{type:'tconstruct:melting',temperature:900,
+    result:{amount:90,tag:'forge:molten_uranium'}}}]}
+add(melt+'uranium/ingot', wrapped)
+const malformed = add(melt+'uranium/block', {type:'forge:conditional', recipes:[wrapped.recipes[0], {conditions,recipe:{type:'tconstruct:melting',temperature:500}}]})
 add('alexscaves:uranium_rod',{key:{U:{tag:'forge:raw_materials/uranium'},B:{tag:'forge:ingots/brass'}}})
 const obsolete=add('test:stale',{input:{item:'minecraft:iron_ingot'}});obsolete.removed=true
 const preserved=add('test:decor',{result:{item:'create:industrial_iron_block'}})
@@ -31,6 +37,9 @@ require(root+'server_scripts/compat/reviewed/stock_identity.js')
 assert(cast.removed && !updated.has(old) && !updated.has('test:stale') && !preserved.removed)
 assert.equal(updated.get(melt+'bronze/ingot').temperature,800)
 assert.deepEqual(updated.get(melt+'uranium/nugget').result,{fluid:'fission_reactors:molten_uranium',amount:10})
+assert.deepEqual(updated.get(melt+'uranium/ingot'), {type:'forge:conditional',recipes:[{conditions,recipe:{
+    type:'tconstruct:melting',temperature:950,result:{fluid:'fission_reactors:molten_uranium',amount:90}}}]})
+assert(!malformed.removed && !updated.has(melt+'uranium/block'))
 assert.deepEqual(updated.get('alexscaves:uranium_rod').key,{U:{item:'fission_reactors:uranium_ingot'},B:{tag:'forge:ingots/brass'}})
 assert.deepEqual(updated.get('test:brass'),{type:'minecraft:crafting_shaped',key:{C:{item:'create:brass_ingot'},I:{item:'kubejs:bronze_block'}}})
 const expected=payload.recipes[0].recipe

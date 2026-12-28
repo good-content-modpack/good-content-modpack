@@ -2,29 +2,46 @@
 // Sole cooking recipe installer. Validate changed sources and the complete
 // replacement plan before mutating recipes; retain unrelated native routes.
 ServerEvents.recipes(function (event) {
-    var policy = JsonIO.read('kubejs/config/cooking_recipes.json')
+    // Read one snapshot: raw Gson is also used directly for serializer payloads
+    // so numeric-looking shaped pattern keys (e.g. "0") remain untouched.
+    var rawPolicy = JsonIO.readJson('kubejs/config/cooking_recipes.json')
+    var policy = rawPolicy && JSON.parse(String(rawPolicy))
     if (!policy || String(policy.schema) !== 'better_cooking:recipe_policy.v1' || policy.enabled !== true ||
         !policy.routes || !policy.definitions || !policy.remove_ids || !policy.expected_sources || !policy.source_recipe_hashes) {
         throw new Error('[cooking-recipes] Missing or incomplete recipe plan')
     }
     var Objects = Java.loadClass('java.util.Objects')
-    // Raw Gson preserves numeric-looking shaped pattern keys (e.g. "0").
-    var rawPolicy = JsonIO.readJson('kubejs/config/cooking_recipes.json')
     var rawSources = rawPolicy.getAsJsonObject('expected_sources')
     var rawDefinitions = rawPolicy.getAsJsonArray('definitions')
     function sameJson(left, right) { return Objects.equals(JsonIO.of(left), JsonIO.of(right)) }
     var seen = {}, owned = {}, remove = {}, pendingIds = {}, pendingSources = {}, pendingCounts = {}
     var id, i, route, definition, target, action
-    var requestedPending = policy.pending_source_ids || []
-    for (i = 0; i < requestedPending.length; i++) pendingIds[String(requestedPending[i])] = true
+    var market = 'kubejs:food_eras/market_fried_rice'
+    var pineapple = 'fruitsdelight:cooking/pineapple_fried_rice'
+    var requestedPending = policy.pending_source_ids === undefined ? [] : policy.pending_source_ids
+    if (!Array.isArray(requestedPending)) throw new Error('[cooking-recipes] Invalid pending source ID list')
+    var requested = new Set()
+    for (i = 0; i < requestedPending.length; i++) {
+        id = requestedPending[i]
+        if (typeof id !== 'string' || !policy.routes[id] || id === market || id === pineapple || requested.has(id)) {
+            throw new Error('[cooking-recipes] Invalid pending source ID ' + id)
+        }
+        requested.add(id)
+        // The inventory also classifies historical non-edited queued food rows.
+        // Never use that roster to retire or gate retained recipes.
+        if (String(policy.routes[id].action) !== 'retain') pendingIds[id] = true
+    }
     if (event.addedRecipes) event.addedRecipes.forEach(function (recipe) {
         if (recipe.removed) return
-        recipe.serialize()
         var key = String(recipe.getId())
-        if (!policy.routes[key] || String(policy.routes[key].action) === 'retain') return
         pendingSources[key] = recipe
         pendingCounts[key] = (pendingCounts[key] || 0) + 1
     })
+    function nativeRows(key) {
+        var rows = []
+        event.forEachRecipe({id: String(key)}, function (recipe) { if (!recipe.removed) rows.push(recipe) })
+        return rows
+    }
 
     // Only sources that this installer replaces/removes need a live source
     // comparison. The historical 2,160 retained rows are not a global food
@@ -40,33 +57,30 @@ ServerEvents.recipes(function (event) {
         }
         // The former market recipe was pack-authored in food_eras.js; it no
         // longer queues an FD recipe, so require its stable ID to be vacant.
-        if (id === 'kubejs:food_eras/market_fried_rice') {
-            var oldMarket = 0
-            event.forEachRecipe({ id: String(id) }, function () { oldMarket++ })
-            if (oldMarket || pendingCounts[id]) problems.push('Old market FD source still active ' + id)
+        var nativeMatches = nativeRows(id)
+        var queuedCount = pendingCounts[id] || 0
+        if (id === market) {
+            if (nativeMatches.length || queuedCount) problems.push('Old market FD source still active ' + id)
             continue
         }
-        var count = 0
-        var checkSource = function (recipe) {
-            count++
-            var actual = recipe.json
-            var expected = rawSources.get(String(id))
-            if (!Objects.equals(actual, expected)) {
-                problems.push('Changed source recipe ' + id + ' expected=' + expected + ' actual=' + actual)
-            }
+        var pending = pendingIds[id] === true
+        if (nativeMatches.length !== (pending ? 0 : 1) || queuedCount !== (pending ? 1 : 0)) {
+            problems.push('Missing/duplicate changed source recipe ' + id + ' (native=' + nativeMatches.length + ', queued=' + queuedCount + ')')
+            continue
         }
-        if (pendingIds[id]) {
-            if (pendingCounts[id] === 1) checkSource(pendingSources[id])
-        } else {
-            event.forEachRecipe({ id: String(id) }, checkSource)
+        var candidate = pending ? pendingSources[id] : nativeMatches[0]
+        if (pending) candidate.serialize()
+        var actual = candidate.json
+        var expected = rawSources.get(String(id))
+        if (!Objects.equals(actual, expected)) {
+            problems.push('Changed source recipe ' + id + ' expected=' + expected + ' actual=' + actual)
         }
-        if (count !== 1) problems.push('Missing/duplicate changed source recipe ' + id)
     }
     if (problems.length) throw new Error('[cooking-recipes] Changed source validation failed (' + problems.length + '):\n' + problems.join('\n'))
 
     // Assert the two separately approved fixed wok ports preserve each source
     // formulation, bowl payment and feast-block output. No quality on the feast.
-    var friedRice = ['fruitsdelight:cooking/pineapple_fried_rice', 'kubejs:food_eras/market_fried_rice']
+    var friedRice = [pineapple, market]
     for (i = 0; i < friedRice.length; i++) {
         id = friedRice[i]
         route = policy.routes[id]
@@ -115,9 +129,7 @@ ServerEvents.recipes(function (event) {
     for (id in seen) {
         if (!owned[id]) throw new Error('[cooking-recipes] Orphan replacement ' + id)
         if (owned[id] !== id) {
-            var collisions = 0
-            event.forEachRecipe({ id: String(id) }, function () { collisions++ })
-            if (collisions || pendingCounts[id]) throw new Error('[cooking-recipes] Replacement ID already exists ' + id)
+            if (nativeRows(id).length || pendingCounts[id]) throw new Error('[cooking-recipes] Replacement ID already exists ' + id)
         }
     }
     for (i = 0; i < policy.remove_ids.length; i++) {
@@ -141,7 +153,7 @@ ServerEvents.recipes(function (event) {
     }
     // Exact queued-object removal keeps the same-ID replacement that follows.
     for (id in pendingIds) {
-        if (policy.routes[id] && String(policy.routes[id].action) !== 'retain') pendingSources[id].removed = true
+        pendingSources[id].removed = true
     }
     for (i = 0; i < policy.definitions.length; i++) {
         definition = policy.definitions[i]

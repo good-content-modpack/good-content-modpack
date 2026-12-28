@@ -38,10 +38,12 @@ ServerEvents.tags('block', function (event) {
     })
     // Not every dimension or generated variant supplies Forge ore tags.
     var ordinary = new RegExp('(?:[:_])(' + metals + ')_ore$')
-    var deposit = /^(ore_deposits:(core_|deepslate_)?|excavated_variants:.*_)(brassroot|tin_quartz|highland_skarn|ghostpitch|embercrown)$/
+    var deposit = /^(ore_deposits:(?:core_|deepslate_)?|excavated_variants:.*_)(black_shale|brassroot|coal_measures|copper_bloom|highland_skarn|ghostpitch|embercrown|tin_quartz)$/
+    var exempt = new Set(['black_shale', 'coal_measures', 'copper_bloom'])
     pickaxe.getObjectIds().forEach(function (key) {
         var id = String(key)
-        if (!hosts.has(id) && (tagged.has(id) || ordinary.test(id) || deposit.test(id))) {
+        var family = deposit.exec(id)
+        if (!hosts.has(id) && (family ? !exempt.has(family[2]) : (tagged.has(id) || ordinary.test(id)))) {
             ironTier.add(id)
         }
     })

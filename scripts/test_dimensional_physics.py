@@ -15,6 +15,8 @@ def read(path):
 
 
 def check():
+    if not __debug__:
+        raise RuntimeError('Dimensional Physics validation requires assertions; disable Python optimization')
     template = read(RBP / 'world_definitions/overworld.toml')
     assert template['PhysicsEnabled'] and template['ChunkAnalysis']['Enabled']
     assert template['Physics']['PhysicsEngine'] == 'realistic'

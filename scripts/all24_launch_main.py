@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -459,7 +460,23 @@ def cleanup_known_tagged_after_unknown(token):
 
 
 def forge_command(command):
-    return isinstance(command, list) and any('@user_jvm_args.txt' in part for part in command)
+    return isinstance(command, list) and bool(command) and Path(command[0]).name == 'java' and '@user_jvm_args.txt' in command[1:]
+
+
+def retain_owned_commands(report, commands, start_ticks):
+    identities = report.setdefault('observed_owned_start_ticks', {})
+    observed = report.setdefault('observed_owned_commands', {})
+    inconclusive = (['OWNED_ZOMBIE_AWAIT_REAP'], ['UNKNOWN: empty owned command'])
+    for pid, command in commands.items():
+        start = start_ticks.get(pid)
+        need(type(start) is int, 'Owned process lacks an anchored start tick')
+        need(pid not in identities or identities[pid] == start,
+             'Reused owned PID cannot inherit command evidence: ' + str(pid))
+        identities[pid] = start
+        previous = observed.get(pid)
+        if previous is None or (previous in inconclusive and command not in inconclusive) or (
+                forge_command(command) and not forge_command(previous)):
+            observed[pid] = command
 
 
 
@@ -694,6 +711,14 @@ def health_preferences(health, reset, successor, f):
              'Native selected-biome arrival proof differs from health result')
 
 
+def require_matching_perk_health(perk, health):
+    identity = {'lineage', 'base_generation', 'target_generation', 'transaction', 'attempt', 'resolved_biome'}
+    coordinates = {'spawn_x', 'spawn_y', 'spawn_z'}
+    need(set(perk) == identity | coordinates and all(key in health and perk[key] == health[key] for key in identity)
+         and all(re.fullmatch(r'-?[0-9]+', perk[key]) for key in coordinates),
+         'No matching native perk health identity and coordinates')
+
+
 def promotion(runtime, line):
     need(lineage(runtime, 24) == line, 'Real successor lineage mismatch')
     f = fixture(runtime, line)
@@ -728,10 +753,7 @@ def promotion(runtime, line):
          'No first-attempt healthy real successor')
     health_preferences(health, reset, successor, f)
     perk = contract(tr / 'perk-health-v3.tsv', 'BC_PRESTIGE_PERK_HEALTH_V3')
-    need(len(perk) == 9 and all(perk.get(k) == v for k, v in expected_health.items()
-                                if k in {'lineage', 'base_generation', 'target_generation',
-                                         'transaction', 'attempt', 'resolved_biome'}),
-         'No matching native perk health')
+    require_matching_perk_health(perk, health)
     axiom = read(tr / 'world-axiom-health-v1.json')
     need(all(axiom.get(k) == v for k, v in {'schema': 'world_axiom_health_v1', 'status': 'healthy',
          'lineage': line, 'transaction': tx, 'generation': 24, 'build_sha256': f['build_sha256']}.items()),
@@ -1067,6 +1089,21 @@ def immutable_paths(runtime, material, phase, out):
     return sorted(set(safe(p) for p in paths))
 
 
+class PhaseInterrupted(BaseException):
+    """A phase deadline or terminating signal, never a retryable proc I/O error."""
+
+
+def interrupt_phase(signum, _frame):
+    raise PhaseInterrupted('Bounded phase signal: ' + str(signum))
+
+
+def phase_time_remaining(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise PhaseInterrupted('Monotonic phase deadline exhausted')
+    return remaining
+
+
 def run_phase(args, runtime, material, predecessor):
     out = runtime / OUT / args.phase
     if args.phase == 'source': (runtime / OUT).mkdir(mode=0o700)
@@ -1094,14 +1131,14 @@ def run_phase(args, runtime, material, predecessor):
     config_refs = None
     proof = None
     started = time.monotonic()
-    prior = set((runtime / 'axiom-native-results').glob('*/results.json'))
-    prior_hashes = snapshot(prior)
+    deadline = started + args.seconds - 45
     old_handlers = {}
-    def interrupt(sig, _frame): raise InterruptedError('Bounded phase signal: ' + str(sig))
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM):
-        old_handlers[sig] = signal.signal(sig, interrupt)
-    signal.alarm(args.seconds - 45)
+        old_handlers[sig] = signal.signal(sig, interrupt_phase)
     try:
+        signal.alarm(math.ceil(phase_time_remaining(deadline)))
+        prior = set((runtime / 'axiom-native-results').glob('*/results.json'))
+        prior_hashes = snapshot(prior)
         need(JAVA.is_file(), 'Pinned Java 17 absent')
         with zipfile.ZipFile(FIXTURE) as z:
             need(CLASS.replace('.', '/') + '.class' in z.namelist(), 'Exact fixture class absent')
@@ -1146,17 +1183,13 @@ def run_phase(args, runtime, material, predecessor):
                     'PYTHONDONTWRITEBYTECODE': '1'})
         Path('/home/dev/.tmp').mkdir(exist_ok=True)
         with log_path.open('xb') as log:
+            phase_time_remaining(deadline)
             process = subprocess.Popen(['bash', './run.sh', 'nogui'], cwd=runtime, env=env,
                                        stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                                        start_new_session=True)
             while process.poll() is None:
-                for pid, command in owned(token).items():
-                    # A later reaped JVM is not evidence that its earlier live
-                    # command vanished; retain the first observed live identity.
-                    if pid not in report['observed_owned_commands'] or (
-                            report['observed_owned_commands'][pid] == ['OWNED_ZOMBIE_AWAIT_REAP']
-                            and command != ['OWNED_ZOMBIE_AWAIT_REAP']):
-                        report['observed_owned_commands'][pid] = command
+                phase_time_remaining(deadline)
+                retain_owned_commands(report, owned(token), TOKEN_SEEN_PIDS[token])
                 live_log.read(log_path)
                 if args.phase == 'source' and not report['normal_console_stop_sent']:
                     fixture_path = runtime / 'world-axiom-succession-fixture-v1.json'
@@ -1173,6 +1206,7 @@ def run_phase(args, runtime, material, predecessor):
                                               'BC_PRESTIGE_ACTIVE_SUCCESSOR_V2')
                             target_pid = active.get('pid')
                             now = owned(token)
+                            retain_owned_commands(report, now, TOKEN_SEEN_PIDS[token])
                             guard = proof['fixture'].get('source_successor_guard_process', '')
                             need(proof['fixture'].get('source_successor_guard') == 'PASS_NO_RESTAGE'
                                  and guard.split('@')[0] == target_pid,
@@ -1186,18 +1220,15 @@ def run_phase(args, runtime, material, predecessor):
                             report['actual_successor_process'] = active
                             report['promotion'] = proof
                             report['normal_console_stop_log_offset'] = log_path.stat().st_size
+                            phase_time_remaining(deadline)
                             process.stdin.write(b'stop\n'); process.stdin.flush()
                             report['normal_console_stop_sent'] = True
-                time.sleep(.2)
-            report['exit_code'] = process.wait(timeout=2)
+                time.sleep(min(.2, phase_time_remaining(deadline)))
+            report['exit_code'] = process.wait(timeout=min(2, phase_time_remaining(deadline)))
             process.stdin.close()
         need(report['exit_code'] == 0, 'Production supervisor exited nonzero')
         require_closed_phase_log(log_path, report.get('normal_console_stop_log_offset', 0))
-        for pid, command in owned(token).items():
-            if pid not in report['observed_owned_commands'] or (
-                    report['observed_owned_commands'][pid] == ['OWNED_ZOMBIE_AWAIT_REAP']
-                    and command != ['OWNED_ZOMBIE_AWAIT_REAP']):
-                report['observed_owned_commands'][pid] = command
+        retain_owned_commands(report, owned(token), TOKEN_SEEN_PIDS[token])
         all_results = phase_results(runtime, prior, args.phase)
         need(snapshot(prior) == prior_hashes, 'Prior native result changed during phase')
         source_pid = None
@@ -1237,6 +1268,7 @@ def run_phase(args, runtime, material, predecessor):
             report['restart_observation'] = verify_restart(runtime, predecessor, proof, report, manifest_sha)
         need((runtime / 'world/level.dat').is_file() and list((runtime / 'world/region').glob('*.mca')),
              'Normal native world save absent')
+        phase_time_remaining(deadline)
         report['status'] = 'PASS'
     except BaseException as error:
         report['error'] = type(error).__name__ + ': ' + str(error)

@@ -1,12 +1,11 @@
 package com.goodcontent.tests.release
 
-import java.nio.file.Path
 import java.util.concurrent.CancellationException
 
 /** Each runner owns a distinct fixture. Never continue after cancellation or artifact drift. */
-internal fun runIndependentTiers(selection: ReleaseTierSelection, passed: MutableMap<String, Path>,
+internal fun runIndependentTiers(selection: ReleaseTierSelection, passed: MutableMap<String, ValidatedRuntimeReceipt>,
                                  failed: MutableMap<String, String>, verifyArtifacts: () -> Unit,
-                                 run: (String) -> Path) {
+                                 run: (String) -> ValidatedRuntimeReceipt) {
     require(passed.isEmpty() && failed.isEmpty())
     verifyArtifacts()
     for (tier in selection.tiers) {

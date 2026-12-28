@@ -12,10 +12,12 @@ internal object DimensionFonts {
         "nether" to "minecraft:the_nether",
     )
 
+    private val entryPattern = Regex("""([a-z0-9_]+)=\p{Nd}+[.,\u066B]\p{Nd}{4}""")
+
     fun requireAudit(weights: String) {
         val ids = weights.trim().split(", ").map { entry ->
-            // FontSelector formats weights with the runtime locale (decimal point or comma).
-            val match = requireNotNull(Regex("([a-z0-9_]+)=\\d+[.,]\\d{4}").matchEntire(entry)) {
+            // The provider prints localized decimal digits and a decimal point, comma, or Arabic decimal mark.
+            val match = requireNotNull(entryPattern.matchEntire(entry)) {
                 "Invalid /font audit candidate entry: $entry"
             }
             match.groupValues[1]

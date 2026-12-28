@@ -9,6 +9,15 @@ import org.junit.jupiter.api.Test
 /** Validator controls only; these are not Minecraft results. */
 class IndustrialHeatTest {
     private val mapper = jacksonObjectMapper()
+    private val powerGrid = """
+        [mapping]
+        pipe_max_heat = 400.0
+        [power_grid]
+        ambient_heat = 100.0
+        ambient_temperature_c = 22.0
+        heat_per_degree_c = 0.2546689303904924
+        max_heat = 400.0
+    """.trimIndent()
 
     @Test fun populationCannotBeEmptyDuplicateOrSilentlyLoseAnIntegration() {
         val roster = HeatContract.expected("qualify").map { mapOf("id" to it) }
@@ -24,10 +33,21 @@ class IndustrialHeatTest {
         val good = """{"id":"grid_ceiling","start":20,"end":24,"status":"passed","samples":[
             {"tick":4,"label":"linear","beforeC":1100,"expectedC":1096.0733,"afterC":1096.0733,"debit":1},
             {"tick":4,"label":"saturated","beforeC":1300,"expectedC":1296.0733,"afterC":1296.0733,"debit":1}]}"""
-        HeatContract.verifyCase(mapper.readTree(good))
-        for (bad in listOf(good.replace("\"afterC\":1296", "\"afterC\":1196"), good.replace("linear","saturated"),
+        val grid = HeatGridCalibration.parse(powerGrid)
+        HeatContract.verifyCase(mapper.readTree(good), grid)
+        for (bad in listOf(good.replace("\"afterC\":1296", "\"afterC\":1196"), good.replace("1296.0733", "1196.0733"),
+            good.replace("1300", "1100").replace("1296.0733", "1096.0733"), good.replace("linear","saturated"),
             good.replace("passed","failed"), good.replace("\"debit\":1","\"debit\":0"), good.replace("24,", "23,"))) {
-            assertThrows(IllegalArgumentException::class.java) { HeatContract.verifyCase(mapper.readTree(bad)) }
+            assertThrows(IllegalArgumentException::class.java) { HeatContract.verifyCase(mapper.readTree(bad), grid) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { HeatContract.verifyCase(mapper.readTree(good)) }
+    }
+
+    @Test fun powerGridCalibrationRejectsMissingDuplicateAndInvalidCandidateValues() {
+        assertEquals(1200.0, HeatGridCalibration.parse(powerGrid).ceiling, 1e-8)
+        for (bad in listOf(powerGrid + "\nmax_heat = 401", powerGrid + "\n[power_grid]", powerGrid.replace("max_heat = 400.0", ""),
+            powerGrid.replace("0.2546689303904924", "1e999"))) {
+            assertThrows(IllegalArgumentException::class.java) { HeatGridCalibration.parse(bad) }
         }
     }
 

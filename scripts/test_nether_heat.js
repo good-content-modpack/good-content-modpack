@@ -19,7 +19,11 @@ for (const type of ['melting','ore_melting','damagable_melting','material_meltin
         addedRecipes.push(recipe('new/'+type+'/'+name,{...d,result:{fluid:'tconstruct:molten_'+name,amount:90}}))
     }
 }
-original.push(recipe('conditional/tin',{type:'forge:conditional',recipes:[{recipe:{type:'tconstruct:ore_melting',temperature:225,result:{tag:'forge:molten_tin'}}}]}))
+const unrelated = {type:'test:kiln', temperature:225, result:{tag:'forge:molten_gold'}, byproducts:[{fluid:'tconstruct:molten_iron'}]}
+const unrelatedBranch = {conditions:[{type:'forge:mod_loaded',modid:'test'}],recipe:unrelated}
+original.push(recipe('conditional/tin',{type:'forge:conditional',recipes:[
+    {recipe:{type:'tconstruct:ore_melting',temperature:225,result:{tag:'forge:molten_tin'}}}, unrelatedBranch
+]}))
 const event={addedRecipes,remove({id}){original.filter(r=>r.getId()===id).forEach(r=>r.removed=true)},
     forEachRecipe({type},fn){original.filter(r=>r.getType()===type).forEach(fn)},
     custom(d){return {id(id){addedRecipes.push(recipe(id,d))}}}}
@@ -29,8 +33,10 @@ assert.equal(live.length,10*Object.keys(tiers).length+1)
 assert.equal(new Set(live.map(r=>r.getId())).size,live.length)
 for(const r of live){
     const d=JSON.parse(r.json), name=r.getId().split('/').at(-1)
-    if(d.recipes) assert.equal(d.recipes[0].recipe.temperature,900)
-    else {
+    if(d.recipes) {
+        assert.equal(d.recipes[0].recipe.temperature,900)
+        assert.deepEqual(d.recipes[1], unrelatedBranch)
+    } else {
         assert.equal(d.temperature,tiers[name],r.getId())
         assert.equal(d.time,45);assert.equal(d.result.amount,90);assert.ok(!d.byproducts)
     }

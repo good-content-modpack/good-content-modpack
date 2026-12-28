@@ -49,10 +49,10 @@ def settle_transition(run,s,year,phase):
         # must not hide hundreds of completed roots in a lexicographic compare.
         if first is None:
             first=progress=tick
-            least_chunks,least_roots=chunks,roots
-        if chunks<least_chunks or roots<least_roots:
+            previous_chunks,previous_roots=chunks,roots
+        if chunks<previous_chunks or roots<previous_roots:
             progress=tick
-            least_chunks,least_roots=min(chunks,least_chunks),min(roots,least_roots)
+        previous_chunks,previous_roots=chunks,roots
         require(0<=tick-first<=12000 and time.monotonic()<deadline,'transition did not settle')
         require(tick-progress<=2400,'seasonal queues stalled')
         counts={}

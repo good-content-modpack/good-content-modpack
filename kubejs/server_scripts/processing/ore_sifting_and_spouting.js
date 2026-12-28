@@ -1,5 +1,6 @@
 // One separation language for the pack: granular feeds are sifted, while the
-// Spout performs direct fluid treatments. Encased Fan washing has no recipes.
+// Spout performs direct fluid treatments. Only supported/explicitly retired
+// Encased Fan washing routes are removed; unexpected recipes are diagnosed.
 ;(function () {
     var SKIP_SPLASHING = {
         'createaddition:rolling/ice': true,
@@ -27,22 +28,58 @@
         'creatingspace:moon_regolith': true
     }
     var PRODUCTS = JSON.parse(String(JsonIO.readString('kubejs/config/ore_products.json')))
-    var NUGGETS = PRODUCTS.nuggets
+    if (!PRODUCTS || !PRODUCTS.nuggets) throw new Error('[ore-processing] missing nuggets in ore_products.json')
+    var NUGGETS = Object.assign({}, PRODUCTS.nuggets)
     if (Platform.isLoaded('fission_reactors')) Object.keys(PRODUCTS.nuclear_nuggets).forEach(function (m) {
         NUGGETS[m] = PRODUCTS.nuclear_nuggets[m]
     })
     var SHARED_METALS = ['iron', 'nickel', 'copper', 'gold', 'tin', 'zinc', 'lead',
         'cadmium', 'silver', 'aluminum', 'titanium', 'cobalt', 'osmium', 'uranium', 'thorium']
 
-    function firstIngredientId(json) {
-        try {
-            var ingredient = json.getAsJsonArray('ingredients').get(0).getAsJsonObject()
-            return ingredient.has('item') ? '' + ingredient.get('item').getAsString() : null
-        } catch (ignored) { return null }
+    var ITEM_ID = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/
+    SHARED_METALS.forEach(function (material) {
+        if (typeof NUGGETS[material] !== 'string' || !ITEM_ID.test(NUGGETS[material])) {
+            throw new Error('[ore-processing] invalid nugget identity for ' + material)
+        }
+    })
+    if (NUGGETS.iron !== 'minecraft:iron_nugget' || NUGGETS.iron === NUGGETS.tin) {
+        throw new Error('[ore-processing] iron and tin must retain distinct stock identities')
     }
 
-    function copiedArray(json, key) {
-        try { return JSON.parse('' + json.getAsJsonArray(key)) } catch (ignored) { return [] }
+    var feedField = {'bloodmagic:arc': 'input', 'ars_nouveau:crush': 'input', 'occultism:crushing': 'ingredient'}
+    var sharedFeedTags = new Set()
+    SHARED_METALS.forEach(function (material) {
+        sharedFeedTags.add('forge:raw_materials/' + material)
+        sharedFeedTags.add('forge:ores/' + material)
+        sharedFeedTags.add('forge:storage_blocks/raw_' + material)
+    })
+    function targetsSharedFeed(ingredient) {
+        // Retire only wholly covered alternatives; a mixed feed can still have
+        // an unrelated, legitimate use. Do not inspect metadata or subtraction.
+        if (Array.isArray(ingredient)) return ingredient.length > 0 && ingredient.every(targetsSharedFeed)
+        if (!ingredient || typeof ingredient !== 'object') return false
+        if (ingredient.type === 'forge:difference') return targetsSharedFeed(ingredient.base)
+        return Object.keys(ingredient).length === 1 && sharedFeedTags.has(ingredient.tag)
+    }
+
+    function possibleInputs(ingredient) {
+        if (Array.isArray(ingredient)) {
+            if (!ingredient.length) throw new Error('empty ingredient alternatives')
+            var ids = []
+            ingredient.forEach(function (entry) { ids = ids.concat(possibleInputs(entry)) })
+            return ids
+        }
+        if (!ingredient || typeof ingredient !== 'object') throw new Error('invalid ingredient selector')
+        if (typeof ingredient.item === 'string' && ITEM_ID.test(ingredient.item) && !ingredient.tag &&
+            (!ingredient.type || ['forge:nbt','forge:partial_nbt'].indexOf(ingredient.type) >= 0)) return [ingredient.item]
+        if (!ingredient.type && !ingredient.item && typeof ingredient.tag === 'string' && ITEM_ID.test(ingredient.tag)) {
+            var tagItems = Ingredient.of('#' + ingredient.tag).itemIds
+            if (!tagItems || !tagItems.length) throw new Error('empty tag ' + ingredient.tag)
+            var members = []
+            for (var i = 0; i < tagItems.length; i++) members.push(String(tagItems[i]))
+            return members
+        }
+        throw new Error('unrecognized ingredient selector')
     }
 
     function waterAmount(input) {
@@ -87,6 +124,8 @@
         var migratedSifting = 0
         var migratedSpouting = 0
         var skipped = 0
+        var unmigrated = 0
+        var migrationIds = new Set()
 
         // Remove bundled and third-party Sifting generation before installing the
         // curated geological recipes shipped by Realistic Ores and these legacy adapters.
@@ -101,64 +140,76 @@
         ;['iron', 'gold', 'coal'].forEach(function (metal) {
             event.remove({id: 'bloodmagic:alchemytable/sand_' + metal})
         })
-        ;['bloodmagic:arc', 'ars_nouveau:crush', 'occultism:crushing'].forEach(function (type) {
+        Object.keys(feedField).forEach(function (type) {
             event.forEachRecipe({ type: type }, function (recipe) {
-                var encoded = '' + recipe.json
-                for (var i = 0; i < SHARED_METALS.length; i++) {
-                    var material = SHARED_METALS[i]
-                    if (encoded.indexOf('forge:raw_materials/' + material) >= 0
-                            || encoded.indexOf('forge:ores/' + material) >= 0
-                            || encoded.indexOf('forge:storage_blocks/raw_' + material) >= 0) {
-                        event.remove({ id: '' + recipe.getId() })
-                        break
+                if (recipe.removed) return
+                try {
+                    recipe.serialize()
+                    var data = JSON.parse(String(recipe.json))
+                    if (data.type === type && targetsSharedFeed(data[feedField[type]])) {
+                        event.remove({ id: String(recipe.getId()) })
                     }
+                } catch (error) {
+                    console.warn('[ore-processing] kept unreadable feed recipe ' + recipe.getId() + ': ' + error)
                 }
             })
         })
 
         event.forEachRecipe({ type: 'create:splashing' }, function (recipe) {
+            if (recipe.removed) return
             var id = '' + recipe.getId()
-            var json = recipe.json
-            var input = firstIngredientId(json)
-            var results = canonicalizeLegacyResults(input, copiedArray(json, 'results'))
-
-            if (!input || SKIP_SPLASHING[id] || input === 'create_confectionery:sugar_cube'
-                    || input === 'supplementaries:sugar_cube'
-                    || (input === 'minecraft:ice' && results.length === 1
-                        && results[0].item === 'minecraft:packed_ice')) {
+            if (SKIP_SPLASHING[id]) {
+                event.remove({id:id})
                 skipped++
                 return
             }
-
-            if (GRANULAR_INPUTS[input]) {
-                event.custom({
-                    type: 'createsifter:sifting',
-                    ingredients: [{ item: input }, { item: 'createsifter:brass_mesh' }],
-                    processingTime: 500,
-                    results: results,
-                    waterlogged: true
-                }).id('kubejs:sifting/migrated_' + safePath(id))
-                migratedSifting++
-                return
-            }
-
-            // Filling has one item output. Every retained non-granular washing
-            // recipe is a one-result water treatment in the audited pack.
-            if (results.length === 1 && results[0].item && !results[0].chance) {
-                var result = { item: results[0].item }
-                if (results[0].count) result.count = results[0].count
-                event.custom({
-                    type: 'create:filling',
-                    ingredients: [
-                        { item: input },
-                        { fluid: 'minecraft:water', amount: waterAmount(input) }
-                    ],
-                    results: [result]
-                }).id('kubejs:spouting/migrated_' + safePath(id))
-                migratedSpouting++
-            } else {
-                console.warn('[ore-processing] did not migrate multi-output treatment ' + id)
-                skipped++
+            try {
+                recipe.serialize()
+                var data = JSON.parse(String(recipe.json))
+                if (data.type !== 'create:splashing' || !Array.isArray(data.ingredients) || data.ingredients.length !== 1 ||
+                    !Array.isArray(data.results) || !data.results.length || data.results.some(function (r) { return !r || !ITEM_ID.test(r.item) })) {
+                    throw new Error('unsupported washing recipe shape')
+                }
+                var selector = data.ingredients[0]
+                var ids = possibleInputs(selector)
+                var input = ids[0]
+                var isUniform = ids.every(function (candidate) { return candidate === input })
+                var results = data.results
+                if (isUniform && (input === 'create_confectionery:sugar_cube' || input === 'supplementaries:sugar_cube' ||
+                    (input === 'minecraft:ice' && results.length === 1 && results[0].item === 'minecraft:packed_ice'))) {
+                    event.remove({id:id})
+                    skipped++
+                    return
+                }
+                var target, name
+                if (ids.every(function (candidate) { return GRANULAR_INPUTS[candidate] === true })) {
+                    results = canonicalizeLegacyResults(input, JSON.parse(JSON.stringify(results)))
+                    if (!isUniform && ids.some(function (candidate) {
+                        return JSON.stringify(canonicalizeLegacyResults(candidate, JSON.parse(JSON.stringify(data.results)))) !== JSON.stringify(results)
+                    })) throw new Error('alternatives require different granular results')
+                    target = {type:'createsifter:sifting',ingredients:[selector,{item:'createsifter:brass_mesh'}],
+                        processingTime:500,results:results,waterlogged:true}
+                    name = 'kubejs:sifting/migrated_' + safePath(id)
+                } else {
+                    if (ids.some(function (candidate) { return GRANULAR_INPUTS[candidate] || waterAmount(candidate) !== waterAmount(input) }) ||
+                        results.length !== 1 || (results[0].chance !== undefined && results[0].chance !== 1)) {
+                        throw new Error('alternatives or outputs cannot be represented by one Spout treatment')
+                    }
+                    delete results[0].chance
+                    target = {type:'create:filling',ingredients:[selector,{fluid:'minecraft:water',amount:waterAmount(input)}],results:results}
+                    name = 'kubejs:spouting/migrated_' + safePath(id)
+                }
+                if (data.conditions) target.conditions = data.conditions
+                if (data['forge:conditions']) target['forge:conditions'] = data['forge:conditions']
+                if (migrationIds.has(name)) throw new Error('migration ID collision: ' + name)
+                event.custom(target).id(name)
+                migrationIds.add(name)
+                recipe.removed = true
+                if (target.waterlogged) migratedSifting++
+                else migratedSpouting++
+            } catch (error) {
+                console.warn('[ore-processing] kept unmigrated washing route ' + id + ': ' + error)
+                unmigrated++
             }
         })
 
@@ -167,7 +218,7 @@
         // their processing result remains stable.
         SHARED_METALS.forEach(function (material) {
             var rawTag = 'forge:raw_materials/' + material
-            if (!tagHasItems(rawTag)) {
+            if (!tagHasItems(rawTag) || !Item.exists(NUGGETS[material])) {
                 skipped++
                 return
             }
@@ -187,8 +238,7 @@
             // geological chunks into feed, preserving the separate mesh choice.
         })
 
-        event.remove({ type: 'create:splashing' })
-        console.info('[ore-processing] Bulk Washing disabled; migrated ' + migratedSifting
+        console.info('[ore-processing] Bulk Washing ' + (unmigrated ? 'migration incomplete (' + unmigrated + ' retained)' : 'disabled') + '; migrated ' + migratedSifting
             + ' granular recipes to waterlogged Sifting and ' + migratedSpouting
             + ' water treatments to Spouting; deleted/skipped ' + skipped)
     })

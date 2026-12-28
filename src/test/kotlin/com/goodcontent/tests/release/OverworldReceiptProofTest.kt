@@ -37,6 +37,19 @@ class OverworldReceiptProofTest {
         }
     }
 
+    @Test fun relocationDeadlinesAreIndependentOfPreviousStarts() {
+        val start = java.time.Instant.parse("2026-01-01T10:00:00Z")
+        requireOverworldRelocationDue(start, start.plusSeconds(195), 1)
+        requireOverworldRelocationDue(start, start.plusSeconds(360), 2)
+        requireOverworldRelocationDue(start, start.plusSeconds(179), 1)
+        assertThrows(IllegalArgumentException::class.java) {
+            requireOverworldRelocationDue(start, start.plusSeconds(358), 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireOverworldRelocationDue(start, start.plusSeconds(1790), 10)
+        }
+    }
+
     @Test fun dwellDurationAndRelocationTimestampsMustAgreeWithBothBoundaries() {
         fun event(time: String, dimension: String = "minecraft:overworld", seconds: Double = 1810.0): JsonNode =
             mapper.valueToTree(mapOf("time" to "2026-01-01T$time" + "Z", "dimension" to dimension, "actual_seconds" to seconds))

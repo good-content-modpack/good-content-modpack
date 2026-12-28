@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 DOMAIN_LIMITS = {"recipes_semantics": 50_331_648, "item_tags": 16_777_216, "items": 16_777_216}
@@ -25,15 +26,24 @@ def file_sha(path):
     return digest.hexdigest()
 
 
+def owned_native_root(discovery):
+    evidence = Path(discovery["evidence_directory"])
+    native = evidence / "native"
+    supplied = Path(discovery["native_directory"])
+    if (".." in evidence.parts or not evidence.is_absolute() or
+            any(ancestor.is_symlink() for ancestor in (native, *native.parents)) or
+            evidence.name != "discovery-diagnostic" or evidence.parent.name != discovery.get("run_id") or
+            supplied != native or not native.is_dir()):
+        raise ValueError("native discovery evidence ownership differs")
+    return native
+
+
 def verify_native_run(discovery):
     """Correlate the diagnostic's native session with its receipt, not a standalone JSON claim."""
-    evidence = Path(discovery["evidence_directory"])
-    if (any(ancestor.is_symlink() for ancestor in (evidence, *evidence.parents)) or
-            evidence.name != "discovery-diagnostic" or
-            evidence.parent.name != discovery.get("run_id") or
-            Path(discovery["native_directory"]).resolve(strict=True) !=
-            (evidence / "native").resolve(strict=True)):
-        raise ValueError("native discovery evidence ownership differs")
+    return _verify_native_run(discovery, owned_native_root(discovery).parent)
+
+
+def _verify_native_run(discovery, evidence):
     files = {}
     for name in ("run.json", "events.jsonl"):
         path = evidence / name
@@ -52,9 +62,13 @@ def verify_native_run(discovery):
         if len(matched) != 1:
             raise ValueError(f"native discovery {kind} event missing/duplicate")
         return matched[0]
+    support_sha = discovery.get("test_support_sha256")
+    support = unique("test_support_installed")
+    if (not isinstance(support_sha, str) or re.fullmatch(r"[a-f0-9]{64}", support_sha) is None or
+            support.get("sha256") != support_sha):
+        raise ValueError("native discovery support SHA-256 missing, invalid, or changed")
     if not (unique("session_started").get("candidates") == discovery["candidate"] and
-            unique("test_support_installed").get("sha256") == discovery.get("test_support_sha256") and
-            unique("test_support_installed").get("instrumented") is True and
+            support.get("instrumented") is True and
             unique("prepared").get("fresh_world") is True and
             unique("validated").get("candidate_hashes_unchanged") is True and
             unique("process_cleanup").get("complete") is True and
@@ -66,17 +80,13 @@ def verify_native_run(discovery):
     return {name: sha(data) for name, data in files.items()}
 
 
-def bound_domain(discovery, domain):
+def bound_domain(discovery, native, domain):
     files = discovery["inventory"]["files"]
     matches = [f for f in files if f.get("domain") == domain]
     if len(matches) != 1:
         raise ValueError(f"missing/duplicate native {domain} domain")
     ref = matches[0]
     relative = Path(ref["path"])
-    native_path = Path(discovery["native_directory"])
-    if native_path.is_symlink():
-        raise ValueError(f"native {domain} root is symlink")
-    native = native_path.resolve(strict=True)
     if relative.is_absolute() or ".." in relative.parts or relative.parts[:1] != ("inventory",):
         raise ValueError(f"unsafe native {domain} path")
     path = native / relative
@@ -115,7 +125,8 @@ def bind(discovery, client, server):
             discovery.get("cleanup_complete") is True and discovery.get("saved_and_validated") is True and
             discovery.get("failure") is None):
         raise ValueError("not a completed nonqualifying native discovery")
-    receipt_hashes = verify_native_run(discovery)
+    native = owned_native_root(discovery)
+    receipt_hashes = _verify_native_run(discovery, native.parent)
     pair = discovery["candidate"]
     for side, path in (("client", client), ("server", server)):
         if file_sha(path) != pair[side + "_sha256"]:
@@ -124,7 +135,7 @@ def bind(discovery, client, server):
     refs = {}
     for domain, target in (("recipes_semantics", "minecraft:oak_planks"),
                            ("item_tags", "minecraft:oak_logs"), ("items", "minecraft:oak_log")):
-        data, refs[domain] = bound_domain(discovery, domain)
+        data, refs[domain] = bound_domain(discovery, native, domain)
         observed[domain] = matching_row(data, target)
     recipe, recipe_row_sha = observed["recipes_semantics"]
     tag, tag_row_sha = observed["item_tags"]
@@ -139,7 +150,11 @@ def bind(discovery, client, server):
             any(a.get("kind") == "item" and a.get("item") == ROOT_ITEM and a.get("count") == 1 for a in
                 recipe["inputs"][0].get("alternatives", []))):
         raise ValueError("effective first-edge recipe differs from reviewed narrow shape")
-    if not (tag.get("metadata_complete") is True and ROOT_ITEM in tag.get("values", []) and
+    values = tag.get("values")
+    if not (tag.get("metadata_complete") is True and isinstance(values, list) and
+            all(isinstance(value, str) and re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", value) and
+                all(part not in ("", ".", "..") for part in value.replace(":", "/").split("/")) for value in values) and
+            ROOT_ITEM in values and
             item.get("metadata_complete") is True and item.get("max_stack", 0) >= 1):
         raise ValueError("effective root item/tag membership unavailable")
     return {

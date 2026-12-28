@@ -129,20 +129,25 @@ def tree(root):
     root = safe(root)
     need(root.is_dir(), 'Missing config tree: ' + str(root))
     result, total = {}, 0
-    for path in root.rglob('*'):
-        path = safe(path)
-        info = path.stat()
-        need(info.st_uid == os.getuid(), 'Foreign-owned config entry: ' + str(path))
-        need(path.is_dir() or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1),
-             'Nonregular/hardlinked config entry: ' + str(path))
-        if path.is_dir(): continue
-        name = path.relative_to(root).as_posix()
-        need(name not in result and 0 < info.st_size <= MAX_FILE, 'Duplicate/empty/oversized config: ' + name)
-        data = path.read_bytes()
-        need(len(data) == info.st_size, 'Config changed while reading: ' + name)
-        result[name] = data
-        total += len(data)
-        need(len(result) <= MAX_FILES and total <= MAX_TOTAL, 'Config inventory exceeds bounded profile')
+    directories = [root]
+    while directories:
+        # An unreadable subtree is incomplete evidence, not an empty subtree.
+        for path in safe(directories.pop()).iterdir():
+            info = path.lstat()
+            need(info.st_uid == os.getuid(), 'Foreign-owned config entry: ' + str(path))
+            if stat.S_ISDIR(info.st_mode):
+                directories.append(path)
+                continue
+            need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+                 'Nonregular/hardlinked config entry: ' + str(path))
+            name = path.relative_to(root).as_posix()
+            need(name not in result and 0 < info.st_size <= MAX_FILE, 'Duplicate/empty/oversized config: ' + name)
+            with safe(path).open('rb') as stream:
+                data = stream.read(info.st_size + 1)
+            need(len(data) == info.st_size, 'Config changed while reading: ' + name)
+            result[name] = data
+            total += len(data)
+            need(len(result) <= MAX_FILES and total <= MAX_TOTAL, 'Config inventory exceeds bounded profile')
     return result
 
 
@@ -217,15 +222,27 @@ def typed_toml(data):
     return tomllib.loads(data.decode('utf-8'))
 
 
+def exact_equal(left, right):
+    if type(left) is not type(right): return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(exact_equal(value, right[key]) for key, value in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(exact_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def properties(data):
+    """Only canonical key=value records; unsupported escapes/continuations block comparison."""
     result = {}
-    for line in data.decode('iso-8859-1').splitlines():
-        line = line.strip()
+    for raw in re.split(r'\r\n|\r|\n', data.decode('iso-8859-1')):
+        line = raw.lstrip(' \t\f')
         if not line or line[0] in '#!': continue
-        need('=' in line, 'Unsupported Java properties syntax')
-        key, value = line.split('=', 1)
+        match = re.fullmatch(r'([^=:\\ \t\f]+)=(.*)', line)
+        need(match is not None and '\\' not in line and not re.search(r'[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]', line),
+             'Unsupported Java properties syntax')
+        key, value = match.groups()
         need(key not in result, 'Duplicate Java property')
-        result[key] = value
+        result[key] = value.lstrip(' \t\f')  # Java retains all trailing value characters.
     return result
 
 
@@ -244,10 +261,10 @@ def biome_rows(data):
 def equivalent(name, original, smoke, actual):
     """Only exact observed path families; no generic parser-equality escape hatch."""
     if name in TOML_SAME:
-        need(typed_toml(smoke) == typed_toml(actual), name + ': typed TOML changed')
+        need(exact_equal(typed_toml(smoke), typed_toml(actual)), name + ': typed TOML changed')
         return 'same_typed_toml'
     if name == 'defaultresources.json':
-        need(jsonc(smoke) == jsonc(actual), 'Extracted resource policy changed')
+        need(exact_equal(jsonc(smoke), jsonc(actual)), 'Extracted resource policy changed')
         return 'same_typed_resource_extract_policy'
     if name in PROPERTIES_SAME:
         need(properties(smoke) == properties(actual), name + ': Java properties changed')
@@ -258,22 +275,24 @@ def equivalent(name, original, smoke, actual):
     if name == 'emi_loot_config.toml':
         a, b = typed_toml(smoke), typed_toml(actual)
         need(isinstance(a.get('skippedKeys'), list) and isinstance(b.get('skippedKeys'), list)
+             and all(isinstance(item, str) for item in a['skippedKeys'] + b['skippedKeys'])
              and len(a['skippedKeys']) == len(set(a['skippedKeys']))
              and len(b['skippedKeys']) == len(set(b['skippedKeys']))
              and set(a['skippedKeys']) == set(b['skippedKeys']), 'EMI skipped key membership changed')
         a['skippedKeys'].sort(); b['skippedKeys'].sort()
-        need(a == b, 'EMI config changed outside skipped key order')
+        need(exact_equal(a, b), 'EMI config changed outside skipped key order')
         return 'same_emi_skipped_key_set'
     if name == 'structure_generation_improver.json':
         a, b = strict_json(smoke), strict_json(actual)
         left, right = a.get('Template file list'), b.get('Template file list')
         need(isinstance(left, list) and isinstance(right, list)
+             and all(isinstance(item, str) for item in left + right)
              and len(right) == len(left) + 2 and len(right) == len(set(right))
              and set(right) - set(left) == WORLD_AXIOM_INSERTIONS
              and [x for x in right if x not in WORLD_AXIOM_INSERTIONS] == left,
              'Unexpected structure template discovery')
         b['Template file list'] = left
-        need(a == b, 'Structure config changed outside two World Axiom fixture templates')
+        need(exact_equal(a, b), 'Structure config changed outside two World Axiom fixture templates')
         return 'two_exact_native_fixture_templates'
     if name in ZIP_VALUE_EXCEPTIONS:
         need(original is not None, 'Packaged semantic baseline missing')
@@ -288,36 +307,40 @@ def equivalent(name, original, smoke, actual):
                     for part in path: d = d[part]
                     return d
                 allowed = (at(packaged), at(base), 0) if path == ('gamerules', 'player', 'spawn_radius') else (at(packaged), at(base))
-                need(at(changed) in allowed, 'Source gamerule differs from packaged, same-pair Smoke and observed successor spawn')
+                need(any(exact_equal(at(changed), value) for value in allowed),
+                     'Source gamerule differs from packaged, same-pair Smoke and observed successor spawn')
                 d = base
                 for part in path[:-1]: d = d[part]
                 d[path[-1]] = at(changed)
             # Both the retained failed source and Build24 R1 emitted native
             # GameTest daylight=false; packaged and same-pair Smoke are true.
             daylight = base['gamerules']['updates']['do_daylight_cycle']
-            if daylight != changed['gamerules']['updates']['do_daylight_cycle']:
+            if not exact_equal(daylight, changed['gamerules']['updates']['do_daylight_cycle']):
                 need(daylight is True and packaged['gamerules']['updates']['do_daylight_cycle'] is True
                      and changed['gamerules']['updates']['do_daylight_cycle'] is False,
                      'Unobserved GameTest daylight rule')
                 base['gamerules']['updates']['do_daylight_cycle'] = False
-            need(base == changed, 'Source gamerules changed outside bounded GameTest output')
+            need(exact_equal(base, changed), 'Source gamerules changed outside bounded GameTest output')
         else:
             packaged, base, changed = map(jsonc, (original, smoke, actual))
-            need(type(packaged.get('enabled')) is bool and changed.get('enabled') == packaged['enabled'],
+            need(type(packaged.get('enabled')) is bool and exact_equal(changed.get('enabled'), packaged['enabled']),
                  'Source backup setting differs from packaged value')
             base['enabled'] = packaged['enabled']
-            need(base == changed, 'Source backup config changed outside packaged enabled value')
+            need(exact_equal(base, changed), 'Source backup config changed outside packaged enabled value')
         return 'packaged_value_over_smoke_fixture_override'
     if name == 'forgeendertech/Wind.cfg':
-        pattern = rb'(?m)(?P<head>^\s*# Random seed \[range: -2147483648 ~ 2147483647, default: )-?[0-9]+(?P<tail>\]\n\s*I:randomSeed=)-?[0-9]+'
+        pattern = rb'(?m)^[ \t]*# Random seed \[range: -2147483648 ~ 2147483647, default: (?P<default>-?[0-9]{1,10})\][ \t]*\r?\n[ \t]*I:randomSeed=(?P<value>-?[0-9]{1,10})[ \t]*\r?$'
         def normalized(data):
             matches = list(re.finditer(pattern, data))
             need(len(matches) == 1, 'ForgeEndertech seed syntax changed')
             match = matches[0]
-            values = re.findall(rb'-?[0-9]+', data[match.start():match.end()])
-            need(int(values[-1]) == int(values[-2]) and -2**31 <= int(values[-1]) < 2**31,
-                 'ForgeEndertech seed/default mismatch')
-            return data[:match.start()] + b'SEED_SENTINEL' + data[match.end():]
+            value = int(match['value'])
+            need(value == int(match['default']) and -2**31 <= value < 2**31, 'ForgeEndertech seed/default mismatch')
+            # Replace only the two numeric tokens, keeping the exact surrounding bytes.
+            default_start, default_end = match.span('default')
+            value_start, value_end = match.span('value')
+            return (data[:default_start] + b'SEED_SENTINEL' + data[default_end:value_start] +
+                    b'SEED_SENTINEL' + data[value_end:])
         need(normalized(smoke) == normalized(actual), 'ForgeEndertech config changed outside random seed')
         return 'bounded_random_seed_only'
     if name == 'resourceful-config-web.json':
@@ -339,7 +362,7 @@ def equivalent(name, original, smoke, actual):
             walk(node)
             need(len(hits) == 1, 'Resourceful password leaf changed')
             return node
-        need(replace_password(a) == replace_password(b), 'Resourceful config changed outside generated password')
+        need(exact_equal(replace_password(a), replace_password(b)), 'Resourceful config changed outside generated password')
         return 'generated_uuid_password_only'
     raise ValueError('Unknown changed config path: ' + name)
 
@@ -437,6 +460,24 @@ def verify(candidate, original, smoke, witness, *, registered_biomes=None):
             'classifications': classes}
 
 
+def bind_source_config(runtime, result, candidate_sha):
+    """Bind the terminal attempt to the observed config, and do not trust a failed roster."""
+    passed = result['status'] == 'PASS'
+    output = result.get('config_output', {})
+    need(isinstance(output, dict), 'Invalid source config output')
+    if passed or 'candidate_tree_sha256' in output:
+        need(output.get('candidate_tree_sha256') == candidate_sha, 'Candidate config differs from terminal source result')
+    if not passed:
+        return None  # Only the finite, independently pinned fallback is admissible on failure.
+    fixture = result.get('promotion', {}).get('fixture', {})
+    native, process = fixture.get('registered_biomes'), fixture.get('source_process')
+    need(isinstance(native, list) and isinstance(process, str) and process, 'Missing native source biome identity')
+    receipt = strict_json(safe(runtime / 'world-axiom-succession-fixture-v1.json').read_bytes())
+    need(receipt.get('registered_biomes') == native and receipt.get('source_process') == process,
+         'Native biome registry binding changed')
+    return native
+
+
 def attest(runtime, material_sha, source_result_sha):
     runtime = safe(runtime)
     need(runtime.parent == ROOT / 'generated/world-axiom-runtimes'
@@ -468,11 +509,7 @@ def attest(runtime, material_sha, source_result_sha):
     need(material.get('pinned_release', {}).get('ready_sha256') == READY_SHA,
          'Candidate materialization ready marker differs')
     candidate = tree(runtime / 'config')
-    native = result.get('promotion', {}).get('fixture', {}).get('registered_biomes')
-    if result['status'] == 'PASS':
-        receipt = strict_json((runtime / 'world-axiom-succession-fixture-v1.json').read_bytes())
-        need(receipt.get('registered_biomes') == native and receipt.get('source_process') ==
-             result['promotion']['fixture']['source_process'], 'Native biome registry binding changed')
+    native = bind_source_config(runtime, result, inventory_sha(candidate))
     report = verify(candidate, original, smoke, witness, registered_biomes=native)
     need(inventory_sha(tree(runtime / 'config')) == report['candidate_tree_sha256'],
          'Candidate config changed during attestation')

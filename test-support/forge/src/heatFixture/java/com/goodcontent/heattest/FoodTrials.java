@@ -162,13 +162,32 @@ final class FoodTrials {
         boolean observe() {
             var player=player(level,0);
             var hand=InteractionHand.MAIN_HAND;
-            var original=player.getMainHandItem().copy();
+            var original=player.getMainHandItem();
+            var origin=player.position();
+            float yaw=player.getYRot(),pitch=player.getXRot();
+            var food=new net.minecraft.nbt.CompoundTag();
+            player.getFoodData().addAdditionalSaveData(food);
+            onClose(() -> {
+                require(player.serverLevel()==level && player.server.getPlayerList().getPlayer(player.getUUID())==player
+                        && !player.hasDisconnected() && player.isAlive(), "serving actor unavailable for pose restore");
+                player.teleportTo(level,origin.x,origin.y,origin.z,yaw,pitch);
+            });
+            onClose(() -> player.getFoodData().readAdditionalSaveData(food));
+            ItemStack[] ownedHand={null};
+            onClose(() -> {
+                var current=player.getMainHandItem();
+                if(current==original)return;
+                require(current.isEmpty()||current==ownedHand[0],"foreign serving hand retained");
+                player.setItemInHand(hand,original);
+            });
+            onClose(() -> MinecraftForge.EVENT_BUS.unregister(this));
             MinecraftForge.EVENT_BUS.register(this);
-            try {
+            {
                 for (var p : PAIR) {
                     double expected=p.equals(A)?.375:.125;
                     player.teleportTo(level,p.getX()+.5,p.getY(),p.getZ()-1.5,0,0);
                     var stack=seed(item(KC+"dark_cuisine").copyWithCount(2),level.getGameTime(),expected);
+                    ownedHand[0]=stack;
                     player.setItemInHand(hand,stack);
                     var hit=new BlockHitResult(Vec3.atBottomCenterOf(p),Direction.UP,p.below(),false);
                     require(stack.useOn(new UseOnContext(player,hand,hit)).consumesAction() && stack.getCount()==1,"native food placement");
@@ -182,7 +201,7 @@ final class FoodTrials {
                     require(before>0 && before-after==1 && portions.size()==1,"no single paid bite");
                     near(age(portions.remove(0)).getDouble("decay"),expected,1e-9,"bite age");
                 }
-            } finally { MinecraftForge.EVENT_BUS.unregister(this); player.setItemInHand(hand,original); }
+            }
             return true;
         }
     }
@@ -190,6 +209,7 @@ final class FoodTrials {
     static final class Carried extends Trial {
         IDynamicStackHandler slot;
         int index;
+        ItemStack equippedOwned, nestedOwned;
         Carried(){super("curios_carried",205);}
         boolean observe() {
             var player=player(level,0);
@@ -199,12 +219,26 @@ final class FoodTrials {
                 var curios=CuriosApi.getCuriosInventory(player).resolve().orElseThrow();
                 slot=curios.getCurios().values().stream().map(s->s.getStacks())
                     .filter(s->s.getSlots()>0 && s.getStackInSlot(0).isEmpty() && s.isItemValid(0,bag)).findFirst().orElseThrow();
+                index=inventory.getFreeSlot();
+                require(index>=0 && inventory.getItem(index).isEmpty(),"no matched inventory slot");
                 var food=seed(new ItemStack(Items.BEEF),level.getGameTime(),.25);
                 var inner=bag.getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow();
+                require(inner.getSlots()>0 && inner.getStackInSlot(0).isEmpty(),"native bag payload slot not empty");
                 require(inner.insertItem(0,food.copy(),false).isEmpty(),"bag insert");
-                slot.setStackInSlot(0,bag);
-                index=inventory.getFreeSlot();
-                require(index>=0,"no matched inventory slot");
+                nestedOwned=inner.getStackInSlot(0);
+                onClose(() -> {
+                    var actual=inventory.getItem(index);
+                    if(actual==food && actual.is(Items.BEEF) && actual.getCount()==1)inventory.setItem(index,ItemStack.EMPTY);
+                    else if (!actual.isEmpty()) throw new IllegalStateException("foreign carried stack preserved during cleanup");
+                });
+                onClose(() -> cleanupBag(bag));
+                require(slot.getStackInSlot(0).isEmpty() && inventory.getItem(index).isEmpty(),"carried trial placement drift");
+                try { slot.setStackInSlot(0,bag); }
+                finally {
+                    var actual=slot.getStackInSlot(0);
+                    if(actual==bag || ItemStack.matches(actual,bag))equippedOwned=actual;
+                }
+                require(equippedOwned!=null && !equippedOwned.isEmpty(),"native Curios equip rejected");
                 inventory.setItem(index,food);
                 sample("seed","time",level.getGameTime(),"decay",.25);
                 return false;
@@ -219,6 +253,18 @@ final class FoodTrials {
             sample("settled","carried",control.getDouble("decay"),"nested",inside.getDouble("decay"));
             require(carried.is(Items.BEEF) && nested.is(Items.BEEF) && control.getDouble("decay")>.25 && inside.equals(control),"Curios missed or duplicated carried time: direct="+control+" nested="+inside+" handler="+handler.getClass().getName()+" slot="+slot.getClass().getName()+" copied="+age(equipped.copy().getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow().getStackInSlot(0)));
             return true;
+        }
+        private void cleanupBag(ItemStack authored) {
+            var equipped=slot.getStackInSlot(0);
+            if(!equipped.isEmpty())require(equipped==equippedOwned,"foreign equipped stack preserved during cleanup");
+            var bag=equippedOwned==null?authored:equippedOwned;
+            var inner=bag.getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow();
+            var nested=inner.getStackInSlot(0);
+            require(nested==nestedOwned && nested.is(Items.BEEF) && nested.getCount()==1,"foreign nested stack preserved during cleanup");
+            for(int i=1;i<inner.getSlots();i++)require(inner.getStackInSlot(i).isEmpty(),"foreign bag payload preserved during cleanup");
+            var removed=inner.extractItem(0,1,false);
+            require(removed.is(Items.BEEF)&&removed.getCount()==1&&inner.getStackInSlot(0).isEmpty(),"native nested cleanup rejected");
+            if(equipped==equippedOwned)slot.setStackInSlot(0,ItemStack.EMPTY);
         }
     }
 }

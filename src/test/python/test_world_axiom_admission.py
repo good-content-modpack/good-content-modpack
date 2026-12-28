@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 
@@ -98,6 +99,58 @@ class WorldAxiomAdmissionTest(unittest.TestCase):
                     pack.assert_not_called()
                     atomic.assert_not_called()
                 self.assertEqual(bad, props.read_bytes())
+
+    def test_expanding_max_size_native_feature_rejected_before_projection_writes(self):
+        mods = self.root / 'mods'
+        mods.mkdir()
+        raw = (b'{"placement":[{"type":"minecraft:height_range","height":{"type":"minecraft:uniform",'
+               b'"min_inclusive":{"absolute":0},"max_inclusive":{"absolute":16}}}]}').ljust(65536)
+        with zipfile.ZipFile(mods / 'ore-deposits-and-surface-samples-unit.jar', 'w') as jar:
+            for variant in ('home', 'echo'):
+                jar.writestr(f'data/ore_deposits/worldgen/placed_feature/copper_bloom_{variant}.json', raw)
+        (self.root / 'server.properties').write_bytes(b'level-type=minecraft:normal\n')
+        build = dict(self.build, selected=['deep_compact'],
+                     configuration={'deep_compact': {'band': 'deep', 'deposit': 'copper_bloom'}})
+        with patch.object(AXIOMS, 'write_pack') as pack, patch.object(AXIOMS, 'atomic') as atomic:
+            with self.assertRaisesRegex(ValueError, 'exceeds validation size limit'):
+                AXIOMS.project(self.root, self.world, build)
+            pack.assert_not_called()
+            atomic.assert_not_called()
+        build['configuration']['deep_compact']['band'] = 'shallow'
+        self.assertEqual(3, len(AXIOMS.ore_projection(self.root, build)))
+
+    def test_interrupted_cleanup_leaves_active_and_recovery_names_usable(self):
+        def interrupt(retired):
+            (retired / 'pack' / '.world-axioms-owned.json').unlink()
+            raise OSError('interrupted after marker removal')
+
+        target = self.world / AXIOMS.PACK
+        work = self.world / '.world-axioms-projection'
+        original = {'pack.mcmeta': b'original'}
+        replacement = {'pack.mcmeta': b'replacement'}
+        for mode in ('replace', 'resume', 'neutral'):
+            with self.subTest(mode=mode):
+                AXIOMS.write_pack(self.world, original, self.build)
+                if mode == 'resume':
+                    # Model a collision-free swap which exposed a completed new pack
+                    # before deleting the old one.
+                    target.rename(work / 'previous')
+                    AXIOMS.owned_pack(self.world, work / 'previous')
+                    target.mkdir()
+                    (target / 'pack.mcmeta').write_bytes(replacement['pack.mcmeta'])
+                    (target / '.world-axioms-owned.json').write_bytes(
+                        (work / 'previous' / '.world-axioms-owned.json').read_bytes())
+                next_files = {} if mode == 'neutral' else replacement
+                with patch.object(AXIOMS.shutil, 'rmtree', side_effect=interrupt):
+                    with self.assertRaisesRegex(OSError, 'interrupted after marker removal'):
+                        AXIOMS.write_pack(self.world, next_files, self.build)
+                self.assertFalse((work / 'previous').exists())
+                self.assertEqual(mode != 'neutral', target.exists())
+                AXIOMS.write_pack(self.world, next_files, self.build)
+                if mode != 'neutral':
+                    self.assertEqual(replacement['pack.mcmeta'], (target / 'pack.mcmeta').read_bytes())
+                else:
+                    self.assertFalse(target.exists())
 
     def test_retained_health_not_substituted_for_live_file(self):
         raw = AXIOMS.encoded(self.build)

@@ -1,5 +1,6 @@
 """Pack-owned exploration loot sources and projections. No Minecraft dependencies."""
 from collections import defaultdict
+from copy import deepcopy
 import os
 import tempfile
 import hashlib
@@ -153,25 +154,56 @@ def lootjs(owners, root, actions):
     template = template.replace('@general@', '\n'.join(groups))
     yield HOOKS, template.replace('@rates@', ',\n'.join(rates)).replace('@placements@', ',\n'.join(entries))
 
-    # Only own the final loot block. Recipe and trade policy stay in the original mixed script.
-    before, marker, tail = (root / PNCR).read_text().partition('// The pinned PneumaticCraft mechanic-house chest')
-    require(marker and tail.count('LootJS.modifiers') == 1 and tail.rstrip().endswith('})')
-            and 'LootJS' not in before and tail.count('})') == 1, 'unexpected mechanic-house script boundary')
+    yield PNCR, mechanic_house_projection((root / PNCR).read_text(), owners)
+
+
+def mechanic_house_projection(text, owners):
+    # This writer owns only the exact generated removeLoot grammar. A new
+    # listener, side-effect or hand-authored line in the region is never erased.
+    before, marker, tail = text.partition('// The pinned PneumaticCraft mechanic-house chest')
     lines = [marker + ' otherwise bypasses the',
              '// pressure/electronics tablet recipe with a direct Amadron Tablet loot entry.',
              'LootJS.modifiers(function (event) {']
+    head = re.escape('\n'.join(lines) + '\n')
+    target = rf"    event\.addLootTableModifier\('{ID.pattern}'\)\n"
+    remove = rf"(?:        // [^\n]*\n)*        \.removeLoot\('{ID.pattern}'\)\n"
+    require(marker and re.fullmatch(head + rf'(?:{target}(?:{remove})+)*\}}\)[ \t\n]*', marker + tail),
+            'unexpected mechanic-house script boundary or generated content')
     for key, row in sorted(owners.items()):
-        if 'remove' in row:
+        if row.get('remove'):
+            resource(key)
             lines.append(f"    event.addLootTableModifier('{key}')")
             for item, reason in row['remove'].items():
                 resource(item)
                 lines.extend(f'        // {line}' for line in reason.splitlines())
                 lines.append(f"        .removeLoot('{item}')")
-    yield PNCR, before + '\n'.join(lines + ['})', ''])
+    return before + '\n'.join(lines + ['})', ''])
+
+
+def exact_tree_equal(left, right):
+    if type(left) is not type(right): return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(exact_tree_equal(value, right[key]) for key, value in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(exact_tree_equal(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def config_projection(text, fields):
     """Own only named single-line settings, not entire third-party configs."""
+    expected = deepcopy(tomllib.loads(text))
+    for binding, value in fields.items():
+        table, _, field = binding.partition('/')
+        # Let TOML parse quoted keys and dotted section names. Every binding
+        # must name a real key in the original semantic tree, not a string line.
+        address = tomllib.loads(f'{table}\n{field} = 1\n')
+        container = expected
+        while isinstance(address, dict):
+            require(len(address) == 1, f'invalid config binding {binding}')
+            key, address = next(iter(address.items()))
+            require(isinstance(container, dict) and key in container, f'missing declared config key {binding}')
+            if isinstance(address, dict): container = container[key]
+            else: container[key] = value
     section, found, result = '', set(), []
     for line in text.splitlines(keepends=True):
         if line.strip().startswith('['):
@@ -186,7 +218,7 @@ def config_projection(text, fields):
         result.append(line)
     require(found == fields.keys(), f'missing config bindings: {fields.keys() - found}')
     projected = ''.join(result)
-    tomllib.loads(projected)
+    require(exact_tree_equal(tomllib.loads(projected), expected), 'config projection changed data outside its declared fields')
     return projected
 
 
@@ -251,8 +283,18 @@ def apply(root, outputs):
         target = root / path
         if not target.exists() or target.read_bytes() != content(text):
             target.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
-                tmp.write(content(text))
-            os.chmod(tmp.name, 0o644)
-            os.replace(tmp.name, target)
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+                    temporary = Path(tmp.name)
+                    tmp.write(content(text))
+                os.chmod(temporary, 0o644)
+                os.replace(temporary, target)
+            except BaseException as error:
+                if temporary is not None:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError as cleanup:
+                        error.add_note(f'could not remove uncommitted output {temporary}: {cleanup}')
+                raise
             print('wrote', path)

@@ -1,6 +1,10 @@
 package com.goodcontent.wilderness;
 
-import java.io.PrintWriter;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Random;
@@ -27,10 +31,10 @@ import net.minecraftforge.fml.common.Mod;
 public final class Survey {
     private static final String PREFIX = "good_content:wilderness/";
     private final int side = Integer.getInteger("bc.range.side", 80);
-    private final int samples = Integer.getInteger("bc.range.samples", 24);
+    private final int samples = SurveyOutput.sampleCount(System.getProperty("bc.range.samples", "24"));
     private final ArrayList<StructureStart> finds = new ArrayList<>();
     private ServerLevel world;
-    private PrintWriter log;
+    private BufferedWriter log;
     private int index;
     private boolean running;
     private long resumeAt;
@@ -45,23 +49,23 @@ public final class Survey {
     private void start(ServerStartedEvent event) {
         try {
             world = event.getServer().overworld();
-            log = new PrintWriter("sites.tsv");
-            log.println("survey\t" + side + "\t" + world.getSeed());
+            log = Files.newBufferedWriter(Path.of("sites.tsv"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            row("survey\t" + side + "\t" + world.getSeed());
             var reg = world.registryAccess().registryOrThrow(Registries.STRUCTURE);
             var sets = world.registryAccess().registryOrThrow(Registries.STRUCTURE_SET);
             for (var set : sets) {
                 if (set.placement() instanceof RandomSpreadStructurePlacement p)
-                    log.println("grid\t" + sets.getKey(set) + "\t" + p.spacing() + "\t" + p.separation() + "\t" +
+                    row("grid\t" + sets.getKey(set) + "\t" + p.spacing() + "\t" + p.separation() + "\t" +
                         set.structures().stream().map(x -> reg.getKey(x.structure().value()) + "=" + x.weight()).toList());
             }
             for (var s : reg)
-                log.println("habitat\t" + reg.getKey(s) + "\t" + s.biomes().stream()
+                row("habitat\t" + reg.getKey(s) + "\t" + s.biomes().stream()
                     .map(b -> b.unwrapKey().orElseThrow().location().toString()).sorted().toList());
             var manager = world.getStructureManager();
             for (var name : manager.listTemplates().filter(n -> n.toString().startsWith(PREFIX)).toList()) {
                 var template = manager.get(name).orElseThrow();
                 var boxes = template.filterBlocks(BlockPos.ZERO, new StructurePlaceSettings(), Blocks.BARREL);
-                log.println("template\t" + name + "\t" + boxes.size() + "\t" + boxes.get(0).nbt());
+                row(SurveyOutput.templateRow(name.toString(), boxes, info -> info.nbt()));
             }
             log.flush();
             running = true;
@@ -69,23 +73,25 @@ public final class Survey {
         } catch (Throwable t) { fail(t); }
     }
 
-    private void scan(int x, int z) {
+    private void row(String value) throws IOException { SurveyOutput.row(log, value); }
+
+    private void scan(int x, int z) throws IOException {
         var source = world.getChunkSource();
         var chunk = source.getChunk(x, z, ChunkStatus.STRUCTURE_STARTS, true);
         // Fixed-height biome backdrop, not a surface-height or walkability measurement.
         var biome = source.getGenerator().getBiomeSource().getNoiseBiome(4*x+2, 24, 4*z+2, source.randomState().sampler());
-        log.println("biome\t" + x + "\t" + z + "\t" + biome.unwrapKey().orElseThrow().location());
+        row("biome\t" + x + "\t" + z + "\t" + biome.unwrapKey().orElseThrow().location());
         var reg = world.registryAccess().registryOrThrow(Registries.STRUCTURE);
         for (var start : chunk.getAllStarts().values()) {
             if (!start.isValid()) continue;
             String id = reg.getKey(start.getStructure()).toString();
             var box = start.getBoundingBox();
-            log.println("start\t" + id + "\t" + x + "\t" + z + "\t" + box.minY() + "\t" + box.maxY() + "\t" + start.getPieces().size());
+            row("start\t" + id + "\t" + x + "\t" + z + "\t" + box.minY() + "\t" + box.maxY() + "\t" + start.getPieces().size());
             if (id.startsWith(PREFIX)) finds.add(start);
         }
     }
 
-    private void inspect(StructureStart start, boolean sightlines) {
+    private void inspect(StructureStart start, boolean sightlines) throws IOException {
         var piece = (PoolElementStructurePiece) start.getPieces().get(0);
         var box = piece.getBoundingBox();
         world.getChunkAt(box.getCenter());
@@ -93,9 +99,9 @@ public final class Survey {
         int count = 0;
         for (var p : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())) {
             var block = world.getBlockState(p);
-            if (!block.getBlock().toString().contains("barrel")) continue;
+            if (!block.is(Blocks.BARREL)) continue;
             count++;
-            log.println("cache\t" + id + "\t" + p.getX() + "\t" + p.getY() + "\t" + p.getZ() + "\t" +
+            row("cache\t" + id + "\t" + p.getX() + "\t" + p.getY() + "\t" + p.getZ() + "\t" +
                 world.getBiome(p).unwrapKey().orElseThrow().location() + "\t" + block + "\t" + world.getBlockState(p.above()) +
                 "\t" + world.getBlockState(p.below()) + "\t" + piece.getElement());
             if (sightlines) {
@@ -109,12 +115,12 @@ public final class Survey {
                         Vec3 eye = new Vec3(x + .5, y + 1.62, p.getZ() + .5);
                         var hit = world.clip(new ClipContext(eye, Vec3.atCenterOf(p), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, null));
                         boolean clear = hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(p);
-                        log.println("ray\t" + id + "\t" + dx*distance + "\t" + clear + "\t" + hit.getBlockPos() + "\t" + y);
+                        row("ray\t" + id + "\t" + dx*distance + "\t" + clear + "\t" + hit.getBlockPos() + "\t" + y);
                     }
                 }
             }
         }
-        log.println("found\t" + id + "\t" + count);
+        row("found\t" + id + "\t" + count);
         log.flush();
     }
 
@@ -137,16 +143,20 @@ public final class Survey {
                 resumeAt = System.nanoTime() + 1_000_000_000L;
                 return;
             }
-            log.println("done\t" + side*side + "\t" + finds.size());
-            log.close();
+            var report = log;
+            log = null; // finish owns close, including failed writes and flushes.
             running = false;
-            System.out.println("WILD_DONE");
+            SurveyOutput.finish(report, "done\t" + side*side + "\t" + finds.size(), () -> System.out.println("WILD_DONE"));
         } catch (Throwable t) { fail(t); }
     }
 
     private void fail(Throwable error) {
         running = false;
-        if (log != null) log.close();
+        if (log != null) {
+            try { log.close(); }
+            catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            finally { log = null; }
+        }
         error.printStackTrace();
         System.out.println("WILD_FAILED");
     }

@@ -8,12 +8,14 @@ on:
         type: choice
         options: [smoke, overworld-tele-soak, tele-soak]
         default: smoke
-      client_url:
-        description: URL of the existing packaged client ZIP
+      release_manifest_url:
+        description: HTTPS URL of the existing release manifest (bc.ci_runtime_pair.v1)
         required: true
-      server_url:
-        description: URL of the existing packaged server ZIP
+        type: string
+      release_manifest_sha256:
+        description: SHA-256 of that reviewed manifest from a trusted independent source
         required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,6 +26,8 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -35,14 +39,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes xvfb xauth pipx libgl1-mesa-dri
-      - name: Download existing artifacts (no build or packaging)
+      - name: Admit the exact existing runtime pair (no build or packaging)
         env:
-          CLIENT_URL: ${{ inputs.client_url }}
-          SERVER_URL: ${{ inputs.server_url }}
+          MANIFEST_URL: ${{ inputs.release_manifest_url }}
+          MANIFEST_SHA256: ${{ inputs.release_manifest_sha256 }}
         run: |
-          mkdir -p dist/candidate/client dist/candidate/server
-          curl --fail --location --retry 3 "$CLIENT_URL" -o dist/candidate/client/good-content.zip
-          curl --fail --location --retry 3 "$SERVER_URL" -o dist/candidate/server/good-content.zip
+          python3 .github/scripts/verify-ci-inputs.py runtime-pair "$MANIFEST_URL" "$MANIFEST_SHA256" \
+            "$RUNNER_TEMP/admitted-runtime-pair"
       - name: Run selected lifecycle
         env:
           TIER: ${{ inputs.tier }}
@@ -51,7 +54,9 @@ jobs:
           mkdir -p "$HOME/.tmp"
           export TMPDIR="$HOME/.tmp"
           case "$TIER" in
-            smoke|overworld-tele-soak|tele-soak) ./test.main.kts "$TIER" ;;
+            smoke|overworld-tele-soak|tele-soak)
+              pair="$RUNNER_TEMP/admitted-runtime-pair"
+              ./test.main.kts "$TIER" --client "$pair/client.zip" --server "$pair/server.zip" ;;
             *) echo "Unsupported runtime tier" >&2; exit 2 ;;
           esac
       - name: Upload complete evidence
@@ -59,5 +64,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: session-evidence
-          path: generated/test-evidence/
+          path: |
+            generated/test-evidence/
+            ${{ runner.temp }}/admitted-runtime-pair/verified-pair.json
           retention-days: 30

@@ -25,6 +25,7 @@ abstract class Trial {
     final List<Map<String,Object>> samples = new ArrayList<>();
     ServerLevel level;
     private final int limit;
+    private final TrialBoundary boundary = new TrialBoundary();
     private long start;
     int tick;
 
@@ -41,9 +42,10 @@ abstract class Trial {
     }
 
     boolean advance(long now) {
-        tick = Math.toIntExact(now - start);
+        Throwable fault = null;
         try {
-            require(tick <= limit, "tick budget exhausted");
+            tick = Math.toIntExact(now - start);
+            require(tick >= 0 && tick <= limit, "tick budget exhausted");
             if (tick == 0 && !(this instanceof PersistenceTrial)) {
                 for (var p : PAIR) {
                     require(level.isLoaded(p) && level.getBiome(p).is(net.minecraft.world.level.biome.Biomes.PLAINS), "arena not loaded/matched");
@@ -53,15 +55,24 @@ abstract class Trial {
             }
             if (!observe()) return false;
             require(!samples.isEmpty(), "no observation");
-            result.put("status", "passed");
-        } catch (RuntimeException | AssertionError | LinkageError failure) {
-            result.put("status", "failed");
+        } catch (RuntimeException | AssertionError | LinkageError failure) { fault = failure; }
+        finish(now, fault);
+        return true;
+    }
+
+    final void onClose(Runnable cleanup) { boundary.onClose(cleanup); }
+    final void abort(long now, RuntimeException reason) { finish(now, reason); }
+
+    private void finish(long now, Throwable fault) {
+        var failure = boundary.close(fault);
+        result.put("status", failure == null ? "passed" : "failed");
+        if (failure != null) {
             result.put("error", failure.toString());
+            result.put("cleanup_errors", Arrays.stream(failure.getSuppressed()).map(Throwable::toString).toList());
             failure.printStackTrace();
         }
         result.put("end", now);
         System.out.println("BC_HEAT " + result.get("id") + " " + result.get("status"));
-        return true;
     }
 
     abstract boolean observe();
@@ -72,7 +83,7 @@ abstract class Trial {
         row.put("label", label);
         for (int i=0; i<fields.length; i+=2) {
             Object value = fields[i+1];
-            if (value instanceof Number n) require(Double.isFinite(n.doubleValue()), "nonfinite " + fields[i]);
+            TrialBoundary.finite(value, (String) fields[i]);
             row.put((String) fields[i], value);
         }
         samples.add(row);

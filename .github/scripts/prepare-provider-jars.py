@@ -7,9 +7,12 @@ deploy artifacts, or run pack tests. Requires Python 3.11+ (standard library onl
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import tempfile
 import tomllib
 import zipfile
 
@@ -69,13 +72,24 @@ def prepare(pack: Path, repository: str, output: Path) -> dict:
     # Validate everything before creating or modifying destination files.
     if output.is_symlink():
         raise ValueError("provider output must not be a symlink")
+    manifest_path = output / 'providers.json'
     if output.exists():
+        if not output.is_dir():
+            raise ValueError('provider output is not a directory')
+        try:
+            manifest_entry = manifest_path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(manifest_entry.st_mode):
+                raise ValueError('existing providers.json is not a regular file')
         expected = {p["artifact"] for p in payloads} | {"providers.json"}
         if any(p.name not in expected for p in output.iterdir()):
             raise ValueError("provider output contains unrelated files")
         for payload in payloads:
             target = output / payload["artifact"]
-            if target.is_symlink() or (target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() != payload["sha256"]):
+            if target.is_symlink() or (target.exists() and (not target.is_file() or
+                    hashlib.sha256(target.read_bytes()).hexdigest() != payload["sha256"])):
                 raise ValueError(f"existing provider differs: {target.name}")
     output.mkdir(parents=True, exist_ok=True)
     for payload in payloads:
@@ -83,7 +97,15 @@ def prepare(pack: Path, repository: str, output: Path) -> dict:
         if not target.exists():
             shutil.copyfile(pack / "mods" / payload["artifact"], target)
     manifest = {"repository": repository, "providers": payloads}
-    (output / "providers.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    fd, temporary = tempfile.mkstemp(prefix='.providers-', suffix='.json', dir=output)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(json.dumps(manifest, indent=2) + '\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, manifest_path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     return manifest
 
 

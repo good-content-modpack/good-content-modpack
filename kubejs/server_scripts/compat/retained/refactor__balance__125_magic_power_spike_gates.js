@@ -14,7 +14,11 @@ function bcMagicReplace(event, filter, oldInputs, gate) {
 }
 
 function bcMagicGateOutputs(event, outputs, oldInputs, gate) {
-    for (var i = 0; i < outputs.length; i++)  bcMagicReplace(event, { output: outputs[i] }, oldInputs, gate)
+    if (!outputs.length) return
+    // KubeJS RecipeFilter parses `or` as a union of ordinary output filters.
+    // Preserve the old input order on every matched recipe, even with two listed outputs.
+    var filter = outputs.length === 1 ? { output: outputs[0] } : { or: outputs.map(function (id) { return { output: id } }) }
+    bcMagicReplace(event, filter, oldInputs, gate)
 }
 
 function bcMagicRemoveOutputs(event, outputs) {

@@ -69,6 +69,21 @@ One fresh dedicated world and one connected full-pack client. The suite checks t
 
 Without explicit paths, `dist/` must contain exactly one matching `client/good-content.zip` and `server/good-content.zip` pair in the same release directory. Supply both explicit paths or neither. None of these tiers accepts `--minutes`. Overworld Tele Soak has a fixed 30-minute Overworld dwell; full Tele Soak has a 30-minute total sweep including arrivals and recovery. The standing approval covers these runs; neither `BC_PACK_EULA_ACCEPTED` nor `BC_PACK_EULA_AUTHORIZATION` is needed. A later user revocation supersedes the approval.
 
+### Manual CI with an exact existing pair
+
+The `Explicit packaged runtime tier` workflow needs an HTTPS release-manifest URL and its independently trusted SHA-256 from the reviewed release record. The manifest must name one release with two distinct artifacts:
+
+```json
+{
+  "schema": "bc.ci_runtime_pair.v1",
+  "release_id": "reviewed-release-id",
+  "client": {"url": "https://example.invalid/client.zip", "sha256": "<client SHA-256>"},
+  "server": {"url": "https://example.invalid/server.zip", "sha256": "<server SHA-256>"}
+}
+```
+
+Use the intended release's exact bytes and replace the digest placeholders. Do not obtain the manifest digest solely from the same untrusted download URL. CI rejects an unverified manifest or pair before starting the lifecycle and retains a URL-free identity receipt with the run evidence. This does not build, publish, or qualify a replacement artifact.
+
 ### Non-acceptance diagnostic replay after a failure
 
 A code or JAR change cannot be hot-patched into a running Java client/server. After a failed run, use a **fresh disposable session** to investigate only the remaining work, without replaying every completed Tele Soak hop:
@@ -358,7 +373,7 @@ The standing full-pack world approval requires no per-run environment tokens. St
 
 ### Independent visual tier (optional, separate invocation)
 
-After a candidate is packaged, a **different identified reviewer** may conduct a fresh owned, real-client, in-world session and submit its capture/review receipts using `./release.main.kts --visual-tier /absolute/path/package-ready.json --visual-review /absolute/path/review.json`. Validation binds the actual package marker, unchanged ZIP hashes, provenance/inventory, candidate/world identity, reviewer independence, in-world screenshots and authentic input log, save and cleanup. A failed or stale review cannot become acceptance; attempted world identities are retained to prevent reuse. Success creates separate `generated/test-evidence/<run-id>/visual/receipt.json` and **never rewrites** `package-ready.json` or `ready.json`. No synthetic mouse evidence or old-world screenshots. The first Smoke-only candidate does **not** run this tier. Historical `--finalize-visual PENDING_JSON --visual-review REVIEW_JSON` is retained solely for previously issued pending receipts; it does not approve a new candidate.
+After a candidate is packaged, a **different identified reviewer** may conduct a fresh owned, real-client, in-world session and submit its capture/review receipts using `./release.main.kts --visual-tier /absolute/path/package-ready.json --visual-review /absolute/path/review.json`. Validation binds the actual package marker, unchanged ZIP hashes, provenance/inventory, candidate/world identity, reviewer independence, in-world screenshots and authentic input log, save and cleanup. A failed or stale review cannot become acceptance; attempted world identities are retained to prevent reuse. Success creates separate `generated/test-evidence/<run-id>/visual/receipt.json` and **never rewrites** `package-ready.json` or `ready.json`. No synthetic mouse evidence or old-world screenshots. The first Smoke-only candidate does **not** run this tier. For candidates intended for visual review, record the actual stable producer principal at packaging with `BC_RELEASE_PRODUCER_ID=human:<id>` or `agent:<id>`. The reviewer records their own authorized stable principal as `reviewer.id`, with the matching `reviewer.kind` and approval reference. Display names or a new session are not evidence of reviewer independence. Missing producer provenance does not block package or Smoke, but does block visual acceptance; do not backfill an identity into immutable receipts. Historical `--finalize-visual PENDING_JSON --visual-review REVIEW_JSON` is retained solely for previously issued pending receipts with qualifying provenance; it does not approve a new candidate.
 
 ## Local regressions
 

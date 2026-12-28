@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -78,6 +79,33 @@ class ProviderBootstrapTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrelated"):
             providers.prepare(self.pack, "consumer", self.output)
         self.assertEqual(marker.read_text(), "owned")
+
+    def test_nonregular_manifest_rejects_before_any_copy(self):
+        self.output.mkdir()
+        manifest = self.output / 'providers.json'
+        outside = self.output.parent / 'outside.txt'
+        outside.write_text('retained outside data')
+        manifest.symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, 'providers.json is not a regular file'):
+            providers.prepare(self.pack, 'consumer', self.output)
+        self.assertEqual(outside.read_text(), 'retained outside data')
+        self.assertEqual(list(self.output.iterdir()), [manifest])
+        manifest.unlink()
+        manifest.mkdir()
+        with self.assertRaisesRegex(ValueError, 'providers.json is not a regular file'):
+            providers.prepare(self.pack, 'consumer', self.output)
+        self.assertEqual(list(self.output.iterdir()), [manifest])
+
+    def test_replacing_regular_manifest_does_not_modify_previous_inode(self):
+        self.output.mkdir()
+        outside = self.output.parent / 'other-name.json'
+        outside.write_text('prior inode contents')
+        manifest = self.output / 'providers.json'
+        os.link(outside, manifest)
+        result = providers.prepare(self.pack, 'consumer', self.output)
+        self.assertEqual(json.loads(manifest.read_text()), result)
+        self.assertEqual(outside.read_text(), 'prior inode contents')
+        self.assertNotEqual(outside.stat().st_ino, manifest.stat().st_ino)
 
     def test_duplicate_and_unknown_repository_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "unknown active repository"):

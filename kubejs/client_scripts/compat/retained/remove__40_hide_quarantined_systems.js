@@ -1,8 +1,23 @@
-var BC_QUARANTINE_POLICY = JsonIO.read('kubejs/config/quarantined_items.json') || { schema: '', items: [] }
-if (BC_QUARANTINE_POLICY.schema !== 'bc.quarantined_items.v1') {
-    console.warn('[KubeJS] Ignoring unsupported quarantine manifest schema: ' + BC_QUARANTINE_POLICY.schema)
-    BC_QUARANTINE_POLICY = { schema: 'bc.quarantined_items.v1', items: [] }
+function bcViewerManifest(path, schema) {
+    try {
+        var root = JSON.parse(String(JsonIO.readString(path)))
+        if (schema && (!root || root.schema !== schema)) throw new Error('unsupported manifest schema')
+        var items = schema ? root.items : root
+        if (!Array.isArray(items) || items.some(function (id) {
+            if (typeof id !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id) || /\s/.test(id)) return true
+            var parts = id.split(':')
+            return parts[0] === '.' || parts[0] === '..' || parts[1].split('/').some(function (part) {
+                return part === '' || part === '.' || part === '..'
+            })
+        })) throw new Error('expected an array of exact item IDs')
+        return items
+    } catch (problem) {
+        console.warn('[KubeJS] Ignoring ' + path + ': ' + problem)
+        return []
+    }
 }
+var BC_QUARANTINE_POLICY = bcViewerManifest('kubejs/config/quarantined_items.json', 'bc.quarantined_items.v1')
+var BC_RETIRED_WORKSHOP = bcViewerManifest('kubejs/config/retired_workshop_items.json')
 
 // The transport stack exposes several implementation, test, creative, legacy,
 // and incomplete surfaces. Keep those out of recipe viewers so every visible
@@ -38,9 +53,9 @@ var BC_HIDDEN_VS_TECHNICAL_ITEMS = [
     'vs_clockwork:wanderlite_nyx_ore'
 ]
 
-var BC_HIDDEN_ITEMS = (BC_QUARANTINE_POLICY.items || [])
+var BC_HIDDEN_ITEMS = BC_QUARANTINE_POLICY
     .concat(BC_HIDDEN_VS_TECHNICAL_ITEMS)
-    .concat(JSON.parse(String(JsonIO.readString('kubejs/config/retired_workshop_items.json'))))
+    .concat(BC_RETIRED_WORKSHOP)
     .concat([
         'pneumaticcraft:chunkloader_upgrade',
         'ae2:debug_chunk_loader',
@@ -60,11 +75,15 @@ var BC_HIDDEN_ITEMS = (BC_QUARANTINE_POLICY.items || [])
     ])
 
 function bcHideRegisteredItems(event) {
+    var failures = []
     BC_HIDDEN_ITEMS.forEach(function (item) {
         try {
             if (Item.exists(item)) event.hide(item)
-        } catch (ignored) {}
+        } catch (problem) {
+            failures.push(item + ': ' + problem)
+        }
     })
+    if (failures.length) console.warn('[KubeJS] Failed to hide quarantined items: ' + failures.join('; '))
 }
 
 var BC_HIDDEN_FLUIDS = [

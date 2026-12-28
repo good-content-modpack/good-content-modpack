@@ -1,18 +1,31 @@
 // Backpack automation that changes body logistics is post-AE2. These are explicit
 // recipes rather than broad input replacement so the gates remain visible in EMI.
 
-function bcBpExists(id) {
-    try { return Item.exists(id) } catch (e) { return false }
-}
-
 function bcBpRecipe(event, output, pattern, key, id) {
-    if (!bcBpExists(output)) return
-    for (var symbol in key) {
-        var ingredient = key[symbol]
-        if (ingredient && ingredient.charAt && ingredient.charAt(0) !== '#' && ingredient.indexOf(':') >= 0 && !bcBpExists(ingredient)) return
+    var required = output
+    try {
+        if (!Item.exists(output)) return // Optional installed surface is genuinely absent.
+        required = 'Create mechanical crafting provider'
+        if (!Platform.isLoaded('create')) throw new Error('missing Create')
+        Object.keys(key).forEach(function (symbol) {
+            required = key[symbol]
+            var available = required.charAt(0) === '#' ? Ingredient.of(required).itemIds.length > 0 : Item.exists(required)
+            if (!available) throw new Error('missing required ingredient')
+        })
+        required = 'Create mechanical crafting serializer'
+        var recipe = event.custom({type:'create:mechanical_crafting', acceptMirrored:false, pattern:pattern,
+            key:global.bcRecipeKey(key), result:{item:output}})
+        if (!recipe || recipe.json === null) throw new Error('registration refused')
+        try { recipe.id(id) }
+        catch (error) { recipe.removed = true; throw error }
+    } catch (error) {
+        // An installed output must never bypass the reviewed AE2 gate merely
+        // because the replacement failed. Preserve other outputs and recipes.
+        event.remove({output:output})
+        console.error('[backpack-gate] ' + id + ': cannot install ' + required + ' (' + error + '); unpriced route disabled')
+        return
     }
-    event.remove({ output: output })
-    global.bcFactoryCrafting(event, id, output, 1, pattern, key, true)
+    event.remove({output:output})
 }
 
 ServerEvents.recipes(function (event) {

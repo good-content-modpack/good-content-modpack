@@ -8,8 +8,23 @@ function bcMobilityExists(id) {
 
 function bcMobilityMechanical(event, output, pattern, key, recipeId) {
     if (!bcMobilityExists(output)) return
-    event.remove({ output: output })
-    global.bcFactoryCrafting(event, recipeId, output, 1, pattern, key, true)
+    var missing = []
+    if (!Platform.isLoaded('create')) missing.push('Create mechanical crafting')
+    Object.keys(key).forEach(function (symbol) {
+        var input = key[symbol]
+        var available = false
+        try {
+            available = input.charAt(0) === '#' ? Ingredient.of(input).itemIds.length > 0 : bcMobilityExists(input)
+        } catch (error) { /* Log the same missing-input diagnostic below. */ }
+        if (!available) missing.push(input)
+    })
+    if (missing.length) {
+        console.warn('[mobility] kept native route for ' + recipeId + '; unavailable inputs: ' + missing.join(', '))
+        return
+    }
+    if (global.bcFactoryCrafting(event, recipeId, output, 1, pattern, key, true)) {
+        event.remove({ output: output })
+    }
 }
 
 ServerEvents.recipes(function (event) {

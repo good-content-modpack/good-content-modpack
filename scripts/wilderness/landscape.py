@@ -28,10 +28,18 @@ def saved_barrel(server, row):
         if f.read(1) != b'\x02':
             raise ValueError('expected inline zlib chunk')
         chunk = NbtReader(zlib.decompress(f.read(length-1))).root()
-    box, = [b for b in chunk['block_entities'] if (b['x'],b['y'],b['z']) == (x,y,z)]
-    if chunk['Status']!='minecraft:full' or box.get('LootTable') != LOOT[row[1].removeprefix(PREFIX)]:
-        raise ValueError(f'unexpected saved cache: {row}')
-    return box['id']
+    return verify_saved_barrel(chunk, row, (x, y, z))
+
+
+def verify_saved_barrel(chunk, row, position):
+    observed = row[6].partition('[')[0]
+    boxes = [box for box in chunk['block_entities'] if (box['x'], box['y'], box['z']) == position]
+    ids = [box.get('id') for box in boxes]
+    if observed != 'Block{minecraft:barrel}' or ids != ['minecraft:barrel']:
+        raise ValueError(f'expected ordinary vanilla barrel at {position}: block={observed}, saved block entities={ids}')
+    if chunk['Status'] != 'minecraft:full' or boxes[0].get('LootTable') != LOOT[row[1].removeprefix(PREFIX)]:
+        raise ValueError(f'unexpected saved cache at {position}: {row}')
+    return ids[0]
 
 
 def verify_registry(rows, land, output):

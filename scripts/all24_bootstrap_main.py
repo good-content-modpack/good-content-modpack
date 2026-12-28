@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -52,13 +53,9 @@ need, safe, sha, publish, write_json = parent.need, parent.safe, parent.sha, par
 
 
 def inventory(root):
-    result = {}
-    for path in sorted(root.rglob('*')):
-        safe(path)
-        need(path.is_dir() or (path.is_file() and path.stat().st_nlink == 1), 'Nonregular/hardlinked runtime entry')
-        if path.is_file():
-            result[path.relative_to(root).as_posix()] = {'sha256': sha(path), 'bytes': path.stat().st_size}
-    return result
+    root = safe(root)
+    return {path.relative_to(root).as_posix(): {'sha256': sha(path), 'bytes': info.st_size}
+            for path, info in parent.runtime_entries(root) if stat.S_ISREG(info.st_mode)}
 
 
 def expected_bytes():
@@ -75,27 +72,52 @@ def run_owned(command, cwd, log_path, deadline):
     need(remaining > 0, 'Public helper deadline exhausted')
     process = subprocess.Popen([str(part) for part in command], cwd=cwd, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        try:
-            output, _ = process.communicate(timeout=remaining)
-        except subprocess.TimeoutExpired as error:
-            try: os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError: pass
-            try: output, _ = process.communicate(timeout=3)
-            except subprocess.TimeoutExpired:
-                try: os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError: pass
-                try: output, _ = process.communicate(timeout=3)
-                except subprocess.TimeoutExpired as final:
-                    process.stdout.close()
-                    process.wait(timeout=2)
-                    output = final.output or error.output or b''
-            publish(log_path.with_name(log_path.stem + '-timeout.log'), output or error.output or b'')
-            raise
-    except BaseException:
-        try: os.killpg(process.pid, signal.SIGKILL)
+    def signal_owned(sig):
+        try: os.killpg(process.pid, sig)
         except ProcessLookupError: pass
-        if process.poll() is None: process.wait(timeout=3)
+
+    def attempt(notes, label, operation):
+        try: operation()
+        except Exception as problem: notes.append(f'{label}: {problem!r}')
+
+    def reap(notes):
+        attempt(notes, 'SIGKILL owned group', lambda: signal_owned(signal.SIGKILL))
+        attempt(notes, 'close helper output', process.stdout.close)
+        attempt(notes, 'wait for helper leader', lambda: process.wait(timeout=2))
+
+    try:
+        output, _ = process.communicate(timeout=remaining)
+    except subprocess.TimeoutExpired as primary:
+        output = primary.output or b''
+        notes = []
+        try:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                attempt(notes, sig.name + ' owned group', lambda: signal_owned(sig))
+                try:
+                    drained, _ = process.communicate(timeout=3)
+                    output = drained or output
+                    break
+                except subprocess.TimeoutExpired as later:
+                    # Capture the latest bytes before pipe close or any reaping that can also fail.
+                    output = later.output or output
+                    notes.append(f'output pipe still open after {sig.name}')
+                except Exception as drain_error:
+                    notes.append(f'drain after {sig.name}: {drain_error!r}')
+                    break
+        finally:
+            reap(notes)
+            limited = output[-1_048_576:]
+            if len(output) > len(limited): notes.append(f'timeout output capped to last {len(limited)} bytes')
+            attempt(notes, 'publish timeout output', lambda: publish(log_path.with_name(log_path.stem + '-timeout.log'), limited))
+            if notes:
+                attempt(notes, 'publish timeout cleanup notes', lambda: publish(
+                    log_path.with_name(log_path.stem + '-timeout-cleanup.log'), ('\n'.join(notes) + '\n').encode()))
+                for note in notes: primary.add_note(note)
+        raise
+    except BaseException as primary:
+        notes = []
+        reap(notes)
+        for note in notes: primary.add_note(note)
         raise
     try:
         os.killpg(process.pid, 0)
@@ -109,41 +131,53 @@ def run_owned(command, cwd, log_path, deadline):
     return output.decode('utf-8', errors='strict')
 
 
-def validate(runtime, materialization_sha256, receipt_sha256):
-    runtime = safe(runtime)
-    receipt_path = runtime / RECEIPT
-    need(sha(receipt_path) == receipt_sha256, 'Explicit source bootstrap receipt hash changed')
-    result = json.loads(receipt_path.read_bytes(), object_pairs_hook=parent.pairs)
+def validate_proposal(runtime, materialization_sha256, result):
     need(result.get('schema') == 'world_axiom_all24_source_bootstrap_v1'
          and result.get('status') == 'BOOTSTRAPPED_SYNTHETIC_PARENT_NOT_NATIVE_ACCEPTANCE'
          and result.get('runtime') == str(runtime) and result.get('materialization_sha256') == materialization_sha256
          and result.get('bootstrap_helper_sha256') == sha(Path(__file__))
          and result.get('preflight_helper_sha256') == sha(Path(parent.__file__))
-         and result.get('actual_resets_performed') == 0 and result.get('world_created') is False
+         and result.get('initialization') == 'SYNTHETIC_PARENT23_NOT_23_REAL_RESETS'
+         and type(result.get('generation')) is int and result['generation'] == 23
+         and type(result.get('total_prestiges')) is int and result['total_prestiges'] == 23
+         and type(result.get('actual_resets_performed')) is int and result['actual_resets_performed'] == 0
+         and result.get('world_created') is False and result.get('public_readback') is True
          and result.get('reset_requested') is False and result.get('native_acceptance') is False,
          'Invalid synthetic source bootstrap receipt')
     before = result['before_files']
-    material = json.loads((runtime / 'runtime-inputs-v1.json').read_bytes(), object_pairs_hook=parent.pairs)
+    raw_material = safe(runtime / 'runtime-inputs-v1.json').read_bytes()
+    need(hashlib.sha256(raw_material).hexdigest() == materialization_sha256, 'Bootstrap materialization receipt bytes changed')
+    material = json.loads(raw_material, object_pairs_hook=parent.pairs)
     expected = {name: {'sha256': row['sha256'], 'bytes': row['bytes']}
                 for name, row in material['final_files'].items()}
-    expected['runtime-inputs-v1.json'] = {'sha256': materialization_sha256,
-                                         'bytes': (runtime / 'runtime-inputs-v1.json').stat().st_size}
+    owners = [row for row in material['overrides'] if row.get('repository') == 'lineage-world-succession-and-inheritance']
+    need(len(owners) == 1 and owners[0].get('path') in expected and
+         result.get('production_jar_sha256') == expected[owners[0]['path']]['sha256'], 'Wrong production JAR proof in bootstrap')
+    expected['runtime-inputs-v1.json'] = {'sha256': materialization_sha256, 'bytes': len(raw_material)}
     need(before == expected, 'Materialized main Build22 inputs changed before bootstrap')
     actual = inventory(runtime)
     actual.pop(RECEIPT, None)
     need(actual == result['final_files'] and all(actual.get(name) == row for name, row in before.items()),
          'Unexpected source bootstrap file/hash closure')
     allowed = {'.lineage/lineage-v5.tsv', '.lineage/perks-v2.tsv'}
-    need(set(actual) - set(before) == allowed | {name for name in actual if name.startswith(INIT + '/')},
-         'Source bootstrap may add only public parent contracts and own evidence')
+    added = set(actual) - set(before)
+    need(added == allowed | {name for name in actual if name.startswith(INIT + '/')} and
+         result.get('added_files') == sorted(added), 'Unexpected source bootstrap inventory delta claim')
     lineage, neutral = expected_bytes()
     need((runtime / '.lineage/lineage-v5.tsv').read_bytes() == lineage
          and (runtime / '.lineage/perks-v2.tsv').read_bytes() == neutral,
          'Published public contracts differ from source neutral parent23')
     need(not any((runtime / path).exists() for path in ('world', 'logs', '.lineage/control',
-              'kubejs/config/world_axioms_runtime.json', 'axiom-native-results')),
+              'kubejs/config/world_axioms_runtime.json', 'axiom-native-results', INIT + '/failed-retained.json')),
          'Pre-source world, control, projection and native results must not exist')
     return result
+
+
+def validate(runtime, materialization_sha256, receipt_sha256):
+    runtime = safe(runtime)
+    raw = safe(runtime / RECEIPT).read_bytes()
+    need(hashlib.sha256(raw).hexdigest() == receipt_sha256, 'Explicit source bootstrap receipt hash changed')
+    return validate_proposal(runtime, materialization_sha256, json.loads(raw, object_pairs_hook=parent.pairs))
 
 
 def bootstrap(runtime, materialization_sha256, *, allow_synthetic_source=False):
@@ -204,8 +238,8 @@ def bootstrap(runtime, materialization_sha256, *, allow_synthetic_source=False):
         result = {**intent, 'status': 'BOOTSTRAPPED_SYNTHETIC_PARENT_NOT_NATIVE_ACCEPTANCE',
                   'completed_utc': datetime.now(timezone.utc).isoformat(), 'public_readback': True,
                   'final_files': after, 'added_files': sorted(set(after) - set(before))}
+        validate_proposal(runtime, materialization_sha256, result)
         write_json(runtime / RECEIPT, result)
-        validate(runtime, materialization_sha256, sha(runtime / RECEIPT))
         return result
     except BaseException as error:
         write_json(evidence / 'failed-retained.json', {**intent, 'status': 'FAILED_RETAINED_DO_NOT_REUSE',

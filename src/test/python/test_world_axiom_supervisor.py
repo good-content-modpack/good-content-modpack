@@ -1,4 +1,5 @@
 """Pure full-wrapper regressions: real shell + projector, fake Forge/archive processes. NOT native acceptance."""
+from contextvars import ContextVar
 import hashlib
 import importlib.util
 import json
@@ -18,11 +19,36 @@ AXIOMS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(AXIOMS)
 TEMP = Path('/home/dev/.tmp')
 TEMP.mkdir(exist_ok=True)
+# Every fixture in a test is nested below a root owned by that TestCase.
+FIXTURE_WORKSPACE = ContextVar('world_axiom_supervisor_fixture_workspace')
+
+
+def run_isolated_fixture(command, *, env, cwd, output, timeout=120):
+    """Stop only this disposable process group, including children of an exited supervisor."""
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, text=True, stdout=output, stderr=output,
+                               env=env, cwd=cwd, start_new_session=True)
+    try:
+        deadline = time.monotonic() + timeout
+        # Observe exit without reaping; the leader PID still reserves the
+        # group identity while cleanup signals any abandoned mock children.
+        while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            time.sleep(min(0.02, remaining))
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        finally:
+            process.wait(timeout=5)
+    return subprocess.CompletedProcess(command, process.returncode)
 
 
 class SupervisorFixture:
     def __init__(self, mode='success', laws=True, deep=False):
-        self.root = Path(tempfile.mkdtemp(prefix='world-axiom-supervisor-', dir=TEMP))
+        self.root = Path(tempfile.mkdtemp(prefix='fixture-', dir=FIXTURE_WORKSPACE.get()))
         self.mode = mode
         self.control = self.root / '.lineage/control'
         self.control.mkdir(parents=True)
@@ -149,8 +175,7 @@ while request.exists() and not (control/'shutdown-request-v5.tsv').exists(): tim
     def run(self, interrupt=None, *, cwd=None, **env):
         invocation = self.root / ('invocation-' + str(len(list(self.root.glob('invocation-*.log')))) + '.log')
         with invocation.open('w') as output:
-            result = subprocess.run(self.command, input='', text=True, stdout=output, stderr=output,
-                                    env=self.environment(interrupt, **env), cwd=cwd, timeout=120)
+            result = run_isolated_fixture(self.command, env=self.environment(interrupt, **env), cwd=cwd, output=output)
         result.stdout = ''
         result.stderr = invocation.read_text()
         with (self.root / 'test-invocations.log').open('a') as log:
@@ -166,6 +191,11 @@ while request.exists() and not (control/'shutdown-request-v5.tsv').exists(): tim
 
 
 class WorldAxiomSupervisorTests(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory(prefix='world-axiom-supervisor-', dir=TEMP))
+        token = FIXTURE_WORKSPACE.set(root)
+        self.addCleanup(FIXTURE_WORKSPACE.reset, token)
+
     def test_corrupt_archive_never_displaces_an_occupied_canonical_path(self):
         for phase, occupant in (('world-staged', 'directory'), ('world-staged', 'dangling-link'),
                                 ('attempt-8-running', 'inhabited-successor')):
@@ -281,7 +311,7 @@ class WorldAxiomSupervisorTests(unittest.TestCase):
         sync.write_text('''#!/usr/bin/env python3
 import os,pathlib,sys,time
 root=pathlib.Path(__file__).resolve().parents[1]
-if sys.argv[-1].endswith('/active-successor-process-v2.tsv.partial'):
+if pathlib.Path(sys.argv[-1]).name.startswith('active-successor-process-v2.tsv.partial.'):
  (root/'publication-paused').touch()
  deadline=time.monotonic()+20
  while not (root/'publication-resume').exists():
@@ -348,7 +378,7 @@ with (root/'.lineage/supervisor.lock').open('rb') as lock:
         sync = bin_dir / 'sync'
         sync.write_text('''#!/usr/bin/env bash
 for arg; do
-  if [[ "$arg" == */active-successor-process-v2.tsv.partial ]]; then exit 92; fi
+  if [[ "$arg" == */active-successor-process-v2.tsv.partial.* ]]; then exit 92; fi
 done
 exec "$FIXTURE_REAL_SYNC" "$@"
 ''')
@@ -545,6 +575,30 @@ time.sleep(20)
         self.assertIn('pending reset has no durable clean source Forge exit', result.stderr)
         self.assertFalse(fixture.tx.exists())
         self.assertEqual(original_reset, reset.read_bytes())
+        self.assertEqual(b'MOCK OLD LEVEL DATA', (fixture.root / 'world/level.dat').read_bytes())
+
+    def test_initial_phase_failure_leaves_source_untouched_and_allows_retry(self):
+        fixture = SupervisorFixture()
+        self.addCleanup(shutil.rmtree, fixture.root)
+        bin_dir = fixture.root / 'bin'
+        bin_dir.mkdir()
+        sync = bin_dir / 'sync'
+        sync.write_text('''#!/usr/bin/env bash
+for arg; do
+  if [[ "$arg" == */.init-*/phase-v2.tsv.partial.* ]]; then exit 92; fi
+done
+exec "$FIXTURE_REAL_SYNC" "$@"
+''')
+        sync.chmod(0o755)
+        failed = fixture.run(PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}', FIXTURE_REAL_SYNC=shutil.which('sync'))
+        self.assertEqual(1, failed.returncode, failed.stderr)
+        self.assertIn('could not durably publish transaction phase: request-recorded', failed.stderr)
+        self.assertFalse(fixture.tx.exists())
+        self.assertEqual(b'MOCK OLD LEVEL DATA', (fixture.root / 'world/level.dat').read_bytes())
+        self.assertFalse((fixture.root / 'boots.jsonl').exists())
+        retry = fixture.run('request-recorded')
+        self.assertEqual(86, retry.returncode, retry.stderr)
+        self.assertIn('request-recorded', (fixture.tx / 'phase-v2.tsv').read_text())
         self.assertEqual(b'MOCK OLD LEVEL DATA', (fixture.root / 'world/level.dat').read_bytes())
 
     def test_observed_clean_source_exit_authorizes_only_the_exact_reset(self):

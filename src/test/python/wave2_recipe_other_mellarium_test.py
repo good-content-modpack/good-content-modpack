@@ -1,18 +1,22 @@
 """Isolated source-unit parity checks against pinned ComplicatedBees recipe bytes; no loader/world."""
 import json
+import sys
 import unittest
 import zipfile
 from pathlib import Path
 
 PACK = Path(__file__).resolve().parents[3]
-JAR = Path.home() / ".cache/bc/packwiz-downloads/mods/complicated_bees-1.20.1-3.4.6.jar"
+sys.path.insert(0, str(PACK / 'scripts'))
+from prepare_dev_inputs import artifact_cache, cached_pin, source_pin
+
 ROOT = PACK / "kubejs/data/complicated_bees/recipes"
 MOD_LOADED = {"type": "forge:mod_loaded", "modid": "machine_parts"}
 MOD_ABSENT = {"type": "forge:not", "value": MOD_LOADED}
 
 
-def native(name):
-    with zipfile.ZipFile(JAR) as archive:
+def native(name, pack=PACK):
+    domain, pin = source_pin(pack, 'mellarium')
+    with zipfile.ZipFile(cached_pin(pin, artifact_cache() / domain)) as archive:
         return json.loads(archive.read(f"data/complicated_bees/recipes/{name}.json"))
 
 

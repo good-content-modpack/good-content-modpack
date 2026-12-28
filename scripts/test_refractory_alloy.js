@@ -79,4 +79,20 @@ for (const lateFailure of ['original', 'queued', 'catalogue']) {
     assert(!invalid.removed)
     assert.deepEqual(writes, [], 'preflight failure must not install replacements or recovery recipes')
 }
+{
+    const condition = {type:'forge:item_exists', item:old}
+    const source = {type:'forge:conditional', recipes:[{conditions:[condition], recipe:{type:'minecraft:crafting_shapeless',
+        ingredients:[{type:'forge:nbt', item:old, nbt:{otherItem:old}}], result:{item:'test:device',nbt:{otherItem:old}}}}]}
+    const mixed = row('test:metadata_admission',source)
+    const metadata = row('test:metadata_only', {type:'minecraft:smelting',conditions:[condition],ingredient:{item:'test:stone'},result:'test:glass'})
+    const outputs = new Map()
+    run('server_scripts/progression/refractory_alloy.js', {ServerEvents:{tags(){}, recipes: fn=>fn({
+        forEachRecipe(_,visit){[mixed,metadata].forEach(visit)},addedRecipes:[],custom:data=>({id:id=>outputs.set(id,data)})
+    })}})
+    const actual = JSON.parse(JSON.stringify(outputs.get(mixed.getId())))
+    assert(mixed.removed && !metadata.removed && !outputs.has(metadata.getId()))
+    assert.deepEqual(actual.recipes[0].conditions,[condition])
+    assert.deepEqual(actual.recipes[0].recipe.ingredients,[{type:'forge:nbt',item:alloy,nbt:{otherItem:old}}])
+    assert.deepEqual(actual.recipes[0].recipe.result,source.recipes[0].recipe.result)
+}
 console.log('PASS refractory recipe registration, full-plan validation, scrap and', fluids.size, 'lining melts')

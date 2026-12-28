@@ -22,8 +22,19 @@ var BC_TACZ_AUTO = ('tacz:ak47 tacz:aug tacz:cz75 tacz:fn_evolys tacz:g36k tacz:
 var BC_TACZ_BURST = ['tacz:b93r', 'tacz:db_short', 'tacz:m16a4']
 
 function bcTaczOutput(spec) {
-    if (spec.type === 'custom') return spec.item
-    var count = spec.count || 1
+    var resource = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/
+    if (!spec || typeof spec !== 'object') throw new Error('Missing TaCZ result')
+    if (spec.type === 'custom') {
+        if (!spec.item || typeof spec.item.item !== 'string' || !resource.test(spec.item.item) ||
+            (spec.item.count !== undefined && (!Number.isInteger(spec.item.count) || spec.item.count <= 0))) {
+            throw new Error('Invalid custom TaCZ result')
+        }
+        return spec.item
+    }
+    var count = spec.count === undefined ? 1 : spec.count
+    if (typeof spec.id !== 'string' || !resource.test(spec.id) || !Number.isInteger(count) || count <= 0) {
+        throw new Error('Invalid TaCZ result identity or count')
+    }
     if (spec.type === 'ammo') return { item: 'tacz:ammo', count: count, nbt: { AmmoId: spec.id } }
     if (spec.type === 'attachment') return { item: 'tacz:attachment', count: count, nbt: { AttachmentId: spec.id } }
     if (spec.type !== 'gun') throw new Error('Unknown TaCZ result type ' + spec.type)
@@ -42,31 +53,59 @@ function bcTaczOutput(spec) {
     return { item: 'tacz:modern_kinetic_gun', count: count, nbt: nbt }
 }
 
-function bcTaczStage(source, result) {
+function bcTaczStage(source, variantId) {
     if (source.indexOf('tacz_turrets:') === 0) return 'kubejs:ae_logic_package'
-    if (result.id.indexOf('applied_armorer:') === 0) return 'kubejs:ae_logic_package'
-    if (result.id.indexOf('immersive_armorer:') === 0) return 'kubejs:electrical_instrumentation_module'
-    if (result.id.indexOf('create_armorer:') === 0) return 'kubejs:brass_utility_assembly'
+    if (variantId.indexOf('applied_armorer:') === 0) return 'kubejs:ae_logic_package'
+    if (variantId.indexOf('immersive_armorer:') === 0) return 'kubejs:electrical_instrumentation_module'
+    if (variantId.indexOf('create_armorer:') === 0) return 'kubejs:brass_utility_assembly'
     return 'create:brass_casing'
 }
 
-function bcTaczOrder(source, phase) {
+function bcTaczCanonical(value) {
+    if (Array.isArray(value)) return '[' + value.map(bcTaczCanonical).join(',') + ']'
+    if (value !== null && typeof value === 'object') return '{' + Object.keys(value).sort().map(function (key) {
+        return JSON.stringify(key) + ':' + bcTaczCanonical(value[key])
+    }).join(',') + '}'
+    return JSON.stringify(value)
+}
+
+function bcTaczStackLimit(input, source) {
+    var members = input.tag ? Ingredient.of('#' + input.tag).itemIds : [input.item]
+    if (members.length === 0) throw new Error('No admitted TaCZ material in ' + source + ': ' + input.tag)
+    var cap = 64
+    for (var i = 0; i < members.length; i++) {
+        var id = String(members[i])
+        if (!Item.exists(id)) throw new Error('Missing TaCZ material in ' + source + ': ' + id)
+        var max = Number(Item.of(id).getMaxStackSize())
+        if (!Number.isInteger(max) || max <= 0) throw new Error('Invalid TaCZ material stack size in ' + source + ': ' + id)
+        cap = Math.min(cap, max)
+    }
+    return cap
+}
+
+function bcTaczOrder(source, phase, bill) {
     var name = source.split('/').pop().split(':').pop().replace(/_/g, ' ')
     return { item: 'minecraft:paper', nbt: {
-        TaCZWorkOrder: source, TaCZWorkPhase: phase,
+        TaCZWorkOrder: source, TaCZWorkPhase: phase, TaCZWorkBill: bill,
         display: { Name: JSON.stringify({ text: 'TaCZ work order: ' + name + (phase ? ' (stage ' + (phase + 1) + ')' : ''), italic: false }) }
     } }
 }
 
-function bcTaczPressureRecipes(source, spec, materials, gate, conditions) {
+function bcTaczPressureRecipes(source, spec, materials, gate, conditions, forgeConditions) {
     var pressure = gate === 'kubejs:ae_logic_package' ? 4 : (gate === 'kubejs:electrical_instrumentation_module' ? 3.5 : 1.5)
-    var totals = {}, phases = [[]]
+    var totals = Object.create(null), phases = [[]], normalizedBill = []
+    if (!Array.isArray(materials) || !materials.length || materials.some(function (entry) {
+        if (!entry || !entry.item || typeof entry.item !== 'object') return true
+        var hasItem = entry.item.item !== undefined, hasTag = entry.item.tag !== undefined
+        var selector = hasItem ? entry.item.item : entry.item.tag
+        return hasItem === hasTag || typeof selector !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(selector)
+    })) throw new Error('Invalid TaCZ material bill: ' + source)
     if (!materials.some(function (entry) { return entry.item.item === gate })) {
         materials = [{ item: { item: gate }, count: 1 }].concat(materials)
     }
     materials.forEach(function (entry) {
         var count = entry.count === undefined ? 1 : entry.count
-        if (!(count > 0 && count % 1 === 0 && count <= 576)) throw new Error('Invalid TaCZ count in ' + source)
+        if (!Number.isInteger(count) || count <= 0 || count > 576) throw new Error('Invalid TaCZ count in ' + source)
         var material = entry.item.tag || entry.item.item
         var replacement = BC_TACZ_SHEETS[material]
         // Avoid the native compressed-stone recipe and keep raw stencil stock
@@ -77,13 +116,17 @@ function bcTaczPressureRecipes(source, spec, materials, gate, conditions) {
         }
         if (material === 'minecraft:paper') replacement = 'minecraft:string'
         var input = replacement ? { item: replacement } : entry.item
-        var key = JSON.stringify(input)
+        var key = bcTaczCanonical(input)
         if (!totals[key]) totals[key] = { item: input, count: 0 }
         totals[key].count += count
+        if (!Number.isSafeInteger(totals[key].count) || totals[key].count > 1152) throw new Error('Oversize TaCZ material in ' + source)
     })
     Object.keys(totals).forEach(function (key) {
         var remaining = totals[key].count, input = totals[key].item
-        if (input.type || input.item === 'minecraft:lava_bucket') {
+        var singlePayment = !!input.type || input.item === 'minecraft:lava_bucket'
+        var cap = singlePayment ? 1 : bcTaczStackLimit(input, source)
+        normalizedBill.push([input, remaining, cap, singlePayment])
+        if (singlePayment) {
             // Partial-NBT ingredients and filled buckets must be paid one per
             // slot. A loaded bucket cannot satisfy a two-item stacked input.
             while (remaining--) phases[0].push(input)
@@ -93,7 +136,7 @@ function bcTaczPressureRecipes(source, spec, materials, gate, conditions) {
         // oversize bills, each paid stack leaves the next stage's work order.
         for (var part = 0; remaining > 0; part++) {
             if (!phases[part]) phases[part] = []
-            var qty = Math.min(remaining, 64)
+            var qty = Math.min(remaining, cap)
             var stacked = { type: 'pneumaticcraft:stacked_item', count: qty }
             if (input.tag) stacked.tag = input.tag
             else stacked.item = input.item
@@ -101,15 +144,22 @@ function bcTaczPressureRecipes(source, spec, materials, gate, conditions) {
             remaining -= qty
         }
     })
-    return phases.map(function (inputs, phase) {
-        var order = bcTaczOrder(source, phase)
-        inputs.unshift({ type: 'forge:partial_nbt', item: order.item,
-            nbt: { TaCZWorkOrder: order.nbt.TaCZWorkOrder, TaCZWorkPhase: phase } })
-        var next = phase + 1 < phases.length ? bcTaczOrder(source, phase + 1) : spec
+    // Keep an exact canonical string rather than a lossy hash or only the phase number.
+    // Distinct selector order is retained because the chamber may resolve overlaps in that order.
+    var bill = 'v1:' + bcTaczCanonical([gate, pressure, normalizedBill, spec, conditions || null, forgeConditions || null])
+    if (bill.length > 12000) throw new Error('TaCZ normalized bill exceeds work-order NBT limit: ' + source)
+    var recipes = phases.map(function (inputs, phase) {
+        // An unversioned phase-zero order is just unpaid paper; it cannot skip any costs.
+        var match = { TaCZWorkOrder: source, TaCZWorkPhase: phase }
+        if (phase !== 0) match.TaCZWorkBill = bill
+        inputs.unshift({ type: 'forge:partial_nbt', item: 'minecraft:paper', nbt: match })
+        var next = phase + 1 < phases.length ? bcTaczOrder(source, phase + 1, bill) : spec
         var recipe = { type: 'pneumaticcraft:pressure_chamber', pressure: pressure, inputs: inputs, results: [next] }
         if (conditions) recipe.conditions = conditions
+        if (forgeConditions) recipe['forge:conditions'] = forgeConditions
         return recipe
     })
+    return { recipes: recipes, bill: bill }
 }
 
 function bcTaczSimplePressure(event, id, pressure, materials, result) {
@@ -147,18 +197,8 @@ function bcTaczCostOverrides() {
     }
 }
 
-ServerEvents.recipes(function (event) {
-    if (!Platform.isLoaded('tacz')) return
-    var original = {}, overrides = bcTaczCostOverrides(), orderCount = 0, pressureCount = 0
-    var manual = { type: 'tacz:gun_smith_table_crafting', not: { id: 'tacz:misc/blood_strike_1' } }
-    event.forEachRecipe(manual, function (recipe) {
-        original[recipe.getId()] = JSON.parse('' + recipe.json)
-    })
-    // Retire the unpowered production route even if a future recipe cannot be
-    // translated. The sole exception is a cosmetic painting, not equipment.
-    event.remove(manual)
-    if (!Platform.isLoaded('pneumaticcraft')) throw new Error('[tacz-pressure] missing PneumaticCraft')
-
+function bcTaczPlan(event, original) {
+    var overrides = bcTaczCostOverrides(), orderCount = 0, pressureCount = 0
     var additions = {
         'applied_armorer:attachments/muzzle_commander': 'attachment',
         'create_armorer:attachments/muzzle_refit_ap_grenade': 'attachment',
@@ -182,9 +222,11 @@ ServerEvents.recipes(function (event) {
         }
         try {
             var path = id.replace(':', '/')
-            var gate = bcTaczStage(id, data.result)
-            var recipes = bcTaczPressureRecipes(id, bcTaczOutput(data.result), data.materials, gate, data.conditions)
-            recipes.forEach(function (recipe, i) {
+            var output = bcTaczOutput(data.result)
+            var variantId = data.result.type === 'custom' ? output.item : data.result.id
+            var gate = bcTaczStage(id, variantId)
+            var work = bcTaczPressureRecipes(id, output, data.materials, gate, data.conditions, data['forge:conditions'])
+            work.recipes.forEach(function (recipe, i) {
                 event.custom(recipe).id('kubejs:tacz/pressure/' + path + (i ? '/stage_' + (i + 1) : ''))
                 pressureCount++
             })
@@ -192,15 +234,15 @@ ServerEvents.recipes(function (event) {
             // original Armorer filters exclude their own namespace elsewhere.
             var orderRecipe = { type: 'tacz:gun_smith_table_crafting',
                 materials: [{ item: { item: 'minecraft:paper' }, count: 1 }],
-                result: { type: 'custom', group: 'tacz:misc', item: bcTaczOrder(id, 0) } }
+                result: { type: 'custom', group: 'tacz:misc', item: bcTaczOrder(id, 0, work.bill) } }
             if (data.conditions) orderRecipe.conditions = data.conditions
+            if (data['forge:conditions']) orderRecipe['forge:conditions'] = data['forge:conditions']
             event.custom(orderRecipe).id('kubejs:tacz/orders/' + path)
             orderCount++
-        } catch (err) {
-            console.error('[tacz-pressure] ' + id + ': ' + err)
+        } catch (error) {
+            throw new Error(id + ': ' + error)
         }
     })
-    console.info('[tacz-pressure] installed ' + orderCount + ' paper orders and ' + pressureCount + ' chamber steps')
 
     // Build these directly in the chamber so a work order cannot be required
     // to bootstrap the gunsmith table. Preserve the exact BlockId variants.
@@ -227,4 +269,56 @@ ServerEvents.recipes(function (event) {
         bcTaczSimplePressure(event, 'kubejs:tacz/pressure/tacz/' + id, 1.5,
             [metal, ['#minecraft:planks', 7]], { item: 'tacz:ammo_box', nbt: { Level: level } })
     })
+    return {orders:orderCount,steps:pressureCount}
+}
+
+ServerEvents.recipes(function (event) {
+    if (!Platform.isLoaded('tacz')) return
+    var manual = { type:'tacz:gun_smith_table_crafting', not:{id:'tacz:misc/blood_strike_1'} }
+    var original = Object.create(null), queuedManual = [], staged = [], plan = new Map(), removals = []
+    var queued = event.addedRecipes || []
+    // Capture exact prior queued unpowered entries before adding our own work
+    // orders; filter-based KubeJS removal only enumerates native recipes.
+    queued.forEach(function (recipe) {
+        if (recipe.removed || String(recipe.getId()) === 'tacz:misc/blood_strike_1') return
+        if (typeof recipe.getType === 'function' && String(recipe.getType()) === manual.type) queuedManual.push(recipe)
+    })
+    function retireUnpowered() {
+        event.remove(manual)
+        queuedManual.forEach(function (recipe) { recipe.removed = true })
+    }
+    try {
+        if (!Platform.isLoaded('pneumaticcraft')) throw new Error('missing PneumaticCraft')
+        function collect(recipe) {
+            if (recipe.removed) return
+            var id = String(recipe.getId())
+            recipe.serialize()
+            try {
+                var data = JSON.parse(String(recipe.json))
+                if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('expected a recipe object')
+                original[id] = data
+            } catch (error) { throw new Error('unreadable original ' + id + ': ' + error) }
+        }
+        event.forEachRecipe(manual,collect)
+        queuedManual.forEach(collect)
+        var counts = bcTaczPlan({remove:function (filter) { removals.push(filter) },
+            custom:function (recipe) { return {id:function (id) {
+                if (plan.has(id)) throw new Error('duplicate powered recipe ' + id)
+                plan.set(id,recipe)
+            }} }
+        },original)
+        plan.forEach(function (data,id) {
+            var recipe = event.custom(data)
+            if (!recipe || recipe.json === null) throw new Error('serializer rejected ' + id)
+            staged.push(recipe)
+            recipe.id(id)
+        })
+        retireUnpowered()
+        removals.forEach(function (filter) { event.remove(filter) })
+        console.info('[tacz-pressure] installed ' + counts.orders + ' paper orders and ' + counts.steps + ' chamber steps')
+    } catch (error) {
+        staged.forEach(function (recipe) { recipe.removed = true })
+        retireUnpowered()
+        throw new Error('[tacz-pressure] incomplete installed equipment chain; disabled unpowered production: ' + error)
+    }
 })

@@ -9,21 +9,13 @@
     "deep_active_target_per_player": 36,
     "packet_interval_ticks": 80,
     "maximize_directions": true,
-    "warning_sounds": ["minecraft:entity.enderman.ambient", "endermanoverhaul:cave_enderman_ambient"]
+    "warning_sounds": ["minecraft:entity.enderman.ambient"]
   },
   "raw_rock_tag": "depth_scaled_cave_encounters:geology/mineral_rifts",
   "director": [
     {
       "entity": "born_in_chaos_v1:nightmare_stalker", "role": "boss", "minimum_depth": 0.5,
       "cost": 12, "maximum_per_packet": 1, "maximum_per_encounter": 1
-    },
-    {
-      "entity": "endermanoverhaul:cave_enderman",
-      "role": "line",
-      "minimum_depth": 0.35,
-      "cost": 3,
-      "maximum_per_packet": 2,
-      "maximum_per_encounter": 5
     },
     {
       "entity": "minecraft:endermite",
@@ -40,22 +32,6 @@
       "cost": 3,
       "maximum_per_packet": 2,
       "maximum_per_encounter": 5
-    },
-    {
-      "entity": "endermanoverhaul:end_enderman",
-      "role": "line",
-      "minimum_depth": 0.55,
-      "cost": 4,
-      "maximum_per_packet": 1,
-      "maximum_per_encounter": 4
-    },
-    {
-      "entity": "endermanoverhaul:end_islands_enderman",
-      "role": "heavy",
-      "minimum_depth": 0.75,
-      "cost": 7,
-      "maximum_per_packet": 1,
-      "maximum_per_encounter": 2
     },
     {
       "entity": "tconstruct:ender_slime",

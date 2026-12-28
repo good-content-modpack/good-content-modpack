@@ -130,9 +130,12 @@ def derive(path):
             r = by_id[id]; o = r['outputs'][0]; shapes.add(o['id']); outputs.add(o['id']); value = 0
             for i in r['inputs']:
                 group = members(i); shapes.update(group)
-                assert all(stock[x] == stock[group[0]] for x in group), id
+                if not group or any(stock[x] != stock[group[0]] for x in group):
+                    raise ValueError(f'Mixed stock alternatives in {id}: {i["id"]}')
                 value += stock[group[0]][1]*i.get('count',1)
-            assert value == stock[o['id']][1]*o.get('count',1), id
+            output_value = stock[o['id']][1]*o.get('count',1)
+            if value != output_value:
+                raise ValueError(f'Stock conversion {id} changes volume: {value} mB input, {output_value} mB output')
         # Move existing furnace finishes onto the same fluid, at the old yield.
         # Don't smelt a damaged tool as though it were pristine, or match old
         # NBT-restricted inputs by item ID alone.

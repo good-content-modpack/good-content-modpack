@@ -55,6 +55,7 @@ internal val TELE_SOAK_DIMENSION_BLACKLIST = setOf("minecraft:the_end", "rats:ra
 internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: DiagnosticReplay? = null,
     overworldOnly: Boolean = false) {
     require(!overworldOnly || replay == null) { "30-minute Overworld Tele Soak cannot replay a partial dwell" }
+    require((replay?.failedHop?.circuit ?: 0) == 0) { "nonzero Tele Soak circuit checkpoints are not replayable" }
     var nextHeartbeat = clock.nanos() + HEARTBEAT
     fun maintainConnection() {
         driver.ensureConnected()
@@ -113,8 +114,8 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
         val arrival = clock.nanos()
         driver.teleSoakEvent(if (relocation == 0) "arrival_verified" else "relocation_arrival_verified",
             fields + ("hop_seconds" to (arrival - started) / 1e9))
-        var stableSince = -1L
-        var priorSample = -1L
+        var stableSince: Long? = null
+        var priorSample: Long? = null
         while (true) {
             tick(dimension, deadline)
             val tps = driver.currentTps(deadline)
@@ -124,10 +125,10 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
             driver.teleSoakEvent(if (relocation == 0) "tps_sample" else "relocation_tps_sample",
                 fields + mapOf("elapsed_seconds" to (at - arrival) / 1e9, "tps" to tps))
             stableSince = if (tps >= MIN_TPS) {
-                if (stableSince < 0 || (priorSample >= 0 && at - priorSample > 2 * SECOND)) at else stableSince
-            } else -1L
+                if (stableSince == null || priorSample?.let { at - it > 2 * SECOND } == true) at else stableSince
+            } else null
             priorSample = at
-            if (stableSince >= 0 && at - stableSince >= STABILITY) break
+            if (stableSince?.let { at - it >= STABILITY } == true) break
             check(at + SECOND < cutoff) {
                 "TPS failed to recover to $MIN_TPS for 30 continuous seconds within 120 seconds in $dimension (relocation $relocation)"
             }

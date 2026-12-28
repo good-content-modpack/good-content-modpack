@@ -46,6 +46,7 @@ ServerEvents.tags('item', function (event) {
 
     addAllToTargets(event, stoneTargets, stoneLikeEntries)
     addAllToTargets(event, cobbleTargets, cobbleLikeEntries)
+    event.add('kubejs:furnace_materials', '#minecraft:stone_crafting_materials')
     event.add('kubejs:furnace_materials', '#forge:stone')
     event.add('kubejs:furnace_materials', '#forge:cobblestone')
     addAllToTargets(event, normalStoneTargets, stoneLikeEntries)

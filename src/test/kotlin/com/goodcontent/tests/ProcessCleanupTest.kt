@@ -4,10 +4,13 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Path
 import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.stream.Stream
 import kotlin.io.path.readText
 
@@ -85,8 +88,9 @@ class ProcessCleanupTest {
         assertEquals(listOf("client", "server", "display"), closed)
         assertSame(original, error.cause)
         assertSame(later, error.suppressed.single())
-        assertEquals(false, event!!["complete"])
-        assertEquals(listOf(123L, 456L), event["surviving_pids"])
+        val reported = requireNotNull(event)
+        assertEquals(false, reported["complete"])
+        assertEquals(listOf(123L, 456L), reported["surviving_pids"])
     }
 
     @Test
@@ -109,6 +113,95 @@ class ProcessCleanupTest {
         assertSame(cleanup, error.cause)
         assertSame(reporting, error.suppressed.single())
         assertEquals(listOf(123L), (error.cause as ProcessCleanupException).survivingPids)
+    }
+
+    @Test
+    fun interruptedGraceStillForcesTerminationAndReportsSurvivors() {
+        for (survives in listOf(false, true)) {
+            var forced = false
+            val writer = object : ProcessHandle {
+                override fun pid() = 988L
+                override fun isAlive() = !forced || survives
+                override fun destroy(): Boolean { Thread.currentThread().interrupt(); return true }
+                override fun destroyForcibly(): Boolean { forced = true; return !survives }
+                override fun supportsNormalTermination() = true
+                override fun children(): Stream<ProcessHandle> = Stream.empty()
+                override fun descendants(): Stream<ProcessHandle> = Stream.empty()
+                override fun parent(): Optional<ProcessHandle> = Optional.empty()
+                override fun onExit(): CompletableFuture<ProcessHandle> = CompletableFuture()
+                override fun info(): ProcessHandle.Info = ProcessHandle.current().info()
+                override fun compareTo(other: ProcessHandle) = pid().compareTo(other.pid())
+            }
+            val tracker = ProcessTracker(writer, observer = null)
+            try {
+                val failure = assertThrows(ProcessCleanupException::class.java) {
+                    tracker.stop(Duration.ofSeconds(1), Duration.ZERO)
+                }
+                assertEquals(true, forced)
+                assertEquals(true, Thread.currentThread().isInterrupted)
+                assertEquals(if (survives) listOf(988L) else emptyList<Long>(), failure.survivingPids)
+                assertEquals(InterruptedException::class.java, failure.cause?.javaClass)
+            } finally { Thread.interrupted() }
+        }
+    }
+
+    @Test
+    fun eachDiagnosticHelperTimeoutAndInterruptStillCleansItsOwnedProcess() {
+        for (tool in listOf("ps", "kill", "jcmd")) for (interrupt in listOf(false, true)) {
+            val primary = InterruptedException(tool)
+            val killIssue = IllegalStateException("cleanup diagnostic evidence")
+            var cleaned = false
+            val helper = object : Process() {
+                override fun getInputStream() = InputStream.nullInputStream()
+                override fun getErrorStream() = InputStream.nullInputStream()
+                override fun getOutputStream() = OutputStream.nullOutputStream()
+                override fun waitFor(): Int = error("unbounded wait")
+                override fun waitFor(timeout: Long, unit: TimeUnit): Boolean { if (interrupt) throw primary; return false }
+                override fun exitValue(): Int = error("no exit yet")
+                override fun destroy() { cleaned = true }
+            }
+            try {
+                val result = assertThrows(Exception::class.java) {
+                    awaitDiagnosticProbe(helper, Duration.ofMillis(1)) { helper.destroy(); throw killIssue }
+                }
+                assertTrue(cleaned, tool)
+                if (interrupt) assertSame(primary, result) else assertTrue(result.message!!.contains("timed out"))
+                assertSame(killIssue, result.suppressed.single())
+                assertEquals(interrupt, Thread.currentThread().isInterrupted)
+            } finally { Thread.interrupted() }
+        }
+    }
+
+    @Test fun censusCoversNestedMembersOnceAndDiscoversChildrenOfRetainedOrphans() {
+        val scans = mutableListOf<Long>()
+        class Handle(val id: Long) : ProcessHandle {
+            var running = true
+            var descendants: List<ProcessHandle> = emptyList()
+            override fun pid() = id
+            override fun isAlive() = running
+            override fun destroy(): Boolean { running = false; return true }
+            override fun destroyForcibly() = destroy()
+            override fun supportsNormalTermination() = true
+            override fun children(): Stream<ProcessHandle> = descendants.stream()
+            override fun descendants(): Stream<ProcessHandle> { scans += id; return descendants.stream() }
+            override fun parent(): Optional<ProcessHandle> = Optional.empty()
+            override fun onExit(): CompletableFuture<ProcessHandle> = CompletableFuture()
+            override fun info(): ProcessHandle.Info = ProcessHandle.current().info()
+            override fun compareTo(other: ProcessHandle) = id.compareTo(other.pid())
+        }
+        val root = Handle(1); val nested = Handle(2); val leaf = Handle(3); val orphanChild = Handle(4)
+        root.descendants = listOf(nested,leaf); nested.descendants = listOf(leaf)
+        val tracker = ProcessTracker(root, observer = null)
+        assertEquals(listOf(1L), scans)
+        tracker.refresh()
+        assertEquals(listOf(1L,1L), scans)
+        root.descendants = emptyList(); nested.descendants = listOf(leaf,orphanChild)
+        scans.clear()
+        tracker.refresh()
+        assertEquals(listOf(1L,2L), scans)
+        assertEquals(setOf(1L,2L,3L,4L), tracker.trackedPids())
+        tracker.stop(Duration.ZERO, Duration.ZERO)
+        assertFalse(orphanChild.running)
     }
 
     @Test

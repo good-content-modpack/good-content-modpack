@@ -15,30 +15,37 @@ function bcWorldAxiomSelection() {
         // public string API so all strict predicates see native JS JSON types.
         var projection = JSON.parse(JsonIO.readString('kubejs/config/world_axioms_runtime.json'))
         if (projection == null) return []
+        var keys = ['schema', 'lineage', 'generation', 'transaction', 'selected', 'configuration', 'build_sha256']
+        if (typeof projection !== 'object' || Array.isArray(projection) || Object.keys(projection).length !== keys.length ||
+            !keys.every(function (key) { return Object.prototype.hasOwnProperty.call(projection, key) })) {
+            throw new Error('invalid projection field set')
+        }
         if (projection.schema !== 'world_axioms_runtime_v1') throw new Error('invalid projection schema')
         if (typeof projection.lineage !== 'string' || !projection.lineage.trim()) throw new Error('invalid projection lineage')
         if (typeof projection.transaction !== 'string') throw new Error('invalid projection transaction type')
         if (typeof projection.generation !== 'number' || !isFinite(projection.generation) ||
             Math.floor(projection.generation) !== projection.generation || projection.generation < 0)
             throw new Error('invalid projection generation')
-        if (!Array.isArray(projection.selected)) throw new Error('invalid projection selected type')
-        // Native/Python neutral projection is a closed seven-field shape. It
-        // intentionally has no transaction/build and may never enable a perk.
+        if (!Array.isArray(projection.selected) || !projection.configuration ||
+            typeof projection.configuration !== 'object' || Array.isArray(projection.configuration)) {
+            throw new Error('invalid projection selection or configuration')
+        }
+        // A neutral projection intentionally has no transaction/build and may never enable a perk.
         if (projection.generation === 0) {
-            var neutralKeys = ['schema', 'lineage', 'generation', 'transaction', 'selected', 'configuration', 'build_sha256']
-            if (Object.keys(projection).length !== neutralKeys.length ||
-                !neutralKeys.every(function (key) { return Object.prototype.hasOwnProperty.call(projection, key) }))
-                throw new Error('invalid neutral projection field set')
             if (projection.transaction !== '') throw new Error('invalid neutral projection transaction')
             if (projection.selected.length !== 0) throw new Error('invalid neutral projection selected')
             if (projection.build_sha256 !== '') throw new Error('invalid neutral projection build_sha256')
-            if (projection.configuration == null || typeof projection.configuration !== 'object' ||
-                Array.isArray(projection.configuration) || Object.keys(projection.configuration).length !== 0)
+            if (Object.keys(projection.configuration).length !== 0)
                 throw new Error('invalid neutral projection configuration')
             return []
         }
         // A paid projection still requires its nonempty transaction identity.
-        if (!projection.transaction.trim()) throw new Error('invalid active projection transaction')
+        if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(projection.lineage) || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(projection.transaction)) {
+            throw new Error('invalid active projection identity')
+        }
+        if (typeof projection.build_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(projection.build_sha256)) {
+            throw new Error('invalid active projection digest')
+        }
         var selected = []
         projection.selected.forEach(function (id) {
             if (typeof id !== 'string' || BC_WORLD_AXIOM_IDS.indexOf(id) < 0 || selected.indexOf(id) >= 0)
@@ -46,6 +53,13 @@ function bcWorldAxiomSelection() {
             selected.push(id)
         })
         if (selected.length > Math.min(24, projection.generation)) throw new Error('projection over budget')
+        Object.keys(projection.configuration).forEach(function (axis) {
+            var config = projection.configuration[axis]
+            if (selected.indexOf(axis) < 0 || !config || typeof config !== 'object' || Array.isArray(config) ||
+                !Object.keys(config).every(function (key) { return typeof config[key] === 'string' })) {
+                throw new Error('invalid active configuration for ' + axis)
+            }
+        })
         return selected
     } catch (error) {
         console.error('[world_axioms] fail closed: ' + error)
@@ -57,6 +71,26 @@ ServerEvents.recipes(function (event) {
     var selected = bcWorldAxiomSelection()
     function has(id) { return selected.indexOf(id) >= 0 }
     function custom(id, recipe) { event.custom(recipe).id('kubejs:world_axioms/' + id) }
+    function effectiveRecipe(axiom, mods, recipeId, apply) {
+        var missing = mods.filter(function (mod) { return !Platform.isLoaded(mod) })
+        if (missing.length) {
+            console.info('[world_axioms] ' + axiom + ': optional integration unavailable: ' + missing.join(', '))
+            return
+        }
+        var matches = []
+        if (event.addedRecipes) event.addedRecipes.forEach(function (recipe) {
+            if (!recipe.removed && String(recipe.getId()) === recipeId) matches.push(recipe)
+        })
+        if (!matches.length) event.forEachRecipe({ id: recipeId }, function (recipe) {
+            if (!recipe.removed) matches.push(recipe)
+        })
+        if (matches.length !== 1) {
+            console.error('[world_axioms] ' + axiom + ': expected one live ' + recipeId + '; found ' + matches.length)
+            return
+        }
+        try { apply(matches[0]) }
+        catch (error) { console.error('[world_axioms] ' + axiom + ': failed to apply ' + recipeId + ': ' + error) }
+    }
     function cauldron(id, output, count, inputs, heated) {
         var recipe = {
             type: 'hexerei:mixingcauldron',
@@ -129,13 +163,13 @@ ServerEvents.recipes(function (event) {
         // Native registrar selects FIRST matching sword before checking tier.
         // An additive duplicate is ambiguous. Approved correction changes ONLY
         // this effective recipe's zero-based tier field, retaining all costs.
-        event.forEachRecipe({ id: 'kubejs:bloodmagic/deep_dagger_of_sacrifice' }, function (original) {
+        effectiveRecipe('sacrificial_tradition', ['bloodmagic'], 'kubejs:bloodmagic/deep_dagger_of_sacrifice', function (original) {
             original.serialize()
             original.merge({ upgradeLevel: 1 })
         })
     }
     if (has('spirit_awakening')) {
-        event.forEachRecipe({ id: 'malum:spirit_altar' }, function (original) {
+        effectiveRecipe('spirit_awakening', ['malum', 'bloodmagic', 'ore_deposits'], 'malum:spirit_altar', function (original) {
             // Flush prior KubeJS replaceInput changes before copying effective JSON.
             // Clone rather than weaken the ordinary recipe or hardcode its other costs.
             original.serialize()

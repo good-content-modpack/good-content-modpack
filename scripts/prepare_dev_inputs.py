@@ -1,15 +1,30 @@
 #!/usr/bin/env python3
 """Rehydrate hash-pinned native archives for Minecraft-free source inspection only."""
 import hashlib
+import os
 from pathlib import Path
-import re
 import tempfile
 import tomllib
 import urllib.parse
 import urllib.request
 
 
-def ensure_pin(pin, cache, opener=urllib.request.urlopen):
+# Keep this inventory explicit. Runtime/release provider qualification has its
+# own inputs and is not implied by preparing these offline source-test archives.
+SOURCE_TEST_PINS = {'mellarium': ('mods', 'complicated-bees.pw.toml')}
+
+
+def artifact_cache():
+    return Path(os.getenv('BC_PACKAGE_ARTIFACT_CACHE', Path.home() / '.cache/bc/packwiz-downloads')).expanduser()
+
+
+def source_pin(root, consumer):
+    domain, descriptor = SOURCE_TEST_PINS[consumer]
+    with (root / domain / descriptor).open('rb') as metadata:
+        return domain, tomllib.load(metadata)
+
+
+def pin_target(pin, cache):
     name = pin['filename']
     if Path(name).name != name or name in {'.', '..'} or '/' in name or '\\' in name:
         raise ValueError('unsafe pinned filename')
@@ -19,17 +34,31 @@ def ensure_pin(pin, cache, opener=urllib.request.urlopen):
     target = cache / name
     if target.is_symlink():
         raise ValueError('symbolic-link cache target')
-    download = pin['download']
+    return target
+
+
+def matches_pin(path, download):
     algorithm = download['hash-format']
     if algorithm not in {'sha1', 'sha256', 'sha512'}:
         raise ValueError('unsupported pinned hash')
-    def digest(path):
-        h = hashlib.new(algorithm)
-        with path.open('rb') as stream:
-            while chunk := stream.read(1024 * 1024):
-                h.update(chunk)
-        return h.hexdigest()
-    if target.is_file() and digest(target) == download['hash']:
+    if not path.is_file():
+        return False
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, algorithm).hexdigest() == download['hash']
+
+
+def cached_pin(pin, cache):
+    target = pin_target(pin, cache)
+    if not matches_pin(target, pin['download']):
+        raise ValueError('missing or changed pinned native source-test archive: ' + str(target))
+    return target
+
+
+def ensure_pin(pin, cache, opener=urllib.request.urlopen):
+    target = pin_target(pin, cache)
+    name = target.name
+    download = pin['download']
+    if matches_pin(target, download):
         return target
     url = download.get('url')
     if not url:
@@ -47,7 +76,7 @@ def ensure_pin(pin, cache, opener=urllib.request.urlopen):
                 while chunk := response.read(1024 * 1024):
                     temp.write(chunk)
             temp.flush()
-            if digest(temporary) != download['hash']:
+            if not matches_pin(temporary, download):
                 raise ValueError('pinned native JAR checksum mismatch: ' + name)
             temporary.replace(target)
         finally:
@@ -56,29 +85,16 @@ def ensure_pin(pin, cache, opener=urllib.request.urlopen):
 
 
 def required_inputs(root):
-    tests = '\n'.join(path.read_text() for path in (root / 'src/test/kotlin').rglob('*.kt'))
-    inputs = []
-    for domain, helper in [('mods', 'pinnedModJar'), ('tacz', 'pinnedGunPack')]:
-        names = set(re.findall(rf'{helper}\("([^"\n]+)"\)', tests))
-        pins = {}
-        for path in (root / domain).glob('*.pw.toml'):
-            with path.open('rb') as stream:
-                pin = tomllib.load(stream)
-            if pin['filename'] in names:
-                if pin['filename'] in pins:
-                    raise ValueError('duplicate native source-test Packwiz pin')
-                pins[pin['filename']] = pin
-        if names != pins.keys():
-            raise ValueError(f'native source-test archive lacks an active {domain} Packwiz pin')
-        inputs.extend((domain, pins[name]) for name in sorted(names))
-    return inputs
+    if not SOURCE_TEST_PINS:
+        raise ValueError('no native source-test inputs configured')
+    return [source_pin(root, consumer) for consumer in sorted(SOURCE_TEST_PINS)]
 
 
 def main():
     root = Path(__file__).resolve().parents[1]
     inputs = required_inputs(root)
     for domain, pin in inputs:
-        ensure_pin(pin, Path.home() / '.cache/bc/packwiz-downloads' / domain)
+        ensure_pin(pin, artifact_cache() / domain)
     print(f'Prepared {len(inputs)} hash-pinned native archives for source inspection; no refresh/deployment/runtime launch.')
 
 

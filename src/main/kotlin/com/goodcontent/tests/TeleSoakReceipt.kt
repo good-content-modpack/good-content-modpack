@@ -45,7 +45,7 @@ internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
                     cz == kotlin.math.floor(z / 16).toInt() && fields["novel_chunk"] == true &&
                     (route == "remote_ungenerated_chunk" ||
                         (route == "native_font" && dimension == "the_bumblezone:the_bumblezone")) &&
-                    (distance == null || distance >= 9999.0) &&
+                    (distance == null || distance >= TELE_SOAK_MIN_SPACING_BLOCKS) &&
                     landedChunks.getOrPut(dimension, ::mutableSetOf).add(cx to cz)) {
                     "reused or too-close Tele Soak landing in $dimension at $cx/$cz"
                 }
@@ -71,16 +71,17 @@ internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
     }
 
     fun result(success: Boolean): Map<String, Any> {
-        val scenarioCompleted = if (overworldOnly) success && complete && dimensions == listOf("minecraft:overworld") &&
+        val roster = dimensions.toSet()
+        val exactEvidenceRoster = dimensions.size == roster.size && listOf(dwell.keys, recovered.keys, relocations.keys, landedChunks.keys).all { it == roster }
+        val scenarioCompleted = if (overworldOnly) success && complete && exactEvidenceRoster && dimensions == listOf("minecraft:overworld") &&
             dwell["minecraft:overworld"]?.let { it.isFinite() && it >= SOAK_DURATION.seconds } == true &&
             recovered["minecraft:overworld"] == setOf(0) &&
             relocations["minecraft:overworld"] == (1..10).map { 0 to it }.toSet() &&
             landedChunks["minecraft:overworld"]?.size == 11 && completedCircuits.isEmpty()
-        else success && complete && dimensions.isNotEmpty() &&
-            dimensions.size == dimensions.toSet().size && dimensions.toSet() == dwell.keys &&
+        else success && complete && dimensions.isNotEmpty() && exactEvidenceRoster &&
             sweepSeconds.isFinite() && sweepSeconds >= SOAK_DURATION.seconds &&
             dwell.values.all { it.isFinite() && it >= 30.0 } && completedCircuits.isEmpty() &&
-            recovered.keys == dimensions.toSet() && recovered.values.all { it == setOf(0) } &&
+            recovered.values.all { it == setOf(0) } &&
             dimensions.all { dimension -> relocations[dimension] == setOf(0 to 1) &&
                 landedChunks[dimension]?.size == 2 }
         val results = dimensions.map { dimension ->

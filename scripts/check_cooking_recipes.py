@@ -19,6 +19,10 @@ PORTS = {
          {'item': 'farmersdelight:cabbage'}, {'item': 'farmersdelight:tomato'},
          {'item': 'minecraft:egg'}, {'item': 'farmersdelight:beef_patty'}], 0.2),
 }
+NATIVE_CUTTING = {
+    'lemon': (4, 'kaleidoscope_cookery:chopping_board'),
+    'pineapple': (6, 'farmersdelight:cutting'),
+}
 
 
 def fingerprint(value):
@@ -30,10 +34,15 @@ def validate(policy, root=ROOT):
         raise ValueError('missing fixed-port cooking policy')
     routes, sources = policy['routes'], policy['expected_sources']
     ids = [row['id'] for row in policy['definitions']]
-    if len(ids) != len(set(ids)) or set(policy['remove_ids']) & set(PORTS):
-        raise ValueError('duplicate definition or removed fried-rice source')
-    if set(PORTS) & set(policy.get('pending_source_ids', [])):
-        raise ValueError('new ports must not retain the old queued market FD recipe')
+    redirected = {key for key, route in routes.items() if route.get('action') == 'redirect'}
+    if len(ids) != len(set(ids)) or set(policy['remove_ids']) & redirected:
+        raise ValueError('duplicate definition or removed redirect source')
+    pending = policy.get('pending_source_ids', [])
+    if not isinstance(pending, list) or any(not isinstance(key, str) or key not in routes for key in pending) or len(pending) != len(set(pending)):
+        raise ValueError('invalid queued cooking source IDs')
+    fixed_sources = set(PORTS) | {'fruitsdelight:cutting/' + fruit for fruit in NATIVE_CUTTING}
+    if mismatched := fixed_sources.intersection(pending):
+        raise ValueError('fixed redirects require a native source, or a vacant market ID: ' + ', '.join(sorted(mismatched)))
     for recipe_id, (ingredients, experience) in PORTS.items():
         old = sources[recipe_id]
         if old != {'type': 'farmersdelight:cooking', 'container': {'item': 'minecraft:bowl'},
@@ -58,8 +67,7 @@ def validate(policy, root=ROOT):
         raise ValueError('market FD recipe still installed by food_eras')
     if 'ServerEvents.recipes' in (root / 'kubejs/server_scripts/progression/83_culinary_policy.js').read_text():
         raise ValueError('retired legacy policy is still a live recipe installer')
-    for fruit, slices, station in [('lemon', 4, 'kaleidoscope_cookery:chopping_board'),
-                                   ('pineapple', 6, 'farmersdelight:cutting')]:
+    for fruit, (slices, station) in NATIVE_CUTTING.items():
         key = 'fruitsdelight:cutting/' + fruit
         route, original = routes[key], sources[key]
         active = next(row['json'] for row in policy['definitions'] if row['id'] == key)

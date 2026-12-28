@@ -182,7 +182,7 @@ def load(root, fetch=True, pack_tables=True, details=None, *, registry=None, gen
     for name, (source, raw) in templates.items():
         if raw[:2] == b'\x1f\x8b':
             raw = gzip.decompress(raw)
-        if b'LootTable' not in raw and b'Items' not in raw and b'metadata' not in raw:
+        if not any(key in raw for key in (b'LootTable', b'specialLootChest_table', b'Items', b'metadata')):
             continue
         nbt = NbtReader(raw).root()
         palettes = nbt.get('palettes') or [nbt.get('palette', [])]
@@ -230,17 +230,28 @@ def load(root, fetch=True, pack_tables=True, details=None, *, registry=None, gen
 
 
 def _complete_candidates(tables, candidates, injections):
-    effective = effective_injections(injections)
-    for modifier in effective.values():
-        values = set(strings(modifier))
-        if values & candidates:
-            candidates.update(values & tables.keys())
-    while True:
-        nested = {child for key in candidates for child in table_references(tables.get(key, {}))}
-        missing = nested - candidates
-        if not missing:
-            return candidates
-        candidates.update(missing)
+    # Literal modifier edges are discovery leads, not unconditional table
+    # matches. Match attribution separately checks each provider's scope.
+    by_literal = {}
+    helpers = {}
+    for modifier, doc in effective_injections(injections).items():
+        values = set(strings(doc))
+        helpers[modifier] = values & tables.keys()
+        for value in values:
+            by_literal.setdefault(value, set()).add(modifier)
+    discovered = set(candidates)
+    pending = list(discovered)
+    visited_modifiers = set()
+    while pending:
+        key = pending.pop()
+        edges = set(table_references(tables.get(key, {})))
+        for modifier in by_literal.get(key, set()) - visited_modifiers:
+            visited_modifiers.add(modifier)
+            edges.update(helpers[modifier])
+        new = edges - discovered
+        discovered.update(new)
+        pending.extend(new)
+    return discovered
 
 
 def strings(value):
@@ -256,8 +267,14 @@ def strings(value):
 
 def table_references(value):
     if isinstance(value, dict):
-        if value.get('type', '').removeprefix('minecraft:') == 'loot_table' and isinstance(value.get('name'), str):
-            yield value['name']
+        if value.get('type') in ('loot_table', 'minecraft:loot_table'):
+            name = value.get('name')
+            if not isinstance(name, str):
+                raise ValueError(f'invalid nested loot table name: {name!r}')
+            key = name if ':' in name else 'minecraft:' + name
+            if not re.fullmatch(r'[a-z0-9_.-]+:[a-z0-9_./-]+', key):
+                raise ValueError(f'invalid nested loot table ID: {name!r}')
+            yield key
         for child in value.values():
             yield from table_references(child)
     elif isinstance(value, list):

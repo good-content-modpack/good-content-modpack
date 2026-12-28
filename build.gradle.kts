@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.testing.Test
+import org.gradle.process.CommandLineArgumentProvider
 plugins { kotlin("jvm") version "2.2.21" }
 repositories { mavenCentral() }
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(17)) }
@@ -9,6 +10,15 @@ dependencies {
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.2")
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+}
+
+// Shared native-free validation logic only; never add the Forge fixture's provider graph to unit tests.
+tasks.compileTestJava {
+    source(files(
+        "test-support/forge/src/heatFixture/java/com/goodcontent/heattest/TrialBoundary.java",
+        "test-support/forge/src/lineageFixture/java/com/goodcontent/lineagecheck/LineageFixtureBoundary.java",
+        "test-support/forge/src/wildernessFixture/java/com/goodcontent/wilderness/SurveyOutput.java",
+    ))
 }
 
 // Ordinary implementation-local checks. Neither runtime tier nor release depends on this task.
@@ -67,9 +77,14 @@ tasks.register<JavaExec>("validateFreshVisualTier") {
     dependsOn(tasks.classes)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("com.goodcontent.tests.release.ReleasePipelineKt")
-    args("--visual-tier", layout.projectDirectory.asFile.absolutePath,
-        providers.gradleProperty("releaseVisualPackage").get(),
-        providers.gradleProperty("releaseVisualReview").get())
+    val marker = providers.gradleProperty("releaseVisualPackage")
+    val review = providers.gradleProperty("releaseVisualReview")
+    val root = layout.projectDirectory.asFile.absolutePath
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf("--visual-tier", root,
+            requireNotNull(marker.orNull) { "validateFreshVisualTier requires -PreleaseVisualPackage=FILE" },
+            requireNotNull(review.orNull) { "validateFreshVisualTier requires -PreleaseVisualReview=FILE" })
+    })
 }
 
 tasks.register<JavaExec>("finalizeFreshDist") {
@@ -78,7 +93,12 @@ tasks.register<JavaExec>("finalizeFreshDist") {
     dependsOn(tasks.classes)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("com.goodcontent.tests.release.ReleasePipelineKt")
-    args("--finalize-visual", layout.projectDirectory.asFile.absolutePath,
-        providers.gradleProperty("releaseVisualPending").get(),
-        providers.gradleProperty("releaseVisualReview").get())
+    val marker = providers.gradleProperty("releaseVisualPending")
+    val review = providers.gradleProperty("releaseVisualReview")
+    val root = layout.projectDirectory.asFile.absolutePath
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf("--finalize-visual", root,
+            requireNotNull(marker.orNull) { "finalizeFreshDist requires -PreleaseVisualPending=FILE" },
+            requireNotNull(review.orNull) { "finalizeFreshDist requires -PreleaseVisualReview=FILE" })
+    })
 }

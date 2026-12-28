@@ -27,26 +27,58 @@ ServerEvents.recipes(function (event) {
         if (recipe.removed) return
         recipe.serialize()
         var text = String(recipe.json)
-        if (text.indexOf('"' + old + '"') < 0) return
         var id = String(recipe.getId())
+        if (text.indexOf('"' + old + '"') < 0) {
+            replacements.delete(id) // a later live queued definition already owns this ID
+            return
+        }
         var data = JSON.parse(text)
         if (data.type === 'unknown') data.type = String(recipe.getType())
-        function visit(value) {
-            if (!value || typeof value !== 'object') return
-            Object.keys(value).forEach(function (key) {
-                if (key === 'result' || key === 'results' || key === 'output' || key === 'outputs') return
-                if (value[key] === old) value[key] = alloy
-                else visit(value[key])
+        var changed = false
+        function ingredient(value) {
+            if (value === old) { changed = true; return alloy }
+            if (Array.isArray(value)) return value.map(ingredient)
+            if (!value || typeof value !== 'object') return value
+            var roles = ['item', 'ingredient', 'ingredients', 'ingredient_list']
+            if (value.type === 'forge:difference') roles = roles.concat(['base', 'subtracted'])
+            if (value.type === 'forge:intersection') roles.push('children')
+            roles.forEach(function (key) {
+                if (Object.prototype.hasOwnProperty.call(value, key)) value[key] = ingredient(value[key])
             })
-            // Preserve the failed assembly weight without generating free alloy.
-            if (id === 'create:sequenced_assembly/precision_mechanism' && Array.isArray(value.results)) {
-                value.results.forEach(function (stack) { if (stack.item === old) stack.item = 'minecraft:andesite' })
+            return value
+        }
+        function legacyOutput(value) {
+            if (Array.isArray(value)) return value.some(legacyOutput)
+            return value === old || (!!value && typeof value === 'object' && legacyOutput(value.item))
+        }
+        function visit(recipe) {
+            if (!recipe || typeof recipe !== 'object') return
+            if (recipe.type === 'forge:conditional') {
+                recipe.recipes.forEach(function (branch) { visit(branch.recipe) })
+                return
             }
+            // Conditions, serialized NBT, tags, and other metadata are neither
+            // payments nor produced item stacks.
+            if (recipe.key) Object.keys(recipe.key).forEach(function (key) { recipe.key[key] = ingredient(recipe.key[key]) })
+            ;['ingredient','ingredients','input','inputs','primaryInput','secondaryInput','pedestalItems',
+                'reagent','cast','template','addition','base'].forEach(function (key) {
+                if (Object.prototype.hasOwnProperty.call(recipe, key)) recipe[key] = ingredient(recipe[key])
+            })
+            if (recipe.type === 'create:sequenced_assembly') {
+                if (Array.isArray(recipe.sequence)) recipe.sequence.forEach(visit)
+                // Retain the pinned failed assembly weight, but not obsolete alloy output.
+                if (id === 'create:sequenced_assembly/precision_mechanism' && Array.isArray(recipe.results)) {
+                    recipe.results.forEach(function (stack) {
+                        if (stack && stack.item === old) { stack.item = 'minecraft:andesite'; changed = true }
+                    })
+                }
+            }
+            if (['result', 'results', 'output', 'outputs'].some(function (key) { return legacyOutput(recipe[key]) }))
+                throw new Error('Unexpected Andesite Alloy output: ' + id)
         }
         visit(data)
-        if (JSON.stringify(data).indexOf('"' + old + '"') >= 0) throw new Error('Unexpected Andesite Alloy output: ' + id)
-        var previous = replacements.get(id)
-        if (!previous) previous = { originals: [] }
+        if (!changed) { replacements.delete(id); return }
+        var previous = replacements.get(id) || { originals: [] }
         if (previous.originals.indexOf(recipe) < 0) previous.originals.push(recipe)
         previous.data = data // Keep the last queued definition, but retire originals only after all validation.
         replacements.set(id, previous)

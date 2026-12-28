@@ -1,5 +1,6 @@
 """Synthetic, force-loaded workshop. Separate quiet server and stationary software client windows."""
 import json, math, statistics, subprocess, sys, time
+from dataclasses import dataclass
 from pathlib import Path
 from clients import client, instrument, expect, ask
 from session import JAVA, Run, require
@@ -77,22 +78,66 @@ def wait(c,until):
         time.sleep(max(0,min(2,until-time.monotonic())))
 
 
+MAX_BOUNDARY_SECONDS = 1.0
+
+
+@dataclass(frozen=True)
+class TickBoundary:
+    sent: float
+    received: float
+    wall_sent_ms: int
+    wall_received_ms: int
+    tick: int
+
+
+def tick_boundary(c, clock=time.monotonic, wall=time.time):
+    sent, wall_sent = clock(), round(wall() * 1000)
+    match = c.command('time query gametime', r'The time is ([0-9]+)\r?\n', timeout=MAX_BOUNDARY_SECONDS)
+    wall_received, received = round(wall() * 1000), clock()
+    require(0 <= received - sent <= MAX_BOUNDARY_SECONDS and wall_received >= wall_sent,
+            'gametime query exceeded the tick boundary uncertainty')
+    return TickBoundary(sent, received, wall_sent, wall_received, int(match[1]))
+
+
+def tick_window(begin, end):
+    earliest = end.sent - begin.received
+    latest = end.received - begin.sent
+    inner_ms = end.wall_sent_ms - begin.wall_received_ms
+    require(earliest > 0 and latest >= earliest and end.tick >= begin.tick and inner_ms > 0
+            and abs(inner_ms / 1000 - earliest) <= .5,
+            'gametime and JFR windows disagree or clock moved')
+    # Actual tick-to-tick elapsed time lies in [earliest, latest]. Never use
+    # the shorter command-send interval to report an optimistic TPS estimate.
+    return {'seconds': latest, 'min_seconds': earliest, 'tps': (end.tick - begin.tick) / latest,
+            'jfr_start_ms': begin.wall_received_ms, 'jfr_end_ms': end.wall_sent_ms,
+            'query_latency_seconds': [begin.received - begin.sent, end.received - end.sent]}
+
+
 def server(run,c):
     start=time.monotonic();pid=pid_at(c.s);path=run.root/'load.jfr'
     wait(c,start+294)
     subprocess.run([JAVA/'jcmd',pid,'JFR.start','name=Load','settings=profile','duration=620s','filename='+str(path)],check=True,timeout=30)
     wait(c,start+300)
-    def boundary():
-        t=time.monotonic();ms=round(time.time()*1000)
-        return t,ms,int(c.command('time query gametime',r'The time is (\d+)')[1])
-    begin,t0,first=boundary();offset=c.log.stat().st_size
-    wait(c,begin+600)
-    end,t1,last=boundary()
+    begin=tick_boundary(c);offset=c.log.stat().st_size
+    wait(c,begin.received+600)
+    end=tick_boundary(c)
+    window=tick_window(begin,end)
     with c.log.open('rb') as f:
         f.seek(offset);warnings=f.read().count(b"Can't keep up!")
-    wait(c,end+25)
-    report=json.loads(subprocess.check_output([JAVA/'java',Path(__file__).with_name('Ticks.java'),path,str(t0),str(t1)],text=True))
-    run.record('workshop-server',warmup=begin-start,seconds=end-begin,tps=(last-first)/(end-begin),backlogs=warnings,**report)
+    wait(c,end.received+25)
+    report=json.loads(subprocess.check_output([JAVA/'java',Path(__file__).with_name('Ticks.java'),path,
+        str(window['jfr_start_ms']),str(window['jfr_end_ms'])],text=True))
+    run.record('workshop-server',warmup=begin.sent-start,backlogs=warnings,**window,**report)
+
+
+def frame_window(timestamps, begin, end, min_coverage):
+    require(begin < end and all(a < b for a, b in zip(timestamps, timestamps[1:])), 'invalid frame time order or window')
+    frames = [t for t in timestamps if begin <= t < end]
+    require(len(frames) > 11 and frames[-1] - frames[0] > min_coverage, 'incomplete frame window')
+    intervals = sorted((min(b, end) - max(a, begin)) / 1e6
+                       for a, b in zip(timestamps, timestamps[1:]) if a < end and b > begin)
+    return frames, intervals, {'start_censored_ns': max(0, timestamps[0] - begin),
+                               'end_censored_ns': max(0, end - timestamps[-1])}
 
 
 def fps(run,c,peer):
@@ -110,10 +155,9 @@ def fps(run,c,peer):
     require(t1-t0>=600_000_000_000,'short profile')
     expect(peer,'block 322 239 451','create:creative_motor')
     expect(peer,'block 337 240 481','create:shaft')
-    frames=[int(t) for t in (peer/'frames.ns').read_text().splitlines() if t0<=int(t)<t0+600_000_000_000]
-    intervals=sorted((b-a)/1e6 for a,b in zip(frames,frames[1:]))
-    require(len(intervals)>10 and frames[-1]-frames[0]>598_000_000_000,'incomplete frame window')
-    run.record('workshop-client',warmup=begin-start,seconds=600,position=before,fps=len(frames)/600,
+    timestamps = [int(t) for t in (peer/'frames.ns').read_text().splitlines()]
+    frames, intervals, censoring = frame_window(timestamps, t0, t0 + 600_000_000_000, 598_000_000_000)
+    run.record('workshop-client',warmup=begin-start,seconds=600,position=before,fps=len(frames)/600, **censoring,
                p95_ms=intervals[int(.95*len(intervals))],worst_ms=max(intervals),
                slowest_percent_fps=1000/statistics.mean(intervals[-math.ceil(len(intervals)*.01):]))
 

@@ -1,21 +1,3 @@
 {
-  "type": "forge:add_features",
-  "biomes": {
-    "type": "forge:and",
-    "values": [
-      "#minecraft:is_overworld",
-      {
-        "type": "forge:not",
-        "value": [
-          "ars_elemental:blazing_forest",
-          "ars_elemental:cascading_forest",
-          "ars_elemental:flashing_forest",
-          "ars_elemental:flourishing_forest",
-          "lineage:vexing_forest"
-        ]
-      }
-    ]
-  },
-  "features": "ars_nouveau:placed_mixed_archwoods",
-  "step": "vegetal_decoration"
+  "type": "forge:none"
 }

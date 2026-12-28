@@ -16,6 +16,31 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def managed_fixture_process(command, **options):
+    supervisor = PACK / 'scripts/pack_test_children.py'
+    return subprocess.Popen([sys.executable, '-B', supervisor, *command], start_new_session=True, **options)
+
+
+def stop_owned(process, timeout=12):
+    if process.poll() is None:
+        # The workload subreaper, not an already reaped group leader PID,
+        # fences detached children through graceful and forced termination.
+        process.terminate()
+        process.wait(timeout=timeout)
+
+
+def finish_cleanup(primary, *actions):
+    failure = primary
+    for action in actions:
+        try:
+            action()
+        except BaseException as error:
+            if failure is None: failure = error
+            elif failure is not error: failure.add_note(f'Cleanup also failed: {type(error).__name__}: {error}')
+    if primary is None and failure is not None:
+        raise failure
+
+
 def sha(path):
     with path.open('rb') as f:
         return hashlib.file_digest(f, 'sha256').hexdigest()
@@ -100,19 +125,23 @@ class Run:
         require(s.resolve().is_relative_to(self.root) and s.parent.parent==self.root, 'not owned')
         require(shutil.disk_usage(s).free > 4*1024**3,'disk space low')
         server = Console(s,self.root/(label+'.log'))
+        primary = None
+        def finish():
+            server.stop()
+            log = server.log.read_text(errors='replace')
+            require(server.proc.returncode == 0 and 'All dimensions are saved' in log and 'reset_pending=no' in log,
+                    f'unclean stop: {server.log}')
+            self.record('stopped', label=label, ticks=nbt(s/'world/level.dat')['Data']['Time'])
         try:
             server.wait(r'Done \([\d.]+s\)!', 1500)
             server.command('list','players online')
             self.record('ready', label=label)
             yield server
+        except BaseException as error:
+            primary = error
+            raise
         finally:
-            if server.proc.poll() is None:
-                server.send('stop')
-                server.proc.wait(360)
-            log=server.log.read_text(errors='replace')
-            require(server.proc.returncode==0 and 'All dimensions are saved' in log and 'reset_pending=no' in log,
-                    f'unclean stop: {server.log}')
-            self.record('stopped', label=label, ticks=nbt(s/'world/level.dat')['Data']['Time'])
+            finish_cleanup(primary, finish)
 
 
 class Console:
@@ -124,8 +153,20 @@ class Console:
         env.pop('PRESTIGE_TEST_INTERRUPT_AT',None)
         if interrupt:env['PRESTIGE_TEST_INTERRUPT_AT']='world-staged'
         with log.open('xb') as f:
-            self.proc=subprocess.Popen(['./run.sh','nogui'],cwd=s,stdin=subprocess.PIPE,stdout=f,
-                                       stderr=subprocess.STDOUT,text=True,env=env)
+            self.proc = managed_fixture_process(['./run.sh', 'nogui'], cwd=s, stdin=subprocess.PIPE, stdout=f,
+                                                stderr=subprocess.STDOUT, text=True, env=env)
+
+    def stop(self, timeout=360):
+        primary = None
+        try:
+            if self.proc.poll() is None:
+                self.send('stop')
+                self.proc.wait(timeout=timeout)
+        except BaseException as error:
+            primary = error
+            raise
+        finally:
+            finish_cleanup(primary, lambda: stop_owned(self.proc), self.proc.stdin.close)
 
     def send(self,text):
         self.proc.stdin.write(text+'\n'); self.proc.stdin.flush()
@@ -138,8 +179,15 @@ class Console:
                 text += f.read().decode(errors='replace')
                 m=re.search(pattern,text,re.M)
                 if m: return m
-                if self.proc.poll() is not None or time.monotonic()>deadline:
-                    raise RuntimeError(f'exit/timeout waiting for {pattern}: {self.log}')
+                if self.proc.poll() is not None:
+                    # The process can publish its terminal receipt after the read above
+                    # but before waitpid observes exit. Drain once on observed exit.
+                    text += f.read().decode(errors='replace')
+                    if final := re.search(pattern, text, re.M):
+                        return final
+                    raise RuntimeError(f'exit waiting for {pattern}: {self.log}')
+                if time.monotonic()>deadline:
+                    raise RuntimeError(f'timeout waiting for {pattern}: {self.log}')
                 time.sleep(.25)
 
     def command(self,command,pattern,timeout=120):

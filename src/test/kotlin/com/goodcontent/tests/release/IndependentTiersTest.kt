@@ -13,13 +13,14 @@ class IndependentTiersTest {
 
     @Test fun `both soaks run despite smoke failure and all outcomes are attributed`() {
         val visited = mutableListOf<String>()
-        val passed = mutableMapOf<String, Path>()
+        val passed = mutableMapOf<String, ValidatedRuntimeReceipt>()
         val failed = mutableMapOf<String, String>()
         val error = assertThrows(IllegalStateException::class.java) {
             runIndependentTiers(all, passed, failed, {}) { tier ->
                 visited += tier
                 if (tier != "tele-soak") error("failed $tier")
-                Files.writeString(dir.resolve("receipt"), "fixture")
+                val bytes = "fixture".toByteArray()
+                ValidatedRuntimeReceipt.fromValidatedBytes(Files.write(dir.resolve("receipt"), bytes), bytes)
             }
         }
         assertEquals(all.tiers, visited)

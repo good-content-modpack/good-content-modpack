@@ -2,8 +2,10 @@ package com.goodcontent.tests
 
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.file.Files
@@ -33,6 +35,15 @@ class WorldSaveTest {
 
     @Test fun gzipHeaderAndNonemptyPayloadAreNotEnough() {
         assertThrows(Exception::class.java) { validateWorldSave(compressed(byteArrayOf(10, 0))) }
+    }
+
+    @Test fun invalidGzipHeaderClosesTheRawStreamEvenWhenDecoderConstructionFails() {
+        val raw = object : ByteArrayInputStream(byteArrayOf(0, 1, 2, 3)) {
+            var closed = false
+            override fun close() { closed = true; super.close() }
+        }
+        assertThrows(java.util.zip.ZipException::class.java) { validateWorldSaveStream(raw) }
+        assertTrue(raw.closed)
     }
 
     @Test fun truncatedCompoundCannotPass() {

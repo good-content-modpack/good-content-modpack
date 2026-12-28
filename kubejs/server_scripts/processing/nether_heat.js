@@ -24,12 +24,14 @@ ServerEvents.recipes(event => {
         return advanced.has(name) || (name && name.startsWith('stock_')) ? 1500 : early[name] || 0
     }
     function adjust(d) {
+        if (!d || typeof d !== 'object') return false
         if (d.type === 'forge:conditional') {
+            if (!Array.isArray(d.recipes)) return false
             var touched = false
-            d.recipes.forEach(branch => { if (adjust(branch.recipe)) touched = true })
+            d.recipes.forEach(branch => { if (branch && adjust(branch.recipe)) touched = true })
             return touched
         }
-        if (typeof d.temperature !== 'number') return false
+        if (!thermalTypes.has(d.type) || typeof d.temperature !== 'number') return false
         var target = heat(d.result)
         var changed = false
         if (target && target !== d.temperature) {
@@ -48,8 +50,9 @@ ServerEvents.recipes(event => {
         }
         return changed
     }
-    const types = ['tconstruct:melting','tconstruct:ore_melting','tconstruct:damagable_melting',
-        'tconstruct:material_melting','tconstruct:alloy','forge:conditional']
+    const thermalTypes = new Set(['tconstruct:melting','tconstruct:ore_melting','tconstruct:damagable_melting',
+        'tconstruct:material_melting','tconstruct:alloy'])
+    const types = [...thermalTypes, 'forge:conditional']
     const candidates = new Map()
     types.forEach(type => event.forEachRecipe({type:type}, r => {
         if (!r.removed) candidates.set(String(r.getId()), r)
@@ -67,7 +70,15 @@ ServerEvents.recipes(event => {
         const d = JSON.parse(String(r.json))
         if (d.type === 'unknown') d.type = String(r.getType())
         if (!adjust(d)) return
-        r.removed = true
-        event.custom(d).id(id)
+        var staged = null
+        try {
+            staged = event.custom(d)
+            if (!staged || staged.json === null) throw new Error('serializer refused thermal rewrite')
+            staged.id(id)
+            r.removed = true
+        } catch (error) {
+            if (staged) staged.removed = true
+            console.warn('[nether-heat] kept original ' + id + ': ' + error)
+        }
     })
 })

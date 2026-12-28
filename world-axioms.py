@@ -272,6 +272,7 @@ def ore_projection(root, build):
                 pattern = rb'("' + bound.encode() + rb'"\s*:\s*\{\s*"absolute"\s*:\s*)-?[0-9]+'
                 raw, count = re.subn(pattern, lambda match: match[1] + str(number).encode(), raw)
                 require(count == 1, 'Ambiguous native height byte spans')
+            require(len(raw) <= 65536, 'Projected native feature exceeds validation size limit')
             require(parse(raw) == expected, 'Projection changed native data outside selected height bounds')
             files[name] = raw
     files['pack.mcmeta'] = encoded({'pack': {'pack_format': 15, 'description': 'Transaction-scoped World Axiom deposit height override'}})
@@ -300,6 +301,19 @@ def owned_pack(world, target=None):
     return owned
 
 
+def retire_pack(world, source, work):
+    # Only a complete, owned pack may be detached. Delete it outside both the active
+    # and recovery names, so interruption during recursive removal cannot poison either.
+    owned_pack(world, source)
+    retired = Path(tempfile.mkdtemp(prefix='retired-', dir=work))
+    fsync(work)
+    os.rename(source, retired / 'pack')
+    fsync(retired)
+    fsync(source.parent)
+    shutil.rmtree(retired)
+    fsync(work)
+
+
 def write_pack(world, files, build):
     target = safe(world / PACK)
     work = safe(world / '.world-axioms-projection')
@@ -315,30 +329,29 @@ def write_pack(world, files, build):
             fsync(work)
         else:
             owned_pack(world)
-            shutil.rmtree(previous)
-            fsync(work)
+            retire_pack(world, previous, work)
     owned_pack(world)
-    if not files and not target.exists():
+    if not files:
+        if target.exists():
+            mkdir(work)
+            retire_pack(world, target, work)
         return
     mkdir(work)
-    stage = None
-    if files:
-        stage = Path(tempfile.mkdtemp(prefix='stage-', dir=work))
-        fsync(work)
-        for name, raw in files.items():
-            atomic(stage / name, raw)
-        atomic(stage / marker, encoded({'schema': 'world_axioms_datapack_v1', 'build_sha256': build['sha256'], 'files': sorted(files)}))
-        owned_pack(world, stage)
+    stage = Path(tempfile.mkdtemp(prefix='stage-', dir=work))
+    fsync(work)
+    for name, raw in files.items():
+        atomic(stage / name, raw)
+    atomic(stage / marker, encoded({'schema': 'world_axioms_datapack_v1', 'build_sha256': build['sha256'], 'files': sorted(files)}))
+    owned_pack(world, stage)
     mkdir(target.parent)
     if target.exists():
         os.replace(target, previous)
         fsync(target.parent)
         fsync(work)
     try:
-        if stage is not None:
-            os.replace(stage, target)
-            fsync(target.parent)
-            fsync(work)
+        os.replace(stage, target)
+        fsync(target.parent)
+        fsync(work)
     except OSError:
         if previous.exists() and not target.exists():
             os.replace(previous, target)
@@ -346,8 +359,7 @@ def write_pack(world, files, build):
             fsync(work)
         raise
     if previous.exists():
-        shutil.rmtree(previous)
-        fsync(work)
+        retire_pack(world, previous, work)
 
 
 def generator_property(raw):

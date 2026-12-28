@@ -68,9 +68,6 @@ TAG_ADDITIONS = {
     'takesapillage:has_structure/pillager_campsite': WOODS | STEPPE | SCRUB,
     'takesapillage:has_structure/pillager_structure': EDGE | STEPPE,
     'takesapillage:has_structure/pillager_temple': SNOW | ARID,
-    'takesapillage:has_structure/villager_totem_inland': WOODS | STEPPE | SCRUB | BANK | JUNGLE,
-    'takesapillage:has_structure/villager_totem_mountain': SNOW | ARID,
-    'takesapillage:has_structure/villager_totem_shore': SHORE,
     'minecraft:has_structure/igloo': SNOW,
     'minecraft:has_structure/jungle_temple': JUNGLE,
     # Towns and Towers replaces the native tags, losing Midgard's own additions.
@@ -115,6 +112,15 @@ EXTRA = {
     'hexerei:baba_yaga_hut': MAPLE, 'hexerei:nature_coven': MAPLE | ASPEN,
     'hexerei:owl_post_office': MAPLE | ASPEN | EDGE,
 }
+
+# Ownership outlives the desired override. Retiring an entry in EXTRA must
+# not silently keep or erase the prior whitelist, including manual edits.
+WHITELIST_OWNERS = (
+    ids('born_in_chaos_v1', 'farm clown_caravan_plains clown_caravan_savanna dark_tower_plain observation_tower_plains '
+        'infernal_pumpkin firewell grave_darktitan grave_orion grave_derivas grave_somfunambulist grave_memesus grave_tem_187')
+    | ids('ars_nouveau', 'guardian_wilden_den hunter_wilden_den stalker_wilden_den')
+    | ids('hexerei', 'baba_yaga_hut nature_coven owl_post_office')
+)
 
 # Effective chunk values, not factors. Unlisted sets keep their global multiplier.
 SPACING = {
@@ -162,11 +168,30 @@ WEIGHTS = {
 }
 
 
+def unique_rows(rows, key, roster):
+    result = {}
+    for row in rows:
+        name = row.get(key) if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name.strip() or name in result:
+            raise ValueError(f'{roster}: missing or duplicate {key} {name!r}')
+        result[name] = row
+    return result
+
+
 def settings():
     with INDEX.open() as f:
-        land = {r['structure']: r for r in csv.DictReader(f) if r['scope'] == 'land'}
-    assert EXTRA.keys() <= land.keys()
-    assert SPACING.keys() <= {r['structure_set'] for r in land.values()}
+        rows = list(csv.DictReader(f))
+    source = unique_rows(rows, 'structure', 'POI inventory')
+    land = {name: row for name, row in source.items() if row['scope'] == 'land'}
+    totems = {r['structure'] for r in rows if r['structure_set'] == 'takesapillage:villager_totems'}
+    if unknown := EXTRA.keys() - land.keys():
+        raise ValueError(f'unreviewed whitelist structure IDs outside land inventory: {sorted(unknown)}')
+    if unknown := EXTRA.keys() - WHITELIST_OWNERS:
+        raise ValueError(f'whitelist structure IDs without declared field ownership: {sorted(unknown)}')
+    if unknown := SPACING.keys() - {r['structure_set'] for r in land.values()}:
+        raise ValueError(f'unreviewed spacing structure-set IDs outside land inventory: {sorted(unknown)}')
+    if unknown := WEIGHTS.keys() - SPACING.keys():
+        raise ValueError(f'weight override has no owned spacing structure-set ID: {sorted(unknown)}')
     structures, sets = {}, {}
     flat = dict(override_global_flatness_check=True, enable_flatness_check=True,
                 flatness_check_allow_non_solid_blocks=False, flatness_check_mode='MANUAL',
@@ -174,12 +199,9 @@ def settings():
     for name, row in land.items():
         pad = {'W': 0, 'C': 1, 'M': 1, 'L': 2, 'E': 4}[row['impact']]
         # Leave the marine-shared placement and archaeology alone.
-        if name in ('minecraft:shipwreck_beached', 'minecraft:trail_ruins'):
+        if name in totems or name in ('minecraft:shipwreck_beached', 'minecraft:trail_ruins'):
             continue
         item = dict(override_global_overlap_padding=True, overlap_padding=pad)
-        # Filter hillside totems without changing their shared ocean grid.
-        if name == 'takesapillage:villager_totem_inland':
-            item.update(flat)
         if name in EXTRA:
             item['whitelisted_biomes'] = sorted(EXTRA[name])
         structures[name] = item
@@ -189,15 +211,28 @@ def settings():
         item = dict(override_global_spacing_and_separation_modifier=True, spacing=spacing, separation=separation)
         if name in WEIGHTS:
             weights = {name.split(':')[0]+':'+k: v for k,v in WEIGHTS[name].items()}
-            assert weights.keys() == {n for n,r in land.items() if r['structure_set'] == name}
+            members = {n for n, r in land.items() if r['structure_set'] == name}
+            if weights.keys() != members:
+                raise ValueError(f'{name}: structure-set weight membership differs: {sorted(weights.keys() ^ members)}')
             item['structure_weights'] = weights
         sets[name] = item
+    if missing := EXTRA.keys() - structures.keys():
+        raise ValueError(f'whitelist changes are not projected for protected structure IDs: {sorted(missing)}')
     config = json.loads(CONFIG.read_text())
+    rosters = {key: unique_rows(config[key], 'name', 'Structurify ' + key) for key in ('structures', 'structure_sets')}
+    stale = {name for name in WHITELIST_OWNERS - EXTRA.keys()
+             if 'whitelisted_biomes' in rosters['structures'].get(name, {})}
+    if stale:
+        raise ValueError(f'review stale owned whitelisted_biomes for structure IDs: {sorted(stale)}')
     for key, changes in [('structures', structures), ('structure_sets', sets)]:
-        current = {r['name']: r for r in config[key]}
+        current = rosters[key]
+        if key == 'structures':
+            for name in sorted(totems):
+                current[name] = dict(name=name, is_disabled=True)
         for name, values in sorted(changes.items()):
             item = current.setdefault(name, {'name': name})
-            assert not item.get('is_disabled'), name
+            if item.get('is_disabled', False) is not False:
+                raise ValueError(f'Structurify {key}: refusing owned edit to disabled or invalid ID {name}')
             item.update(values)
         config[key] = list(current.values())
     return config
@@ -235,7 +270,9 @@ def main():
     parser.add_argument('--write', action='store_true')
     args = parser.parse_args()
     expected = dict(files())
-    stale = [p for p in PACK.rglob('*') if p.is_file() and p not in expected]
+    stale = sorted(p for p in PACK.rglob('*') if p.is_file() and p not in expected)
+    if args.write and stale:
+        raise SystemExit('Review stale outputs before writing: ' + str(stale))
     for path, content in expected.items():
         data = content if isinstance(content, bytes) else (json.dumps(content, indent=2)+'\n').encode()
         if path.exists() and path.read_bytes() == data:

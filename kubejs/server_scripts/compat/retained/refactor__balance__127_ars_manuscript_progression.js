@@ -1,7 +1,8 @@
 // Ars is the programmable formal-magic system. Its book and writing desk are early
 // shells; depth proofs set complexity and per-glyph origin tags preserve provenance.
 
-var BC_FORMAL_MAGIC = JsonIO.read('kubejs/config/formal_magic_domains.json') || { glyphs: [] }
+const BC_FORMAL_MAGIC = global.bcReadFormalMagic()
+ServerEvents.tags('item', function (event) { global.bcRegisterFormalMagicTags(event, BC_FORMAL_MAGIC) })
 
 function bcFormalExists(id) {
     try { return Item.exists(id) } catch (e) { return false }
@@ -18,20 +19,19 @@ function bcFormalGlyphInput(input) {
 }
 
 function bcFormalGlyph(event, spec) {
-    // JsonIO supplies Java strings; use JS regex semantics like the tag builder.
-    var name = String(spec[0])
-    var tier = spec[1]
+    const name = spec[0]
+    const tier = spec[1]
     // A fifth field constrains a part catalyst to its actual Tinkers material.
-    var catalyst = bcFormalGlyphInput(spec[3])
+    const catalyst = bcFormalGlyphInput(spec[3])
     if (spec.length > 4) {
         catalyst.item.type = 'forge:partial_nbt'
         catalyst.item.nbt = { Material: String(spec[4]) }
     }
-    var output = name.indexOf(':') >= 0 ? name : 'ars_nouveau:glyph_' + name
+    const output = name.indexOf(':') >= 0 ? name : 'ars_nouveau:glyph_' + name
     if (!bcFormalExists(output)) return
-    var glyphName = output.substring(output.indexOf(':') + 1).replace(/^glyph_/, '')
+    const glyphName = output.substring(output.indexOf(':') + 1).replace(/^glyph_/, '')
 
-    var tierData = {
+    const tierData = {
         1: { exp: 27, proof: '#kubejs:formal_magic/proof/common' },
         2: { exp: 55, proof: '#kubejs:formal_magic/proof/rare' },
         3: { exp: 160, proof: '#kubejs:formal_magic/proof/epic' }
@@ -52,13 +52,18 @@ function bcFormalGlyph(event, spec) {
 }
 
 ServerEvents.recipes(function (event) {
-    var glyphs = (BC_FORMAL_MAGIC.glyphs || []).concat(BC_FORMAL_MAGIC.addon_glyphs || [])
-    for (var i = 0; i < glyphs.length; i++) {
-        var glyphOutput = glyphs[i][0].indexOf(':') >= 0 ? glyphs[i][0] : 'ars_nouveau:glyph_' + glyphs[i][0]
-        event.remove({ output: glyphOutput })
+    if (!bcFormalExists('ars_nouveau:novice_spell_book')) return
+    Object.keys(BC_FORMAL_MAGIC.proofs).forEach(function (tier) {
+        if (!BC_FORMAL_MAGIC.proofs[tier].some(bcFormalExists)) {
+            throw new Error('[formal-magic] no installed reagent for required proof ' + tier)
+        }
+    })
+    const glyphs = BC_FORMAL_MAGIC.glyphs.concat(BC_FORMAL_MAGIC.addon_glyphs)
+    for (let i = 0; i < glyphs.length; i++) {
+        const glyphOutput = glyphs[i][0].indexOf(':') >= 0 ? glyphs[i][0] : 'ars_nouveau:glyph_' + glyphs[i][0]
+        if (bcFormalExists(glyphOutput)) event.remove({ output: glyphOutput })
     }
-    var quarantined = BC_FORMAL_MAGIC.quarantined_glyphs || []
-    for (var q = 0; q < quarantined.length; q++) event.remove({ output: quarantined[q].id })
+    BC_FORMAL_MAGIC.quarantined_glyphs.forEach(function (entry) { event.remove({ output: entry.id }) })
 
     event.remove({ output: 'ars_nouveau:novice_spell_book' })
     event.remove({ output: 'ars_nouveau:apprentice_spell_book' })
@@ -108,6 +113,6 @@ ServerEvents.recipes(function (event) {
         result: { item: 'ars_nouveau:archmage_spell_book' }
     }).id('ars_nouveau:archmage_spell_book_upgrade')
 
-    for (var g = 0; g < glyphs.length; g++) bcFormalGlyph(event, glyphs[g])
+    for (let g = 0; g < glyphs.length; g++) bcFormalGlyph(event, glyphs[g])
 
 })

@@ -9,7 +9,7 @@ ServerEvents.recipes(function (event) {
     ].forEach(function (id) { event.remove({ id: id }) })
 
     // Keep the native Conduit, alloy, rods, and fluid pipe visible in the craft.
-    // Meteor Certus supplies the control component without an ME network.
+    // A blaze rod supplies the control component; this recipe has no Certus input.
     event.remove({ id: 'create:crafting/materials/mechanical_conduit' })
     event.shaped('create_aquatic_ambitions:mechanical_conduit',
         ['IMI', 'IAI', 'PUP'], {

@@ -33,7 +33,32 @@ ServerEvents.recipes(function (event) {
 
     for (var i = 0; i < BC_RAW_METAL_RECIPE_ROUTES.length; i++) {
         var route = BC_RAW_METAL_RECIPE_ROUTES[i]
-        event.remove({ id: route.source })
-        event.shapeless(route.output, route.ingredients).id(route.id)
+        var sources = []
+        event.addedRecipes.forEach(function (recipe) {
+            if (!recipe.removed && String(recipe.getId()) === route.source) sources.push(recipe)
+        })
+        if (sources.length === 0) event.forEachRecipe({ id: route.source }, function (recipe) {
+            if (!recipe.removed) sources.push(recipe)
+        })
+        // These are replacements, not standalone recovery recipes. An upstream
+        // pack intentionally disabling one should not get a new equivalent ID.
+        if (!sources.length) continue
+        if (sources.length !== 1) {
+            console.warn('[ore-policy] ambiguous live source ' + route.source + '; conversion omitted')
+            continue
+        }
+        var staged = null
+        try {
+            staged = event.shapeless(route.output, route.ingredients)
+            if (!staged || staged.json === null) throw new Error('serializer rejected conversion')
+            staged.id(route.id)
+            // A staged source at the same ID can shadow an earlier native row.
+            // Retire that original too, rather than reviving it after this move.
+            event.remove({ id: route.source })
+            sources[0].removed = true
+        } catch (error) {
+            if (staged) staged.removed = true
+            console.warn('[ore-policy] unable to convert ' + route.source + ': ' + error)
+        }
     }
 })

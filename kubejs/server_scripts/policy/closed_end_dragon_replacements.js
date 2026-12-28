@@ -29,40 +29,52 @@ ServerEvents.recipes(function (event) {
         'tconstruct:tools/modifiers/worktable/enchantment_converting/unenchant_tool'
     ]
 
-    function replaceClosedDragonIngredient(value) {
-        if (value === null || value === undefined || typeof value !== 'object') return 0
+    var dragonTags = {
+        'minecraft:dragon_breath': 'forge:bloods/dragon',
+        'minecraft:dragon_head': 'forge:skulls/dragon',
+        'minecraft:dragon_egg': 'forge:eggs/dragon'
+    }
+    function replaceClosedDragonIngredient(value, seen) {
+        if (!value || typeof value !== 'object') return
         if (Array.isArray(value)) {
-            var arrayChanges = 0
-            value.forEach(function (entry) { arrayChanges += replaceClosedDragonIngredient(entry) })
-            return arrayChanges
+            value.forEach(function (entry) { replaceClosedDragonIngredient(entry, seen) })
+            return
         }
-
-        var changes = 0
-        if (value.item === 'minecraft:dragon_breath') {
+        if (Object.prototype.hasOwnProperty.call(dragonTags, value.item)) {
+            // NBT-bearing or custom typed predicates cannot simply become tag ingredients.
+            if (value.type || value.nbt || value.tag) throw new Error('unexpected typed dragon predicate')
+            value.tag = dragonTags[value.item]
             delete value.item
-            value.tag = 'forge:bloods/dragon'
-            changes++
-        } else if (value.item === 'minecraft:dragon_head') {
-            delete value.item
-            value.tag = 'forge:skulls/dragon'
-            changes++
-        } else if (value.item === 'minecraft:dragon_egg') {
-            delete value.item
-            value.tag = 'forge:eggs/dragon'
-            changes++
+            seen.changed = true
         }
-        Object.keys(value).forEach(function (key) { changes += replaceClosedDragonIngredient(value[key]) })
-        return changes
+        if (Object.keys(dragonTags).some(function (item) { return dragonTags[item] === value.tag })) seen.present = true
+        Object.keys(value).forEach(function (key) {
+            if (['conditions', 'forge:conditions', 'nbt', 'result', 'results', 'output', 'outputs'].indexOf(key) < 0) {
+                replaceClosedDragonIngredient(value[key], seen)
+            }
+        })
     }
 
     customDragonConsumers.forEach(function (id) {
+        var found = false
         event.forEachRecipe({ id: id }, function (recipe) {
-            var data = JSON.parse('' + recipe.json)
-            var changes = replaceClosedDragonIngredient(data)
-            if (changes < 1) throw new Error('[closed-end] expected vanilla dragon ingredient in ' + id)
-            event.remove({ id: id })
-            event.custom(data).id(id)
+            if (recipe.removed) return
+            found = true
+            try {
+                recipe.serialize()
+                var data = JSON.parse('' + recipe.json)
+                var seen = {changed: false, present: false}
+                replaceClosedDragonIngredient(data, seen)
+                if (!seen.present) throw new Error('expected native dragon ingredient or approved tag')
+                if (seen.changed) {
+                    event.custom(data).id(id)
+                    recipe.removed = true
+                }
+            } catch (error) {
+                console.warn('[closed-end] did not convert ' + id + ': ' + error)
+            }
         })
+        if (!found && Platform.isLoaded(id.split(':')[0])) console.warn('[closed-end] no active consumer ' + id)
     })
 
     event.remove({ output: 'minecraft:elytra' })
@@ -83,9 +95,9 @@ ServerEvents.recipes(function (event) {
         result: { item: 'minecraft:elytra' },
         acceptMirrored: false
     }).id('kubejs:dragon_ecology/mechanical_elytra')
-    event.shaped('2x minecraft:elytra', ['S S', ' E ', 'S S'], {
+    event.shaped('minecraft:elytra', ['S S', ' E ', 'S S'], {
         S: '#forge:scales/dragon', E: 'minecraft:elytra'
-    }).id('kubejs:dragon_ecology/quark_elytra_duplication')
+    }).keepIngredient('minecraft:elytra').id('kubejs:dragon_ecology/quark_elytra_duplication')
 
     event.remove({ output: 'createdeco:netherite_sheet' })
     event.custom({

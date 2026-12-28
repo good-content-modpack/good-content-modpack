@@ -20,16 +20,18 @@ from structure_loot_inputs import NbtReader, VANILLA
 
 CACHE = Path.home()/'.cache/bc/packwiz-downloads'
 OUT = ROOT/'build/wilderness-review'
-ARCHIVES = {'minecraft': zipfile.ZipFile(CACHE/'vanilla'/VANILLA['filename'])}
-for ns, mod in [('quark','quark'), ('farmersdelight','farmers-delight'),
-                ('immersive_weathering','immersive-weathering-forge')]:
+@functools.cache
+def archive(namespace):
+    if namespace == 'minecraft':
+        return zipfile.ZipFile(CACHE/'vanilla'/VANILLA['filename'])
+    mod = {'quark': 'quark', 'farmersdelight': 'farmers-delight', 'immersive_weathering': 'immersive-weathering-forge'}[namespace]
     pin = tomllib.loads((ROOT/f'mods/{mod}.pw.toml').read_text())
-    ARCHIVES[ns] = zipfile.ZipFile(CACHE/'mods'/pin['filename'])
+    return zipfile.ZipFile(CACHE/'mods'/pin['filename'])
 
 
 def read(name, kind, ext='json'):
     ns, path = name.split(':') if ':' in name else ('minecraft',name)
-    raw = ARCHIVES[ns].read(f'assets/{ns}/{kind}/{path}.{ext}')
+    raw = archive(ns).read(f'assets/{ns}/{kind}/{path}.{ext}')
     if ext == 'json':
         return json.loads(raw)
     return Image.open(io.BytesIO(raw)).convert('RGBA')
@@ -72,6 +74,19 @@ def rotate(p,axis,angle,center=(8,8,8)):
     return xyz
 
 
+def rotate_element(point, rotation):
+    axis, angle, origin = rotation['axis'], rotation['angle'], rotation['origin']
+    position = rotate(point, axis, angle, origin)
+    if rotation.get('rescale'):
+        # FaceBakery scales the axes perpendicular to the element's rotation
+        # axis about the same origin, before applying any blockstate transform.
+        factor = 1 / math.cos(math.radians(22.5 if abs(angle) == 22.5 else 45))
+        for coordinate in range(3):
+            if coordinate != 'xyz'.index(axis):
+                position[coordinate] = origin[coordinate] + (position[coordinate] - origin[coordinate]) * factor
+    return position
+
+
 @functools.cache
 def texture(name,tint):
     img = read(name,'textures','png').crop((0,0,16,16))
@@ -107,7 +122,7 @@ def faces(spec):
                 pts = []
                 for p in corners[side]:
                     if 'rotation' in element:
-                        r = element['rotation']; p = rotate(p,r['axis'],r['angle'],r['origin'])
+                        p = rotate_element(p, element['rotation'])
                     for axis in ('x','y'):
                         if axis in variant:
                             p = rotate(p,axis,-variant[axis])
@@ -143,8 +158,12 @@ def sprite(spec,turn,elevation):
     return canvas
 
 
+AIR = {'minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'}
+
+
 def view(nbt,turn=-36,pitch=28):
     blocks = {tuple(e['pos']): nbt['palette'][e['state']] for e in nbt['blocks']}
+    occupied = {pos for pos, block in blocks.items() if block['Name'] not in AIR}
     w,_,l = nbt['size']
     for x in range(-1,w+1):
         for z in range(-1,l+1):
@@ -155,13 +174,13 @@ def view(nbt,turn=-36,pitch=28):
     canvas = Image.new('RGBA',(1500,1500))
     for pos in sorted(blocks,key=lambda k:project(k,turn,angle)[2]):
         block = blocks[pos]
-        if block['Name']=='minecraft:air':
+        if block['Name'] in AIR:
             continue
         x,y,_ = project(pos,turn,angle)
         img = sprite(json.dumps(block,sort_keys=True),turn,angle)
         if pos[1]==0:
             i,_,j = pos
-            shadow = sum((i+dx,1,j+dz) in blocks for dx,dz in ((1,0),(0,-1),(1,-1)))
+            shadow = sum((i+dx,1,j+dz) in occupied for dx,dz in ((1,0),(0,-1),(1,-1)))
             img = ImageEnhance.Brightness(img).enhance(1-.091*shadow)
         canvas.alpha_composite(img,(round(622+80*x),round(622+80*y)))
     return canvas.crop(canvas.getbbox())

@@ -71,6 +71,8 @@ class SessionLifecycleTest {
     @Test fun fontSuiteRejectsMissingExtraOrDuplicateLiveRoutes() {
         val roster = "nether=0.3333, aether=0.3333, bumblezone=0.3333"
         DimensionFonts.requireAudit(roster)
+        DimensionFonts.requireAudit("nether=0,3333, aether=0,3333, bumblezone=0,3333")
+        DimensionFonts.requireAudit("nether=٠٫٣٣٣٣, aether=٠٫٣٣٣٣, bumblezone=٠٫٣٣٣٣")
         for (invalid in listOf("none", roster.substringBeforeLast(", "), "$roster, end=0.0001", "$roster, nether=0.3333"))
             assertThrows(IllegalArgumentException::class.java) { DimensionFonts.requireAudit(invalid) }
     }
@@ -119,6 +121,14 @@ class SessionLifecycleTest {
         assertThrows(IllegalStateException::class.java) { pair.assertUnchanged() }
     }
 
+    @Test fun standaloneCandidateUsesClientParentAndRejectsHardlinkedAlias(@TempDir root: Path) {
+        val client = zip(root.resolve("downloaded-client.zip"))
+        val server = zip(root.resolve("elsewhere/downloaded-server.zip"))
+        assertEquals(root.toRealPath(), CandidateLocator.locate(client, server).release)
+        val alias = Files.createLink(root.resolve("aliased-server.zip"), client)
+        assertThrows(IllegalArgumentException::class.java) { CandidateLocator.locate(client, alias) }
+    }
+
     @Test fun defaultDiscoveryNeverPairsDifferentReleases(@TempDir root: Path) {
         zip(root.resolve("dist/a/client/good-content.zip")); zip(root.resolve("dist/b/server/good-content.zip"))
         assertThrows(IllegalArgumentException::class.java) { CandidateLocator.locate(root) }
@@ -139,14 +149,13 @@ class SessionLifecycleTest {
     @Test fun freshLogWindowsUseByteOffsetsAndRejectTruncation(@TempDir root: Path) {
         val log = root.resolve("server.log")
         Files.writeString(log, "old 世界 🐀 Saved the game\n")
-        val offset = Files.size(log)
-        assertEquals("", readLogFrom(log, offset).text)
+        val cursor = LogCursor(log, Files.size(log))
+        assertTrue(cursor.poll().lines.isEmpty())
         Files.writeString(log, "new Saved the game\n", java.nio.file.StandardOpenOption.APPEND)
-        val fresh = readLogFrom(log, offset)
-        assertEquals("new Saved the game\n", fresh.text)
-        assertEquals(Files.size(log), fresh.nextOffset)
+        assertEquals(listOf("new Saved the game"), cursor.poll().lines)
+        assertEquals(Files.size(log), cursor.nextOffset)
         Files.writeString(log, "truncated")
-        assertThrows(IllegalStateException::class.java) { readLogFrom(log, fresh.nextOffset) }
+        assertThrows(IllegalStateException::class.java) { cursor.poll() }
     }
 
     @Test fun normalStopRequiresFreshCompleteSaveAndZeroExit(@TempDir root: Path) {
@@ -168,8 +177,20 @@ class SessionLifecycleTest {
         }
     }
 
+    private fun testRepoRoot(value: String? = System.getProperty("bc.repo.root")): Path {
+        require(!value.isNullOrBlank()) { "Run through Gradle or set -Dbc.repo.root=/path/to/good-content-modpack" }
+        return Path.of(value).toAbsolutePath().normalize()
+    }
+
+    @Test fun directTestsExplainMissingCheckoutProperty() {
+        for (value in listOf(null, "  ")) {
+            val error = assertThrows(IllegalArgumentException::class.java) { testRepoRoot(value) }
+            assertTrue(error.message.orEmpty().contains("-Dbc.repo.root="))
+        }
+    }
+
     @Test fun invalidPublicRequestsStopBeforeAcquiringTheRuntimeLock(@TempDir root: Path) {
-        val repo = Path.of(System.getProperty("bc.repo.root"))
+        val repo = testRepoRoot()
         val badRequests = listOf(
             listOf("test.main.kts", "dev"), listOf("test.main.kts", "smoke", "--minutes", "1"),
             listOf("test.main.kts", "soak", "--minutes", "0"),
@@ -192,13 +213,13 @@ class SessionLifecycleTest {
     }
 
     @Test fun materializerBoundaryChecks(@TempDir root: Path) {
-        val repo = Path.of(System.getProperty("bc.repo.root"))
+        val repo = testRepoRoot()
         Commands.run(listOf("python3", "-m", "unittest", "discover", "-s", "src/test/python", "-p", "test_materialize_client.py", "-v"), repo, root.resolve("python.log"),
             mapOf("TMPDIR" to root.toString()), Duration.ofSeconds(30))
     }
 
     @Test fun worldAxiomSupervisorBoundaryChecks(@TempDir root: Path) {
-        val repo = Path.of(System.getProperty("bc.repo.root"))
+        val repo = testRepoRoot()
         // Separate local shell-transaction suite, not part of the materializer's
         // 30-second budget and not a change to any runtime acceptance deadline.
         // Discovery now includes 31 process-heavy scenarios. Bound each batch separately,

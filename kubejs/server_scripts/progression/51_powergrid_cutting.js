@@ -4,30 +4,46 @@
 ServerEvents.recipes(function (event) {
     if (!Platform.isLoaded('powergrid') || !Platform.isLoaded('machine_parts')) return
 
-    var ids = Ingredient.of('#minecraft:wooden_slabs').itemIds
-    if (!ids || !ids.length) throw new Error('PowerGrid cutting requires the loaded wooden-slab tag')
-    var slabs = []
-    for (var i = 0; i < ids.length; i++) slabs.push('' + ids[i])
-    slabs.sort()
-    var seen = {}
-    slabs.forEach(function (slab) {
-        // Sanitize namespace and path for a deterministic unique recipe ID;
-        // a tag expansion collision must fail instead of losing a native slab.
-        var key = slab.replace(/[^a-z0-9_./:-]/g, '_').replace(/[:/]/g, '_')
-        if (seen[key]) throw new Error('PowerGrid slab recipe ID collision: ' + seen[key] + ' vs ' + slab)
-        seen[key] = slab
-        event.shapeless(Item.of(slab, '{machine_parts:{empty_circuit_slab:1}}'),
-            [slab, 'tconstruct:large_plate'])
-            .id('kubejs:powergrid_cutting/prepare/' + key)
-    })
-    // Forge's partial-NBT Ingredient accepts a list of concrete loaded items.
-    // Keep PowerGrid's exact native cutting ID for every tagged slab species.
-    event.remove({ id: 'powergrid:cutting/empty_circuit_slabs' })
-    event.custom({
-        type: 'create:cutting',
-        ingredients: [{ type: 'forge:partial_nbt', items: slabs,
-            nbt: { machine_parts: { empty_circuit_slab: 1 } } }],
-        processingTime: 50,
-        results: [{ item: 'powergrid:empty_circuit', count: 2 }]
-    }).id('powergrid:cutting/empty_circuit_slabs')
+    var cut = 'powergrid:cutting/empty_circuit_slabs'
+    var staged = []
+    function stage(id, data) {
+        var recipe = event.custom(data)
+        if (!recipe || recipe.json === null) throw new Error('Serializer refused ' + id)
+        staged.push(recipe)
+        recipe.id(id)
+    }
+    try {
+        var ids = Ingredient.of('#minecraft:wooden_slabs').itemIds
+        if (!ids || !ids.length) throw new Error('PowerGrid cutting requires the loaded wooden-slab tag')
+        if (!Item.exists('tconstruct:large_plate')) throw new Error('PowerGrid cutting requires the loaded large plate')
+        var slabs = [], seen = new Set()
+        for (var i = 0; i < ids.length; i++) {
+            var slab = String(ids[i])
+            var match = /^([a-z0-9_.-]+):([a-z0-9_./-]+)$/.exec(slab)
+            if (!match || match[1] === '.' || match[1] === '..' || match[2].split('/').some(part => part === '' || part === '.' || part === '..')
+                || !Item.exists(slab)) throw new Error('Invalid live PowerGrid slab: ' + slab)
+            if (!seen.has(slab)) { seen.add(slab); slabs.push(slab) }
+        }
+        slabs.sort().forEach(function (slab) {
+            // Strict native NBT matches the default untagged slab and survives
+            // recipe sync. Refuse other stack data rather than overwriting it.
+            stage('kubejs:powergrid_cutting/prepare/' + slab.replace(':', '/'), {
+                type: 'minecraft:crafting_shapeless',
+                ingredients: [{ type:'forge:nbt', item:slab }, { item:'tconstruct:large_plate' }],
+                result: { item:slab, nbt:{ machine_parts:{ empty_circuit_slab:1 } } }
+            })
+        })
+        stage(cut, {
+            type: 'create:cutting',
+            ingredients: [{ type: 'forge:partial_nbt', items: slabs,
+                nbt: { machine_parts: { empty_circuit_slab: 1 } } }],
+            processingTime: 50,
+            results: [{ item: 'powergrid:empty_circuit', count: 2 }]
+        })
+    } catch (error) {
+        staged.forEach(recipe => { recipe.removed = true })
+        event.remove({ id:cut }) // Do not re-enable the unpriced native path.
+        throw new Error('[powergrid-cutting] ' + error)
+    }
+    event.remove({ id:cut })
 })

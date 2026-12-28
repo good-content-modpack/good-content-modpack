@@ -25,7 +25,7 @@ class RemoteLandingCursorTest {
                     relocation == 0 && previousDimension != dimension
                 val x = if (nativeFont) cursor.furthestX() - 96.0 else cursor.nextX()
                 val prior = last[dimension]
-                if (prior != null) assertTrue(abs(x - prior) >= 9999.0,
+                if (prior != null) assertTrue(abs(x - prior) >= 10_000.0,
                     "repeated $dimension landing too close to its prior landing")
                 assertTrue(visited.getOrPut(dimension) { mutableSetOf() }.add(floor(x / 16).toInt()),
                     "revisited $dimension chunk at $x")
@@ -49,9 +49,10 @@ class RemoteLandingCursorTest {
         val cursor = RemoteLandingCursor()
         cursor.observe(10000.5)
         cursor.observe(9904.5)
-        assertEquals(20000.5, cursor.nextX())
+        assertEquals(20001.5, cursor.nextX())
+        assertEquals(10_000.0, cursor.nextX() - 1 - 10000.5)
         cursor.observe(25100.5)
-        assertEquals(35100.5, cursor.nextX())
+        assertEquals(35101.5, cursor.nextX())
         assertThrows(IllegalArgumentException::class.java) { cursor.observe(Double.NaN) }
     }
 }

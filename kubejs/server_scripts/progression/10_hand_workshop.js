@@ -1,6 +1,5 @@
 // The ordinary Create workshop does not depend on these metallurgical recipes.
-function bcRegisterDistinctGroutRecipes(event) {
-    var palette = JsonIO.read('kubejs/data/kubejs/tags/items/grout_linings.json').values
+function bcRegisterDistinctGroutRecipes(event, palette) {
     // Any three distinct indexes have two bit positions that project them onto
     // three different corners of a square. Merge one of the two diagonals:
     // exactly one of those merges keeps the three occupied corners separate.
@@ -9,7 +8,6 @@ function bcRegisterDistinctGroutRecipes(event) {
         for (var high = low * 2; high < palette.length; high *= 2) {
             for (var flip = 0; flip < 2; flip++) {
                 var groups = [[], [], []]
-                // JsonIO returns a Java list; its forEach callback has no index.
                 for (var index = 0; index < palette.length; index++) {
                     var first = (index & low) ? 1 : 0
                     var second = (index & high) ? 1 : 0
@@ -40,13 +38,16 @@ ServerEvents.recipes(function (event) {
     }).id('kubejs:hand_workshop/tconstruct/blank_red_sand_cast')
 
     // Replace clay/sand defaults, keeping the same native grout and Seared Brick IDs.
-    event.remove({ output: 'tconstruct:grout' })
-    event.remove({ input: 'tconstruct:grout' })
-    bcRegisterDistinctGroutRecipes(event)
-    event.smelting('tconstruct:seared_brick', 'tconstruct:grout')
-        .id('kubejs:hand_workshop/grout/seared_brick')
-    event.blasting('tconstruct:seared_brick', 'tconstruct:grout')
-        .id('kubejs:hand_workshop/grout/seared_brick_blasting')
+    var palette = global.bcGroutRecipePalette()
+    if (palette) {
+        event.remove({ output: 'tconstruct:grout' })
+        event.remove({ input: 'tconstruct:grout' })
+        bcRegisterDistinctGroutRecipes(event, palette)
+        event.smelting('tconstruct:seared_brick', 'tconstruct:grout')
+            .id('kubejs:hand_workshop/grout/seared_brick')
+        event.blasting('tconstruct:seared_brick', 'tconstruct:grout')
+            .id('kubejs:hand_workshop/grout/seared_brick_blasting')
+    }
 
     // Keep the existing stone conversion restrictions; grout no longer relies on them.
     ;[

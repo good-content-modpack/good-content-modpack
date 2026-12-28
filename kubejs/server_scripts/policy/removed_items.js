@@ -1,6 +1,6 @@
 // Narrow deny policy. Each listed output is intentionally unavailable; unlike
 // the former staging script this never scans arbitrary recipe JSON.
-var BC_DISABLED_ITEMS = (JsonIO.read('kubejs/config/quarantined_items.json') || { items: [] }).items || []
+var BC_DISABLED_ITEMS = global.bcEnforcedCraftingRules().quarantine.items
 ServerEvents.recipes(function (event) {
     ;[
         'createdieselgenerators:bulk_fermenting/lava',
@@ -235,10 +235,10 @@ if (Platform.isLoaded('the_deep_void')) {
     })
 }
 
-// Remove every registered offer that produces a disabled potion-delivery item.
-// Regular potion filters are NBT-specific so plain water offers remain legal.
-var BC_TRADE_REGISTRIES = Java.loadClass('net.minecraft.core.registries.BuiltInRegistries')
-var BC_TRADE_POTIONS = Java.loadClass('net.minecraft.world.item.alchemy.Potions')
+// Static factory filters only for entirely retired delivery item IDs.
+// The actual regular-potion stack is classified before the merchant menu opens
+// by startup_scripts/policy/saved_merchant_offers.js, for fresh and saved offers.
+// An exact Forge NBT ingredient cannot distinguish named potions or custom-effect water.
 // TECH-01: these exact meteor materials and authored AE2 palette outputs must
 // come through world discovery or their gated recipes, not villager offers.
 // Keep ordinary Create/PowerGrid components tradable; they are parallel roots.
@@ -265,21 +265,6 @@ function bcRemovePotionTrades(event) {
         .forEach(function (output) {
             event.removeTrades(MoreJS.ofTradeFilter({ firstItem: '*', secondItem: '*', outputItem: output }))
         })
-
-    var iterator = BC_TRADE_REGISTRIES.POTION.iterator()
-    while (iterator.hasNext()) {
-        var potion = iterator.next()
-        if (potion.equals(BC_TRADE_POTIONS.WATER)) continue
-        var potionId = '' + BC_TRADE_REGISTRIES.POTION.getKey(potion)
-        event.removeTrades(MoreJS.ofTradeFilter({
-            firstItem: '*',
-            secondItem: '*',
-            outputItem: {
-                type: 'forge:nbt', item: 'minecraft:potion', count: 1,
-                nbt: '{Potion:"' + potionId + '"}'
-            }
-        }))
-    }
 }
 
 MoreJSEvents.villagerTrades(function (event) {

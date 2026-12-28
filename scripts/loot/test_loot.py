@@ -112,7 +112,8 @@ class Projections(unittest.TestCase):
                 load_owners(root)
 
     def test_filter_inventory_observes_separate_progression_rules(self):
-        ids = ['minecraft:wheat_seeds', 'ae2:sky_stone_block', 'minecraft:raw_gold', 'minecraft:bread']
+        ids = ['minecraft:wheat_seeds', 'ae2:sky_stone_block', 'minecraft:raw_gold', 'minecraft:bread',
+               'minecraft:gold_nugget']
         captured = json.loads(subprocess.check_output(['node', ROOT / SOURCE / 'filters.js'], cwd=ROOT,
                                                       input=json.dumps(ids), text=True))
         self.assertIn(ids[0], captured['chest_context'])
@@ -351,10 +352,12 @@ class Rewards(unittest.TestCase):
     def test_independent_field_types_match_pre_cut_hook_rates_and_coverage(self):
         js = r'''
 const vm = require('node:vm'), fs = require('node:fs')
-const {script, cases, tools, surface} = JSON.parse(fs.readFileSync(0, 'utf8'))
+const {script, cases, tools, surface, local} = JSON.parse(fs.readFileSync(0, 'utf8'))
+const supplies = {}
 const rules = {}
 const event = {addLootTableModifier(...ids) {
   return {removeLoot() {return this}, apply(fn) {
+    if (fn.name === 'addLocalSupply') for (const id of ids) (supplies[id] ??= []).push(fn)
     if (fn.name === 'addFieldEquipment') for (const id of ids) {
       if (rules[id]) throw Error('duplicate field roll: ' + id)
       rules[id] = fn
@@ -388,10 +391,27 @@ for (const id of surface) {
     const got = []
     wear = 25
     quantity = 4
-    rules[id]({getLevel: () => level, getRandom: () => ({nextFloat: () => roll, nextInt: n => n-1}),
-      getLoot: () => ({size: () => filled + got.length, add: s => got.push(s.kind)})})
-    if (String(got) !== String(tools.slice(0,count))) throw Error([id,level,filled,got])
+    for (let start = 0; start < tools.length; start++) {
+      got.length = 0
+      rules[id]({getLevel: () => level, getRandom: () => ({nextFloat: () => roll, nextInt: n => n === 18 ? start : n-1}),
+        getLoot: () => ({size: () => filled + got.length, add: s => got.push(s.kind)})})
+      const first = filled > 9 ? start : 0
+      if (String(got) !== String(tools.concat(tools).slice(first,first+count))) throw Error([id,level,filled,got])
+    }
   }
+}
+if (String(Object.keys(supplies).sort()) !== String(Object.keys(local).sort())) throw Error('local coverage')
+for (const [id, entries] of Object.entries(local)) {
+  if (supplies[id].length !== entries.length) throw Error(id)
+  entries.forEach(([kind,rate], i) => {
+    for (const [level,filled,roll,win] of [['overworld',26,rate-1e-7,true], ['overworld',0,rate+1e-7,false],
+        ['overworld',27,0,false], ['nether',0,0,false]]) {
+      const got = []
+      supplies[id][i]({getLevel: () => level, getRandom: () => ({nextFloat: () => roll, nextInt: n => n-1}),
+        getLoot: () => ({size: () => filled, add: s => got.push(s.kind)})})
+      if (String(got) !== (win ? (kind === 'rod' ? rod : bowl) : '')) throw Error([id,kind,got])
+    }
+  })
 }
 const types = tools.concat(Array.from({length:24}, (_,i) => 'part' + i))
 for (const [id, rate] of cases) {
@@ -438,7 +458,28 @@ for (const [id, rate] of cases) {
         tools = sorted(set().union(*field['tools'].values()))
         self.assertEqual(16, len(tools))
         subprocess.run(['node', '-e', js], check=True, text=True, input=json.dumps({
-            'script': (ROOT / rewards.SUPPLEMENTS).read_text(), 'cases': cases, 'tools': tools, 'surface': surface}))
+            'script': (ROOT / rewards.SUPPLEMENTS).read_text(), 'cases': cases, 'tools': tools, 'surface': surface,
+            'local': self.local_supplies(field)}))
+
+    def local_supplies(self, field):
+        local = {}
+        for kind, groups in field['local_supplies'].items():
+            for reference, roots in groups.items():
+                group, rate, _, _ = field['sites'][reference]
+                for root in roots:
+                    local.setdefault(root, []).append((kind, rate / len(field['tools'][group])))
+        return local
+
+    def test_local_supply_coverage(self):
+        local = self.local_supplies(self.design['field_equipment'])
+        self.assertEqual([('rod', .5/3)], local['minecraft:chests/village/village_fisher'])
+        for key in ('artifacts:chests/campsite_chest', 'artifacts:chests/campsite_barrel', 'minecraft:chests/shipwreck_supply'):
+            self.assertEqual([('rod', .30/3), ('bowl', .30/3)], local[key])
+        self.assertEqual([('bowl', .30/3)], local['kaleidoscope_cookery:chest/village_chest'])
+        for key in self.owners:
+            if key.startswith(('minecraft:chests/village/', 'kaisyn:village/')) and key.endswith('_house'):
+                self.assertEqual([('bowl', .05)], local[key])
+        self.assertNotIn('minecraft:chests/village/village_toolsmith', local)
 
     def test_generated_post_roll_uses_exact_roots_and_separate_draws(self):
         js = r'''
@@ -503,6 +544,10 @@ console.log(JSON.stringify(Object.fromEntries(Object.entries(rules).map(([id,g])
                     expected.append(['thirst:terracotta_water_bowl', 1])
                 if general and not high:
                     expected.extend([f'global:{i}', 1] for i in range(24))
+                if not high and len(expected) < 27:
+                    for kind, _ in self.local_supplies(field).get(key, []):
+                        expected.append(['starcatcher:starcatcher_rod' if kind == 'rod' else 'thirst:terracotta_water_bowl', 1])
+                if general and not high:
                     expected.append(['water_collection:bayberry_juice', 1])
                 self.assertEqual(expected, actual['added'], key)
         for root in ('simple_dungeon', 'bastion_other', 'bastion_treasure'):
@@ -581,8 +626,9 @@ class Discovery(unittest.TestCase):
         errors = verify_coverage({MINE: {'native': 'vanilla'}}, {}, {MINE, 'new:box'},
                                  {MINE: 'mod!other'}, {MINE: {'type': 'loot_table', 'name': 'gone:x'}})
         self.assertEqual(3, len(errors))
-        self.assertEqual({MINE, SHIP}, sidecar_targets({'selector': {'type': 'names', 'config': [MINE, SHIP]}}))
-        self.assertEqual({MINE}, sidecar_targets({'name': MINE}))
+        self.assertEqual({MINE, SHIP}, sidecar_targets('test/modifiers/loot_tables/matched.json',
+                                                     {'selector': {'type': 'names', 'config': [MINE, SHIP]}}))
+        self.assertEqual({MINE}, sidecar_targets('test/mantle/loot_injectors/matched.json', {'name': MINE}))
         self.assertEqual(({MINE}, set()), forge_links({'conditions': [{'condition': 'minecraft:inverted',
             'term': {'condition': 'forge:loot_table_id', 'loot_table_id': 'chests/abandoned_mineshaft'}}]}))
 

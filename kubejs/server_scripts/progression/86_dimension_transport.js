@@ -19,15 +19,8 @@ ServerEvents.recipes(function (event) {
     if (partConstruction) { chestKey.H = 'tconstruct:tool_handle'; chestKey.L = 'tconstruct:large_plate' }
     event.shaped('littlelogistics:chest_car', partConstruction ? ['HCL', 'PGP', 'R R'] : [' C ', 'PGP', 'R R'], chestKey)
         .id('littlelogistics:chest_car')
-    // Its settings-bearing datapack recipe owns the Nether gate when Manufacturing is present;
-    // without it retain the original pack root rather than falling back to upstream.
-    if (!Platform.isLoaded('machine_parts')) {
-        event.remove({ output: 'littlelogistics:steam_locomotive' })
-        event.shaped('littlelogistics:steam_locomotive', [' G ', 'BFB', 'RCR'], {
-            G: 'minecraft:gold_ingot', B: 'minecraft:blaze_rod',
-            F: 'minecraft:furnace', R: 'minecraft:rail', C: 'littlelogistics:seater_car'
-        }).id('littlelogistics:steam_locomotive')
-    }
+    // data/littlelogistics/recipes/steam_locomotive.json replaces the upstream ID
+    // and owns both Nether-gated bills. Leave other datapacks' exact IDs alone.
 
     // Quicksoil itself is the Aether's native fast path. Swets and skyroot
     // turn a small found patch into enough blocks to expand the route.

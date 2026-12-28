@@ -17,12 +17,22 @@ function run(manufacturing) {
     smelting: () => ({ id() {} }), blasting: () => ({ id() {} }),
     forEachRecipe({ id }, visit) { if (original.has(id)) visit(original.get(id)) },
     custom(recipe) { return { id(id) { output.set(id, copy(recipe)) } } },
-    shaped(result, pattern, key) { return this.custom({ result, pattern, key }) },
+    shaped(result, pattern, key) {
+      const data = { result, pattern, key }
+      const built = this.custom(data)
+      built.keepIngredient = input => { data.keepIngredient = input; return built }
+      return built
+    },
     shapeless(result, ingredients) { return this.custom({ result, ingredients }) }
   }
-  const context = vm.createContext({ global: {}, JsonIO: { read: json }, Item: { exists: () => true },
+  const itemBuilder = {displayName() { return this }, texture() { return this }, color() { return this }}
+  const context = vm.createContext({ global: {}, JsonIO: { read: json, readString: read }, Item: { exists: () => true },
     Platform: { isLoaded: mod => mod !== 'machine_parts' || manufacturing },
-    ServerEvents: { recipes: apply => apply(event) } })
+    StartupEvents: {registry: (_, register) => register({create: () => itemBuilder})},
+    ServerEvents: { recipes: apply => apply(event), tags() {} } })
+  vm.runInContext(read('kubejs/startup_scripts/progression/grout_aggregate.js'), context)
+  vm.runInContext(read('kubejs/startup_scripts/policy/00_crafting_policy_schema.js'), context)
+  vm.runInContext(read('kubejs/startup_scripts/policy/01_formal_magic_schema.js'), context)
   function execute(file) { vm.runInContext(read('kubejs/server_scripts/' + file + '.js'), context, { filename: file }) }
   execute('utility/10_recipe_surface_helpers')
   execute('progression/10_hand_workshop')
@@ -82,6 +92,7 @@ function run(manufacturing) {
     assert.ok(!output.has('kubejs:tech/pneumatic/advanced/jet_boots_upgrade_' + tier))
     assert.ok(json('kubejs/config/quarantined_items.json').items.includes('pneumaticcraft:jet_boots_upgrade_' + tier))
   }
+  execute('compat/retained/refactor__questionable__70_formal_magic_domains')
   execute('compat/retained/refactor__balance__127_ars_manuscript_progression')
   const catalyst = glyph => output.get('kubejs:formal_magic/ars/glyph/' + glyph).inputItems[3].item
   for (const [id] of json('kubejs/config/formal_magic_domains.json').addon_glyphs) {
@@ -104,7 +115,7 @@ function run(manufacturing) {
     return builder
   } } }
   const replacements = [], removed = new Set(), uses = new Map()
-  event.replaceInput = (filter, from, to) => replacements.push([filter.id || filter.output, from, to])
+  event.replaceInput = (filter, from, to) => (filter.or || [filter]).forEach(branch => replacements.push([branch.id || branch.output, from, to]))
   event.remove = filter => removed.add(filter.id || filter.output)
   context.Java = { loadClass: () => ({}) }
   context.ItemEvents = { rightClicked: (id, handler) => uses.set(id, handler) }

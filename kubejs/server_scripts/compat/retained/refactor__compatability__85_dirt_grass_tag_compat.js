@@ -5,7 +5,9 @@ var BC_DIRT_IDENTITY_RECIPES = [
     'immersive_weathering:sandy_dirt',
     'unearthed:siltstone',
     'unearthed:conglomerate',
-    'dawnoftimebuilder:rammed_dirt'
+    'dawnoftimebuilder:rammed_dirt',
+    // Exact data override owns the wetting-only difference; don't broaden it.
+    'kaleidoscope_cookery:bamboo_tray/wetting/dirt_to_mud'
 ]
 ServerEvents.recipes(function (event) {
     event.replaceInput({ not: BC_DIRT_IDENTITY_RECIPES }, 'minecraft:dirt', '#kubejs:dirt_like')

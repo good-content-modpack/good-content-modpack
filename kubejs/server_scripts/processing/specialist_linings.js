@@ -18,8 +18,9 @@ ServerEvents.recipes(event => {
     // basalt and sandstone never pay the scarce gabbro or granite fractions.
     const products = {'minecraft:stone':'subwild:gravel_pile'}
     Object.keys(groups).forEach(item => groups[item].split(' ').forEach(host => { products[host] = item }))
-    const roster = JSON.parse(String(JsonIO.readString('kubejs/data/kubejs/tags/items/grout_linings.json')))
-    roster.values.forEach(host => {
+    const roster = global.bcGroutRecipePalette()
+    if (!roster) return
+    roster.forEach(host => {
         const parent = host.replace(/^subwild:(hot|molten|wet|mossy)_/, 'minecraft:')
         const item = products[parent]
         // Whole obsidian goes to Wheels, smooth red sandstone is color-held,
@@ -32,7 +33,9 @@ ServerEvents.recipes(event => {
                 .id('kubejs:specialist/'+host.replace(':','/')+(wet ? '_wet' : '_dry'))
         })
     })
+})
 
+ServerEvents.recipes(event => {
     // Restrict synthesis, not cobble restoration, finishing, matching pebble
     // assembly, conventional sandstones or fired clay. Cover queued rewrites too.
     const blocked = new Set([

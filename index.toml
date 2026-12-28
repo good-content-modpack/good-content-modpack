@@ -2214,7 +2214,7 @@ hash = "2c06d4977f42ef555c9e76104ccf2e868c6a6afb1018c578e9a88ef60e20654c"
 
 [[files]]
 file = "config/coldsweat/world.toml"
-hash = "36df2d7cdb038f2202acc83924c9c6341ef666c67e1c1e7ff63ee9c42f303726"
+hash = "1e4e1cec16a9294e081b130e5d90e973f21c18e47f7ce01426ef9309850601f3"
 
 [[files]]
 file = "config/collective.json5"
@@ -2299,10 +2299,6 @@ hash = "61e1ebe08f18b4c22f4ad655eef46af833338185d9ca1bfc2914ac39fc1bbbb5"
 [[files]]
 file = "config/emi_ores-client.json"
 hash = "bd0181b4bd21e38255e41f96d789d660c25c1bc90a51b7589b5390d266cdedfb"
-
-[[files]]
-file = "config/endermanoverhaul.json"
-hash = "90eddc876d428a4b96df81f23ed8d8b2cbdb3d2c284ff85cd2278f5464f13a2b"
 
 [[files]]
 file = "config/enhancedai/Mobs/Break anger/break_anger_config.json"
@@ -2594,7 +2590,7 @@ hash = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
 
 [[files]]
 file = "config/incontrol/spawn.json"
-hash = "2d8bac53f833ee32cbfadb217e7938c7c88b9165345fb2f082f7a5978a94a83f"
+hash = "293948cf8920b8bc530bba2c5fd51798bf007bd2c1403ee218ab7c0451a6a695"
 
 [[files]]
 file = "config/incontrol/spawner.json"
@@ -3286,7 +3282,7 @@ hash = "84aa0f2a16ceb4a368e01fbf0fc6afc36eb06869e5327d629193a08a0ebeb645"
 
 [[files]]
 file = "config/structurify.json"
-hash = "9b314ee04afe00f23ff447fe280d656c06f882bd619c4898d9d4a0fe7f0029c4"
+hash = "6b6dc68e07bab3c1cdafb5b0462532eb4cac82d1e07bda2c04f99b32afa2b4f7"
 
 [[files]]
 file = "config/subwild-common.toml"
@@ -4559,18 +4555,6 @@ hash = "379991497d5f45b571aebf776efb5a848e065d146d7d6a12ffd09bcde57f19cf"
 [[files]]
 file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_campsite.json"
 hash = "40600ffa370d1affc4603a488fbef927da76f77abdbd83c7259e963ad59df035"
-
-[[files]]
-file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_totem_inland.json"
-hash = "6d52004a00ba4d54ea3dd43608952f100ac7dd7e31a21cbe102e909bfe486a49"
-
-[[files]]
-file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_totem_mountain.json"
-hash = "379991497d5f45b571aebf776efb5a848e065d146d7d6a12ffd09bcde57f19cf"
-
-[[files]]
-file = "datapacks/wilderness_finds/data/takesapillage/tags/worldgen/biome/has_structure/villager_totem_shore.json"
-hash = "729b4204f01dfe3b14fd47c304dc216ae460e982cb04a9d92ee77014e47bd8b2"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/towns_and_towers/tags/worldgen/biome/has_structure/pillager_outpost_beach.json"
@@ -6889,10 +6873,6 @@ file = "kubejs/assets/kubejs/textures/block/brass_machine_block_top.png"
 hash = "67c0e054c009e639d2412e054f1e2938518efa9f20d31a10daa53caf9503d3f9"
 
 [[files]]
-file = "kubejs/assets/kubejs/textures/block/bronze_block.png"
-hash = "424b29e649e5006ba374abd5c6dc0e292950578733c9e74cc25e2d74230543c8"
-
-[[files]]
 file = "kubejs/assets/kubejs/textures/block/copper_machine_block_bottom.png"
 hash = "a536afdc83b6996bb5e8ad23fad2b3f828e50995a15f107e65e64c1ef2e98fd2"
 
@@ -6963,14 +6943,6 @@ hash = "03fe94d7217ef9de112664301883b2a69c430bb76524772941eaea2db0d2101c"
 [[files]]
 file = "kubejs/assets/kubejs/textures/item/brass_utility_assembly.png"
 hash = "e4ffa1b57c8135a4751a1b07e847de67dbd0359c981144ed7b36f27671c6b367"
-
-[[files]]
-file = "kubejs/assets/kubejs/textures/item/bronze_ingot.png"
-hash = "8d0edda8571efb61f38a5e4bf191137fdd137eab620c8a6803bba2cdac23f1ef"
-
-[[files]]
-file = "kubejs/assets/kubejs/textures/item/bronze_nugget.png"
-hash = "2ab0d780401d617585ac323b5133fe6e805626ffefc31ab9084c3c01578227cf"
 
 [[files]]
 file = "kubejs/assets/kubejs/textures/item/bumblezone_font_grout.png"
@@ -9878,7 +9850,7 @@ hash = "e5c2cc7e5a17f968ad6c3d1da8d79ffdc13d1a3f42e3378ef6825e1fed0d3af1"
 
 [[files]]
 file = "kubejs/config/brass_inputs.json"
-hash = "58d95a8dc9c20a5408d6498d2a1e826a1f7ce31d2422feb56fb0d17b0dd40f35"
+hash = "34e7daaa0aab5d496e0ef2794a50bd1ae1e0bc79ea70b9d2bbef0ddb6ccc1c1f"
 
 [[files]]
 file = "kubejs/config/client.properties"
@@ -9894,7 +9866,7 @@ hash = "68e2b6eeb401fab31811918a6d28a8148c8a9c64b9553ec71a1136f2b07a52fa"
 
 [[files]]
 file = "kubejs/config/crafting_policy.json"
-hash = "78ab6d8a10fbf599965aa07b7a4de4cf594aaf12d5757735b41b4789e5d761cf"
+hash = "31f99629948c5ef7b3a8acfabb48f7e60a57747f9b09e1ab2693b0f800ec0439"
 
 [[files]]
 file = "kubejs/config/cross_mod_boundaries.json"
@@ -9954,7 +9926,7 @@ hash = "36e083f53675987e2ef476b161e6045732046110d30d9e9bb9005b3a33210a98"
 
 [[files]]
 file = "kubejs/config/terrain_recovery.json"
-hash = "0bcbd2af2d32c6bf7a351aaa66dee2917c1a7857614701381280c31523ff74c3"
+hash = "7bfa3364a01b19cef38a915912a7b09cd23eb9efe26763d0b925c88092e2c6f3"
 
 [[files]]
 file = "kubejs/config/workshop_textures.json"
@@ -10386,7 +10358,7 @@ hash = "4f56267d08c6bb7ed2779c068c20e3c1e339174570a47a7b6162a3dea1bc60b6"
 
 [[files]]
 file = "kubejs/data/ars_nouveau/forge/biome_modifier/rare_archwood_mix.json"
-hash = "75a1e9994252a2f6be926d1c5a9067a723c162b6b188c419de4b2f2917b850a2"
+hash = "a75d5d611e58e3c80bbf0244f82a8a8351c4e8c4aa0f3a1c56da5343aa6d5ae5"
 
 [[files]]
 file = "kubejs/data/ars_nouveau/recipes/ritual_harvest.json"
@@ -11570,7 +11542,7 @@ hash = "906f60d7baf60c95294c0e4dbd443d50842beeb6122584bd82d71f62ca82a514"
 
 [[files]]
 file = "kubejs/data/cross_mod_fixes/tags/entity_types/legacy_underground_ambient_denied.json"
-hash = "ad9ec0dad3f817bddb0e1bd1173be334086693b234dd836d4fe88bb81f73c55a"
+hash = "1c2aa0d337a685c967cb6451f3e83e60fad62ff7c65727222ec8cbb7dff39ef1"
 
 [[files]]
 file = "kubejs/data/cross_mod_fixes/tags/items/seared_melter_heat_sources.json"
@@ -11626,7 +11598,7 @@ hash = "5743e6225fe222bd75cc6812494a7a6179482615e36e1bd1a17f6bc1ae564df5"
 
 [[files]]
 file = "kubejs/data/depth_scaled_cave_encounters/director_ecologies/end.json"
-hash = "7851b99f737ef211c05356eb4b354757bbea2969bfd7af20fc4a7620af26e33e"
+hash = "ab7525d61efc68fdb334e12155ca8e391a3f3078f03eca16c76253525566a842"
 
 [[files]]
 file = "kubejs/data/depth_scaled_cave_encounters/director_ecologies/sculk.json"
@@ -11658,7 +11630,7 @@ hash = "024149960d939a3f23632a30777a355b155e4b6e7a82ba9b174d18d402478cfe"
 
 [[files]]
 file = "kubejs/data/depth_scaled_cave_encounters/geological_ecologies/mineral_rifts.json"
-hash = "37c4380c78de95ec99108d25b141f73fa5819e3ec890194f5ad3461d8eb66959"
+hash = "0c960b3aff602ce276e46fe12d0bfcead6492aa945366ade68da4471a26408e2"
 
 [[files]]
 file = "kubejs/data/depth_scaled_cave_encounters/geological_ecologies/ochre_tombs.json"
@@ -12103,14 +12075,6 @@ hash = "1d3cf5a74900fee31bc64fd7e8f94e5cdb3afa716dced052f268f88d4d22335c"
 [[files]]
 file = "kubejs/data/emi_loot/emi_loot_data/table_exclusions.json"
 hash = "e05dce55ec60d1c3e040b6141cdbedff35bb1d6d4e1ce64cb86c83fe5ac6314f"
-
-[[files]]
-file = "kubejs/data/endermanoverhaul/tags/worldgen/biome/end_islands_spawns.json"
-hash = "e7eb45654cde40fcfa4ae92defac7d4904a5b2cbda3653205e3d9fbd0801082f"
-
-[[files]]
-file = "kubejs/data/endermanoverhaul/tags/worldgen/biome/end_spawns.json"
-hash = "e7eb45654cde40fcfa4ae92defac7d4904a5b2cbda3653205e3d9fbd0801082f"
 
 [[files]]
 file = "kubejs/data/enhancedai/tags/items/valid_fisher_rods.json"
@@ -17338,7 +17302,7 @@ hash = "21e64bbcbae7f4b515729a258c4c011635716d521c89fc49bc487a481820c717"
 
 [[files]]
 file = "kubejs/server_scripts/policy/exploration_rewards.js"
-hash = "ec0c1a31bd6131f6a4cdd78687e3c83ae917376a21d6fb35bef1ed28764428e5"
+hash = "be6a49106a5bb3b22897258100689614f650e7f48ed4eabaff846b6baa786b88"
 
 [[files]]
 file = "kubejs/server_scripts/policy/global_loot_progression.js"
@@ -17638,7 +17602,7 @@ hash = "faa8d9dd7808baa08b4b7a30623c99e1a8b22a86a6870a58769863da41505b87"
 
 [[files]]
 file = "kubejs/startup_scripts/progression/bronze_stock.js"
-hash = "eb5535176362e82aea1d4e92174c8190aee0fd5066bcb7f560b8bca6378db2da"
+hash = "26ef5c39b2968e7933f88aad6ef7d40fea0616a64bdf9a8656cf2641a401616c"
 
 [[files]]
 file = "kubejs/startup_scripts/progression/grout_aggregate.js"
@@ -18068,11 +18032,6 @@ metafile = true
 [[files]]
 file = "mods/emi.pw.toml"
 hash = "09455e81afb0af9383c906f8b48854c1a037ccd26cf7edcecc9685ebb8233e39"
-metafile = true
-
-[[files]]
-file = "mods/enderman-overhaul.pw.toml"
-hash = "f29e468a2aa1801bc8d9fdb0608b148d3e6eca97b25ef146a3e5d26bdff03f89"
 metafile = true
 
 [[files]]

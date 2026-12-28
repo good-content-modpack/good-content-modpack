@@ -756,23 +756,15 @@
     },
     {
       "name": "takesapillage:villager_totem_inland",
-      "override_global_overlap_padding": true,
-      "overlap_padding": 0,
-      "override_global_flatness_check": true,
-      "enable_flatness_check": true,
-      "flatness_check_allow_non_solid_blocks": false,
-      "flatness_check_mode": "MANUAL",
-      "flatness_check_max_height_difference": 1
+      "is_disabled": true
     },
     {
       "name": "takesapillage:villager_totem_mountain",
-      "override_global_overlap_padding": true,
-      "overlap_padding": 0
+      "is_disabled": true
     },
     {
       "name": "takesapillage:villager_totem_shore",
-      "override_global_overlap_padding": true,
-      "overlap_padding": 0
+      "is_disabled": true
     },
     {
       "name": "towns_and_towers:mimic_desert",
@@ -998,6 +990,10 @@
       "name": "ivp:small_village_taiga",
       "override_global_overlap_padding": true,
       "overlap_padding": 2
+    },
+    {
+      "name": "takesapillage:villager_totem_ocean",
+      "is_disabled": true
     }
   ],
   "structure_sets": [

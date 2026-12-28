@@ -4,160 +4,32 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 MC_VERSION=1.20.1
 FORGE_VERSION=47.4.29
 FORGE_COORD="$MC_VERSION-$FORGE_VERSION"
+# Official Forge Maven checksum for the exact installer coordinate above.
+FORGE_INSTALLER_SHA256='a60f4e219abc6ae5ab5c9c0458741fbb8aba15deaf444810ff61bf3e94e907f4'
 fail() { printf 'package failed: %s\n' "$*" >&2; exit 1; }
 
-reject_test_support() {
-  python3 - "$ROOT/mods" <<'PY'
-import pathlib, sys, zipfile
-for artifact in pathlib.Path(sys.argv[1]).glob('*.jar'):
-    with zipfile.ZipFile(artifact) as archive:
-        if 'META-INF/bc-playtest-support.json' in archive.namelist():
-            raise SystemExit(f'nonshipping playtest support must not enter a distribution: {artifact}')
-PY
-}
+artifact_inputs() { python3 -B "$ROOT/scripts/package_artifact_inputs.py" "$@"; }
 
-copy_content() {
-  local target="$1" path
-  mkdir -p "$target"
-  for path in config defaultconfigs datapacks defaultresources globalresources kubejs mods resourcepacks shaderpacks tacz trees options.txt; do
-    [ ! -e "$ROOT/$path" ] || cp -a "$ROOT/$path" "$target/"
-  done
-}
+reject_test_support() { artifact_inputs check-no-test-support "${1:-$ROOT/mods}"; }
 
 resolve_artifacts() {
+  [[ "$2" == client || "$2" == server ]] || fail 'artifact side must be client or server'
   local cache_root="${BC_PACKAGE_ARTIFACT_CACHE:-$HOME/.cache/bc/packwiz-downloads}"
-  local manifest_root="${3:-$ROOT}"
-  python3 - "$manifest_root" "$1" "$2" "$cache_root" <<'PY'
-import fcntl, fnmatch, hashlib, os, pathlib, shutil, sys, tempfile, tomllib, urllib.request
-root, target, side, cache_root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], pathlib.Path(sys.argv[4]).expanduser()
-client_only = ('ambientsounds*','bettergrassify*','configured*','controlling*','embeddium*','entityculling*','hold-my-items*','mouse-tweaks*','no-more-popups*','no-recipe-book*','oculus*','presence-footsteps*','shoulder-surfing*','sound-physics*','the-one-probe*','true-darkness*','darkness*')
-stats = {'hits': 0, 'downloads': 0, 'uncached': 0}
-
-def new_hasher(algorithm, manifest):
-    try:
-        return hashlib.new(algorithm)
-    except ValueError as error:
-        raise SystemExit(f"unsupported hash algorithm for {manifest}: {algorithm}") from error
-
-def file_digest(path, algorithm, manifest):
-    digest = new_hasher(algorithm, manifest)
-    with path.open('rb') as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-def download(url, destination, algorithm=None, manifest=None):
-    digest = new_hasher(algorithm, manifest) if algorithm else None
-    request = urllib.request.Request(url, headers={'User-Agent':'good-content-packager/1.0'})
-    with urllib.request.urlopen(request, timeout=120) as response, destination.open('wb') as output:
-        while chunk := response.read(1024 * 1024):
-            output.write(chunk)
-            if digest:
-                digest.update(chunk)
-    return digest.hexdigest() if digest else None
-
-def materialize(source, destination):
-    if destination.exists() or destination.is_symlink():
-        destination.unlink()
-    try:
-        os.link(source, destination)
-    except OSError:
-        if destination.exists() or destination.is_symlink():
-            destination.unlink()
-        shutil.copy2(source, destination)
-
-manifest_files = []
-for folder in ('mods','resourcepacks','shaderpacks','tacz'):
-    manifest_files.extend((folder, manifest) for manifest in sorted((root / folder).glob('*.pw.toml')))
-classified_paths = {manifest for _, manifest in manifest_files}
-# These pins feed the cave-encounters native fixture only. Never ship them or
-# exempt other, unreviewed manifests from the unclassified-input check.
-classified_paths.update(root / 'test-support' / 'cave-encounters' / name
-                        for name in ('cataclysm.pw.toml', 'lionfishapi.pw.toml'))
-ignored_roots = tuple(root / folder for folder in ('build', 'dist', 'generated', '.gradle', '.git'))
-unclassified = sorted(
-    path for path in root.rglob('*.pw.toml')
-    if path not in classified_paths and not any(ignored in path.parents for ignored in ignored_roots)
-)
-if unclassified:
-    raise SystemExit("unclassified Packwiz manifests: " + ', '.join(str(path) for path in unclassified))
-
-for folder, manifest in manifest_files:
-        data = tomllib.loads(manifest.read_text())
-        if data.get('side', 'both') not in ('both', side):
-            continue
-        name = data.get('filename', '')
-        if not name or pathlib.PurePath(name).name != name:
-            raise SystemExit(f"invalid artifact filename for {manifest}: {name!r}")
-        if side == 'server' and any(fnmatch.fnmatch(name.lower(), pattern.lower()) for pattern in client_only):
-            continue
-        download_data = data.get('download', {})
-        url = download_data.get('url')
-        if not url and download_data.get('mode') == 'metadata:curseforge':
-            cf = data.get('update', {}).get('curseforge', {})
-            url = f"https://www.curseforge.com/api/v1/mods/{cf['project-id']}/files/{cf['file-id']}/download"
-        if not url:
-            raise SystemExit(f"manifest has no resolvable download URL: {manifest}")
-        destination = target / folder / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        algorithm = download_data.get('hash-format', '').replace('-', '').lower()
-        expected = download_data.get('hash', '').lower()
-        if algorithm and expected:
-            cache = cache_root / folder / name
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            lock_path = cache.with_name(f'.{cache.name}.lock')
-            with lock_path.open('a+b') as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                if cache.is_file() and file_digest(cache, algorithm, manifest) == expected:
-                    stats['hits'] += 1
-                else:
-                    descriptor, temporary_name = tempfile.mkstemp(prefix=f'.{cache.name}.', suffix='.tmp', dir=cache.parent)
-                    os.close(descriptor)
-                    temporary = pathlib.Path(temporary_name)
-                    try:
-                        actual = download(url, temporary, algorithm, manifest)
-                        if actual != expected:
-                            raise SystemExit(f"hash mismatch for {manifest}: expected {expected}, got {actual}")
-                        os.replace(temporary, cache)
-                        stats['downloads'] += 1
-                    finally:
-                        temporary.unlink(missing_ok=True)
-            materialize(cache, destination)
-        else:
-            temporary = destination.with_name(f'.{destination.name}.tmp')
-            temporary.unlink(missing_ok=True)
-            download(url, temporary)
-            os.replace(temporary, destination)
-            stats['uncached'] += 1
-        if not destination.is_file():
-            raise SystemExit(f"resolved artifact is missing beside manifest {manifest}: {destination}")
-        if not algorithm or not expected:
-            raise SystemExit(f"manifest must declare a digest: {manifest}")
-        actual = file_digest(destination, algorithm, manifest)
-        if actual != expected:
-            raise SystemExit(f"resolved artifact hash mismatch for {manifest}: expected {expected}, got {actual}")
-
-print(f"artifact cache: side={side} hits={stats['hits']} downloads={stats['downloads']} uncached={stats['uncached']}")
-PY
+  artifact_inputs resolve "${3:-$ROOT}" "$1" "$2" "$cache_root"
 }
 
 stage_side() {
   local side="$1" target="$2"
-  copy_content "$target"
-  # This local source JAR has no Packwiz side metadata. Never install it on the server.
-  if [ "$side" = server ]; then
-    rm -f -- "$target"/mods/first-person-particle-culling-*.jar
-  fi
-  if [ "$side" = server ] && [ -d "$ROOT/server-config/config-overrides" ]; then
-    mkdir -p "$target/config"
-    cp -a "$ROOT/server-config/config-overrides/." "$target/config/"
-  fi
+  [[ "$side" == server ]] || fail 'only the server archive uses tree staging'
+  artifact_inputs copy-server "$ROOT" "$target"
   resolve_artifacts "$target" "$side"
 }
 
 # Native ParCool and stock VS must resolve on BOTH sides, without Epic ParCool.
 # Cross-Mod Fixes & Tweaks owns the VS Mixin cancellation, never a third-party JAR edit.
 verify_upstream_interfaces() {
+  local provider='cross-mod-fixes-and-tweaks-0.1.9.jar'
+  artifact_inputs check-compatibility-provider "$ROOT/mods/$provider" "$1" "$2/mods/$provider" || return 1
   python3 -B - "$ROOT" "$1" "$2" <<'PY'
 import hashlib, json, pathlib, sys, tomllib, zipfile
 root, client, server = map(pathlib.Path, sys.argv[1:])
@@ -212,25 +84,50 @@ with zipfile.ZipFile(client) as archive:
 PY
 }
 
+verify_forge_installer() {
+  local installer="$1" actual
+  [[ -f "$installer" && ! -L "$installer" ]] || fail 'Forge installer must be a regular file'
+  actual="$(sha256sum < "$installer")" || fail 'could not read Forge installer'
+  [[ "${actual%% *}" == "$FORGE_INSTALLER_SHA256" ]] || fail 'Forge installer SHA-256 mismatch'
+}
+
+resolve_forge_installer() (
+  local installer="$1" parent temporary
+  if [[ ! -e "$installer" && ! -L "$installer" ]]; then
+    parent="$(dirname -- "$installer")"
+    mkdir -p -- "$parent"
+    temporary="$(mktemp -- "$parent/.forge-installer.XXXXXXXX")"
+    trap 'rm -f -- "$temporary"' EXIT
+    curl -q --fail --location --retry 3 --proto '=https' --proto-redir '=https' --output "$temporary" \
+      "https://maven.minecraftforge.net/net/minecraftforge/forge/$FORGE_COORD/forge-$FORGE_COORD-installer.jar"
+    verify_forge_installer "$temporary"
+    mv -T --no-clobber -- "$temporary" "$installer"
+  fi
+  verify_forge_installer "$installer"
+)
+
+copy_cached_libraries() {
+  # Reflinks are private copy-on-write files. GNU cp falls back to ordinary
+  # copying when the cache and staging tree cannot share reflinks/device.
+  cp -a --reflink=auto -- "$1/libraries" "$2/"
+}
+
 install_server() {
   local server="$1" accept_eula="$2" profile="$3" port="${4:-25565}" properties
   local installer="${BC_PACKAGE_FORGE_INSTALLER:-$HOME/.cache/bc/forge/forge-$FORGE_COORD-installer.jar}"
-  if [ ! -f "$installer" ]; then
-    mkdir -p "$(dirname "$installer")"
-    curl --fail --location --retry 3 --output "$installer.part" \
-      "https://maven.minecraftforge.net/net/minecraftforge/forge/$FORGE_COORD/forge-$FORGE_COORD-installer.jar"
-    mv -- "$installer.part" "$installer"
-  fi
+  resolve_forge_installer "$installer"
   case "$profile" in
     production) properties="$ROOT/server-config/production.properties" ;;
     *) fail "unknown server profile: $profile" ;;
   esac
   local server_cache="${BC_PACKAGE_SERVER_CACHE:-$HOME/.cache/bc/smoke/server}"
   if [ -f "$server_cache/libraries/net/minecraftforge/forge/$FORGE_COORD/unix_args.txt" ]; then
-    cp -al "$server_cache/libraries" "$server/"
+    copy_cached_libraries "$server_cache" "$server"
   else
-    cp "$installer" "$server/"
-    (cd "$server" && java -jar "$(basename "$installer")" --installServer)
+    local binary="forge-$FORGE_COORD-installer.jar"
+    cp -- "$installer" "$server/$binary"
+    verify_forge_installer "$server/$binary"
+    (cd "$server" && java -jar "$binary" --installServer)
   fi
   printf 'eula=%s\n' "$accept_eula" > "$server/eula.txt"
   cp "$properties" "$server/server.properties"
@@ -250,17 +147,52 @@ install_server() {
 
 archive_server_tree() {
   local server_dir="$1" tree="$1/server-tree"
+  artifact_inputs check-tree "$tree/good-content-server"
   (cd "$tree" && zip -q -r "$server_dir/good-content.zip" good-content-server)
   rm -rf -- "$tree"
 }
 
-package_dist() {
+publish_distribution_paths() {
+  local payload="$1" release_dir="$2" observed="$3" before="$4" manifest="$5"
+  local client="$payload/client/good-content.zip" server="$payload/server/good-content.zip"
+  [[ -f "$client" && ! -L "$client" && -s "$client" && -f "$server" && ! -L "$server" && -s "$server" ]] \
+    || fail 'both completed distribution ZIPs are required'
+  [[ -f "$observed" && ! -L "$observed" && -f "$manifest" && ! -L "$manifest" ]] && cmp -s -- "$observed" "$before" \
+    || fail 'pack version input changed during packaging'
+  sync -f -- "$payload" && sync -f -- "$manifest" || fail 'could not sync completed distribution inputs'
+  mv -T --no-clobber -- "$payload" "$release_dir" || fail 'could not publish completed distribution pair'
+  [[ ! -e "$payload" && ! -L "$payload" ]] || fail "version directory already exists: $release_dir"
+  sync -f -- "$(dirname -- "$release_dir")" || fail "distribution pair is visible; publication sync failed: $release_dir"
+  mv -T -- "$manifest" "$observed" || fail "distribution pair is visible; pack version update failed: $release_dir"
+  sync -f -- "$(dirname -- "$observed")" || fail "distribution pair is visible; version sync failed: $release_dir"
+}
+
+admit_distribution() {
+  local lock="$ROOT/.gradle/package-dist.lock" lock_fd
+  local command
+  for command in java packwiz python3 zip curl sha256sum flock; do command -v "$command" >/dev/null || fail "$command is required"; done
+  [[ ! -L "$ROOT/.gradle" && ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] || fail 'unsafe distribution lock path'
+  mkdir -p -- "$ROOT/.gradle" || fail 'could not create distribution lock directory'
+  exec {lock_fd}>>"$lock" || fail 'could not open distribution lock'
+  flock -x -n "$lock_fd" || fail 'another distribution invocation owns this checkout'
+  # Apply preflight gates from every distribution entry point.
+  python3 "$ROOT/scripts/loot" check || fail 'loot source/generated validation failed'
+  artifact_inputs plan "$ROOT" client || fail 'client artifact preflight failed'
+  artifact_inputs plan "$ROOT" server || fail 'server artifact preflight failed'
+  reject_test_support || fail 'nonshipping source artifact or unreadable JAR'
+}
+
+package_dist() (
   (($# == 0)) || fail 'distribution output is fixed at the repository dist/ directory'
-  for command in java packwiz python3 zip curl; do command -v "$command" >/dev/null || fail "$command is required"; done
-  reject_test_support
+  admit_distribution
   local out_root="$ROOT/dist"
   local current_version current_build next_build version version_dir_name release_dir client_dir server_dir stage
-  current_version="$(awk -F ' *= *' '$1 == "version" { value=$2; gsub(/^"|"$/, "", value); print value; exit }' "$ROOT/pack.toml")"
+  local work manifest='' payload escaped_version
+  [[ -f "$ROOT/pack.toml" && ! -L "$ROOT/pack.toml" && ! -L "$out_root" ]] || fail 'unsafe pack version or distribution path'
+  work="$(mktemp -d -- "$ROOT/.gradle/package.XXXXXXXX")"
+  trap 'if [[ -d "$work" ]]; then printf "package work retained: %s (planned manifest: %s)\n" "$work" "${manifest:-not written}" >&2; fi' EXIT
+  cp -- "$ROOT/pack.toml" "$work/pack.toml.before"
+  current_version="$(awk -F ' *= *' '$1 == "version" { value=$2; gsub(/^"|"$/, "", value); print value; exit }' "$work/pack.toml.before")"
   current_build="$(printf '%s' "$current_version" | sed -nE 's/^.*[^0-9]([0-9]+)$/\1/p')"
   [ -n "$current_build" ] || fail 'pack version must end in a numeric build number'
   next_build=$((10#$current_build + 1))
@@ -272,17 +204,22 @@ package_dist() {
   version_dir_name="$(printf '%s' "$version" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9._-')"
   # Previous accepted/failed candidates are evidence, not scratch space.
   mkdir -p "$out_root"
-  out_root="$(cd "$out_root" && pwd)"
+  [[ "$(stat -c '%d' -- "$out_root")" == "$(stat -c '%d' -- "$ROOT/.gradle")" ]] \
+    || fail 'distribution scratch and final directory must share one filesystem'
   release_dir="$out_root/$version_dir_name"
-  [ ! -e "$release_dir" ] || fail "version directory already exists: $release_dir"
-  client_dir="$release_dir/client"
-  server_dir="$release_dir/server"
+  [[ ! -e "$release_dir" && ! -L "$release_dir" ]] || fail "version directory already exists: $release_dir"
+  # Packwiz resolves index.toml relative to the manifest. Keep the staged manifest
+  # beside pack.toml but never replace pack.toml until the verified pair is visible.
+  manifest="$(mktemp --suffix=.toml -- "$ROOT/.packaging-manifest.XXXXXXXX")"
+  payload="$work/pair"
+  client_dir="$payload/client"
+  server_dir="$payload/server"
   stage="$server_dir/server-tree/good-content-server"
-  local escaped_version
   escaped_version="$(printf '%s' "$version" | sed 's/[&|\\]/\\&/g')"
   mkdir -p "$client_dir" "$stage"
-  sed -i -E "0,/^version *=/{s|^version *=.*$|version = \"$escaped_version\"|}" "$ROOT/pack.toml"
-  (cd "$ROOT" && packwiz curseforge export -o "$client_dir/good-content.zip" -s client -y)
+  sed -E "0,/^version *=/{s|^version *=.*$|version = \"$escaped_version\"|}" "$work/pack.toml.before" > "$manifest"
+  chmod --reference="$ROOT/pack.toml" "$manifest"
+  (cd "$ROOT" && packwiz --pack-file "$manifest" curseforge export -o "$client_dir/good-content.zip" -s client -y)
   # Record exact filenames, URLs and digests while packaging. Standalone sessions
   # materialize this lock instead of importing from or resolving the live checkout.
   python3 - "$ROOT" "$client_dir/good-content.zip" <<'PY'
@@ -319,6 +256,7 @@ with zipfile.ZipFile(output, 'a', compression=zipfile.ZIP_DEFLATED) as archive:
     archive.writestr('good-content-artifacts.json', json.dumps(lock, indent=2))
 PY
   stage_side server "$stage"
+  reject_test_support "$stage/mods"
   verify_upstream_interfaces "$client_dir/good-content.zip" "$stage" || fail 'native ParCool / VS compatibility contract failed'
   install_server "$stage" false production 25565
   cat > "$stage/SERVER_README.txt" <<'TXT'
@@ -341,8 +279,11 @@ TXT
   if [[ -n ${GC_PT_VERSION:-} ]]; then
     python3 -B "$ROOT/scripts/pt_archive.py" "$client_dir/good-content.zip" "$server_dir/good-content.zip"
   fi
-  printf 'version: %s\nclient: %s\nserver: %s\n' "$version" "$client_dir/good-content.zip" "$server_dir/good-content.zip"
-}
+  publish_distribution_paths "$payload" "$release_dir" "$ROOT/pack.toml" "$work/pack.toml.before" "$manifest"
+  rm -- "$work/pack.toml.before"
+  rmdir -- "$work"
+  printf 'version: %s\nclient: %s\nserver: %s\n' "$version" "$release_dir/client/good-content.zip" "$release_dir/server/good-content.zip"
+)
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   case "${1:-}" in

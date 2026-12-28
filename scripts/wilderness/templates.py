@@ -145,6 +145,13 @@ def encode(value):
     return 10, bytes(out)+b'\0'
 
 
+def stable_gzip(raw):
+    # Python 3.11–3.12 can copy zlib's platform OS byte when mtime is zero.
+    # The reviewed .nbt files identify the OS as unknown and use gzip level 9.
+    packed = gzip.compress(raw, compresslevel=9, mtime=0)
+    return packed[:9] + b'\xff' + packed[10:]
+
+
 def template(family, layers):
     blocks = layout(layers)
     keys = sorted(set(blocks.values()))
@@ -156,4 +163,4 @@ def template(family, layers):
         entries.append(entry)
     nbt = dict(DataVersion=3465, size=[max(axis)+1 for axis in zip(*blocks)],
                palette=list(map(state, keys)), blocks=entries, entities=[])
-    return gzip.compress(b'\x0a\x00\x00'+encode(nbt)[1], mtime=0)
+    return stable_gzip(b'\x0a\x00\x00'+encode(nbt)[1])

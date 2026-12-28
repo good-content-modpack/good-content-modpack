@@ -1,4 +1,5 @@
 ServerEvents.recipes(function (event) {
+    // Retain the vanilla advancement and saved recipe-book unlock identity.
     event.remove({ id: 'minecraft:campfire' })
     event.shaped('minecraft:campfire', [
         ' S ',
@@ -8,5 +9,5 @@ ServerEvents.recipes(function (event) {
         S: 'minecraft:stick',
         C: '#minecraft:coals',
         L: '#minecraft:logs'
-    }).id('kubejs:crafting/campfire')
+    }).id('minecraft:campfire')
 })

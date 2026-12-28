@@ -44,7 +44,8 @@ function run(fitted, wrapped) {
         shaped(out,pattern,key){return this.custom({type:'minecraft:crafting_shaped',result:result(out),pattern,key:Object.fromEntries(Object.entries(key).map(([k,v])=>[k,item(v)]))})},
         shapeless(out,ingredients){return this.custom({type:'minecraft:crafting_shapeless',result:result(out),ingredients:ingredients.map(item)})}
     }
-    const ctx=vm.createContext({global:{},JsonIO:{read:name=>JSON.parse(fs.readFileSync(path.join(root,name),'utf8'))},Platform:{isLoaded:loaded},ServerEvents:{tags(){},recipes:f=>f(event)},Item:{exists:()=>true}})
+    const ctx=vm.createContext({global:{},JsonIO:{read:name=>JSON.parse(fs.readFileSync(path.join(root,name),'utf8')),
+        readString:name=>fs.readFileSync(path.join(root,name),'utf8')},Platform:{isLoaded:loaded},ServerEvents:{tags(){},recipes:f=>f(event)},Item:{exists:()=>true}})
     function execute(name) {vm.runInContext(fs.readFileSync(path.join(root,'kubejs/server_scripts',name+'.js'),'utf8'),ctx,{filename:name})}
     execute('utility/10_recipe_surface_helpers')
     for (const file of ['20_meteor_logistics','30_precision_factory','40_thermal_pressure','50_electrical_control','60_aerospace','70_transition_components','80_tech_palette']) execute('progression/'+file)

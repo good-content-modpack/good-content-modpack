@@ -69,7 +69,8 @@ ServerEvents.recipes(function (event) {
         }
         if (id.startsWith('iceandfire:')) {
             // Unpack the cut sword into its exact native bill of materials.
-            var slot = data.ingredients.findIndex(function (i) { return i.item === 'iceandfire:dragonbone_sword' })
+            if (!Array.isArray(data.ingredients)) return false
+            var slot = data.ingredients.findIndex(function (i) { return i && i.item === 'iceandfire:dragonbone_sword' })
             if (slot < 0) return false
             data.ingredients.splice(slot, 1, { item: 'iceandfire:dragonbone' }, { item: 'iceandfire:dragonbone' }, { tag: 'forge:bones/wither' })
             return true
@@ -78,6 +79,7 @@ ServerEvents.recipes(function (event) {
             if (/^(key|ingredients|input\d*|pedestalItems|activation_item)$/.test(key)) visit(data[key])
         })
         if (changes && id.startsWith('malum:')) {
+            if (!Array.isArray(data.extra_items)) return false
             data.extra_items.push({ count: 1, item: id.endsWith('/weight_of_worlds') ? 'wom:diamond_greataxe' : 'epicfight:diamond_longsword' })
         }
         return changes > 0
@@ -92,11 +94,18 @@ ServerEvents.recipes(function (event) {
         var recipe = queued.get(id)
         if (!recipe) event.forEachRecipe({ id: id }, function (r) { if (!r.removed) recipe = r })
         if (!recipe) return // optional provider or deliberately removed recipe
-        recipe.serialize()
-        var data = JSON.parse(String(recipe.json))
-        if (data.type === 'unknown') data.type = String(recipe.getType())
-        if (!rewrite(id, data)) throw new Error('[tool inputs] unexpected recipe: ' + id)
-        recipe.removed = true
-        event.custom(data).id(id)
+        try {
+            recipe.serialize()
+            var data = JSON.parse(String(recipe.json))
+            if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('not a recipe object')
+            if (data.type === 'unknown') data.type = String(recipe.getType())
+            if (!rewrite(id, data)) throw new Error('unexpected tool ingredient bill')
+            var staged = event.custom(data)
+            if (!staged || staged.json === null) throw new Error('serializer rejected the recipe')
+            staged.id(id)
+            recipe.removed = true
+        } catch (error) {
+            console.warn('[tool inputs] kept ' + id + '; mandatory conversion failed: ' + error)
+        }
     })
 })

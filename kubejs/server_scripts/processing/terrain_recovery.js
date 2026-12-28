@@ -34,6 +34,7 @@
             profile.physical.forEach(function (output) {
                 keys(output, ['item', 'fraction', 'count', 'chance'], 'physical output')
                 item(output.item)
+                if (output.item === 'bloodmagic:saltpeter') fail('chemical-only output in physical profile ' + name)
                 if (outputs[output.item]) fail('duplicate output ' + name + '/' + output.item)
                 outputs[output.item] = true
                 var unit = data.physical_units[output.item]
@@ -110,9 +111,54 @@
             }
             return { id: 'kubejs:terrain_recovery/' + profile.route + '/' + entry.input.replace(':', '/'), json: json }
         })
-        var removalIds = data.remove_recipes.map(function (recipe) { return recipe.id })
-        updates.forEach(function (update) { removalIds.push(update.id) })
-        if (new Set(removalIds).size !== removalIds.length) fail('duplicate exact removal')
+        var declaredIds = data.remove_recipes.map(function (recipe) { return recipe.id })
+        var allIds = declaredIds.concat(updates.map(function (update) { return update.id }))
+        if (new Set(allIds).size !== allIds.length) fail('duplicate exact removal')
+        var declared = new Set(declaredIds)
+        var pending = new Map()
+        if (event.addedRecipes) event.addedRecipes.forEach(function (recipe) {
+            if (recipe.removed) return
+            var id = String(recipe.getId())
+            if (!declared.has(id)) return
+            if (!pending.has(id)) pending.set(id, [])
+            pending.get(id).push(recipe)
+        })
+        function matchesRemoval(json, spec) {
+            if (!json || typeof json !== 'object') return false
+            if (json.type === 'forge:conditional') {
+                return Array.isArray(json.recipes) && json.recipes.length && json.recipes.every(function (branch) {
+                    return branch && matchesRemoval(branch.recipe, spec)
+                })
+            }
+            var sifting = spec.id.indexOf('kubejs:sifting/') === 0
+            if (json.type !== (sifting ? 'createsifter:sifting' : 'create:crushing') ||
+                !Array.isArray(json.ingredients) || json.ingredients.length !== (sifting ? 2 : 1)) return false
+            var input = json.ingredients[0]
+            return input && Object.keys(input).length === 1 && input.item === spec.input
+        }
+        var queuedRemovals = []
+        var removalIds = updates.map(function (update) { return update.id })
+        data.remove_recipes.forEach(function (spec) {
+            function check(recipe) {
+                recipe.serialize()
+                var json = JSON.parse(String(recipe.json))
+                if (json && json.type === 'unknown') json.type = String(recipe.getType())
+                if (!matchesRemoval(json, spec)) {
+                    fail('unexpected exact removal input for ' + spec.id + '; expected ' + spec.input)
+                }
+            }
+            var found = false
+            event.forEachRecipe({id:spec.id}, function (recipe) {
+                if (recipe.removed) return
+                check(recipe)
+                found = true
+            })
+            ;(pending.get(spec.id) || []).forEach(function (recipe) {
+                check(recipe)
+                queuedRemovals.push(recipe)
+            })
+            if (found) removalIds.push(spec.id)
+        })
         var planned = updates.concat(installations)
         var plannedIds = new Set()
         planned.forEach(function (recipe) {
@@ -120,6 +166,7 @@
             plannedIds.add(recipe.id)
         })
         removalIds.forEach(function (id) { event.remove({ id: id }) })
+        queuedRemovals.forEach(function (recipe) { recipe.removed = true })
         planned.forEach(function (recipe) { event.custom(recipe.json).id(recipe.id) })
         console.info('[terrain-recovery] installed ' + data.entries.length + ' exact terrain recipes; no ore assays or hand routes')
     })

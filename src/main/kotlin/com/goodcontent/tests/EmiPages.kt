@@ -37,19 +37,14 @@ internal class EmiPageSweep {
 internal fun awaitEmiPageSweep(log: Path, client: ManagedProcess, evidence: SessionEvidence, ensureConnected: () -> Unit) {
     val sweep = EmiPageSweep()
     val record = Regex("emi_page_sweep\\.js#\\d+: BC_EMI_(PAGE|WRAP|FAIL) (.*)$")
-    var offset = 0L
-    var partial = ""
+    val cursor = LogCursor(log)
     while (!sweep.complete) {
         val before = sweep.visited
         client.waitUntil(if (before == 0) Duration.ofMinutes(3) else Duration.ofSeconds(60),
             "EMI index frame after $before visited pages; see $log") {
             ensureConnected()
             if (!Files.isRegularFile(log)) return@waitUntil false
-            val slice = readLogFrom(log, offset)
-            offset = slice.nextOffset
-            val lines = (partial + slice.text).split('\n')
-            partial = lines.last()
-            for (line in lines.dropLast(1)) {
+            for (line in cursor.poll().lines) {
                 val match = record.find(line.trimEnd()) ?: continue
                 val (kind, message) = match.destructured
                 check(kind != "FAIL") { "EMI scroll probe failed: $message" }

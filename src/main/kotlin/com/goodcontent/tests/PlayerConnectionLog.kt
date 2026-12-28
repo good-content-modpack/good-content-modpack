@@ -1,5 +1,24 @@
 package com.goodcontent.tests
 
+/** Startup proof only belongs to the final supervisor launch, never its closed candidate world. */
+internal class ServerStartupLog(supervised: Boolean) {
+    private var playableLaunch = !supervised
+    var ready: Boolean = false
+        private set
+
+    fun accept(line: String) {
+        check("Failed to start the minecraft server" !in line) { "server failed during startup: $line" }
+        if ("launching current world under lifecycle supervision" in line) {
+            playableLaunch = true
+            ready = false
+        } else if (playableLaunch && completion.containsMatchIn(line)) ready = true
+    }
+
+    private companion object {
+        val completion = Regex("Done \\([0-9.]+s\\)!.*For help")
+    }
+}
+
 /** A connection witness consumes complete server records exactly once, including the final kick. */
 internal class PlayerConnectionLog(private val player: String) {
     private enum class Phase { WAITING, ONLINE, KICK_SENT, REASON_SEEN, LEFT }

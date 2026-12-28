@@ -3,7 +3,8 @@
 ServerEvents.recipes(event => {
     const mill = 'kaleidoscope_cookery:millstone'
     const prefix = 'kaleidoscope_cookery:millstone/'
-    const palette = JsonIO.read('kubejs/data/kubejs/tags/items/grout_linings.json').values
+    const palette = global.bcGroutRecipePalette()
+    if (!palette) return
     // These exact native mill inputs now make aggregate. Polished/smooth
     // building blocks retain their other ordinary crafting/stoneworking routes.
     ;['polished_andesite_from_andesite','polished_basalt_from_basalt','polished_blackstone_from_blackstone',

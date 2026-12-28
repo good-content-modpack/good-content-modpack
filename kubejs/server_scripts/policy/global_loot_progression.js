@@ -117,13 +117,13 @@ var BC_TECH01_LOOT_REMOVE_ITEMS = [
 BC_LOOT_REMOVE_ITEMS = BC_LOOT_REMOVE_ITEMS.concat(BC_TECH01_LOOT_REMOVE_ITEMS)
 
 // Family cuts apply to loot as well as recipes; do not maintain a second list.
-var BC_LOOT_QUARANTINE = JsonIO.read('kubejs/config/quarantined_items.json') || { items: [] }
-BC_LOOT_REMOVE_ITEMS = BC_LOOT_REMOVE_ITEMS.concat(BC_LOOT_QUARANTINE.items || [])
+var BC_LOOT_RULES = global.bcEnforcedCraftingRules()
+BC_LOOT_REMOVE_ITEMS = BC_LOOT_REMOVE_ITEMS.concat(BC_LOOT_RULES.quarantine.items)
 
 // Enforce the central family contract on the loot surface. Exact selectors and
 // namespace/prefix selectors are both resolved from the live item registry, so
 // adding a governed family cannot silently leave chest or entity-drop access.
-var BC_LOOT_POLICY = JsonIO.read('kubejs/config/crafting_policy.json') || { families: [] }
+var BC_LOOT_POLICY = BC_LOOT_RULES.policy
 var BC_LOOT_ITEM_REGISTRY = Java.loadClass('net.minecraft.core.registries.BuiltInRegistries').ITEM
 var BC_LOOT_POTION_UTILS = Java.loadClass('net.minecraft.world.item.alchemy.PotionUtils')
 var BC_LOOT_POTIONS = Java.loadClass('net.minecraft.world.item.alchemy.Potions')
@@ -149,25 +149,37 @@ function bcLootSelectorMatches(id, selector) {
     return !!(selector.namespace || selector.id_prefix)
 }
 
-var bcLootRegistryIds = []
-var bcLootRegistryIterator = BC_LOOT_ITEM_REGISTRY.keySet().iterator()
-while (bcLootRegistryIterator.hasNext()) bcLootRegistryIds.push('' + bcLootRegistryIterator.next())
-
-;(BC_LOOT_POLICY.families || []).forEach(function (family) {
+var bcLootExact = new Set(BC_LOOT_REMOVE_ITEMS)
+var bcLootPatterns = []
+BC_LOOT_POLICY.families.forEach(function (family) {
     if (family.disposition !== 'cut' && family.disposition !== 'authority' && family.disposition !== 'canonical_duplicate') return
-    ;(family.selectors || []).forEach(function (selector) {
+    family.selectors.forEach(function (selector) {
         if (selector.tag) return
-        bcLootRegistryIds.forEach(function (id) {
-            if (bcLootSelectorMatches(id, selector) && BC_LOOT_REMOVE_ITEMS.indexOf(id) < 0) BC_LOOT_REMOVE_ITEMS.push(id)
-        })
+        if (selector.exact_id) bcLootExact.add(selector.exact_id)
+        else bcLootPatterns.push(selector)
     })
 })
+if (bcLootPatterns.length) {
+    var bcLootIterator = BC_LOOT_ITEM_REGISTRY.keySet().iterator()
+    while (bcLootIterator.hasNext()) {
+        var bcLootRegistryId = String(bcLootIterator.next())
+        if (!bcLootExact.has(bcLootRegistryId) && bcLootPatterns.some(function (selector) { return bcLootSelectorMatches(bcLootRegistryId, selector) })) {
+            bcLootExact.add(bcLootRegistryId)
+        }
+    }
+}
+BC_LOOT_REMOVE_ITEMS = Array.from(bcLootExact).sort()
 
 function bcLootItemExists(id) {
-    try { return Item.exists(id) } catch (e) { return false }
+    try { return Item.exists(id) }
+    catch (e) { throw new Error('[loot-policy] item lookup failed for ' + id + ': ' + e) }
 }
 
 LootJS.modifiers(function (event) {
+    // An absent optional item is fine. A broken registry adapter is not, and
+    // must be detected before publishing any part of this filter set.
+    var overworldSeeds = ['kaleidoscope_cookery:chili_seed', 'seed_nurseries:farmersdelight_rice_seeds']
+    var live = new Set(Array.from(new Set(BC_LOOT_REMOVE_ITEMS.concat(BC_CHEST_LOOT_REMOVE_SEEDS, overworldSeeds))).filter(bcLootItemExists))
     // minecraft:empty is a protected built-in table and cannot be redefined.
     var allLoot = event.addLootTableModifier(/^(?!minecraft:empty$).*$/)
     // Permit only the matching item's own harvest, never the rest of its table.
@@ -184,7 +196,7 @@ LootJS.modifiers(function (event) {
     var outsideTemplates = event.addLootTableModifier(/^(?!minecraft:empty$|minecraft:chests\/bastion_(bridge|hoglin_stable|other|treasure)$|occultism:entities\/possessed_hoglin$).*$/)
     for (var i = 0; i < BC_LOOT_REMOVE_ITEMS.length; i++) {
         var id = BC_LOOT_REMOVE_ITEMS[i]
-        if (bcLootItemExists(id)) {
+        if (live.has(id)) {
             var target = allLoot
             if (recoverable.indexOf(id) >= 0) {
                 var own = String(id).replace(':', ':blocks/')
@@ -201,11 +213,10 @@ LootJS.modifiers(function (event) {
     // Native chest context also covers structures/, village/, and root-level IDs.
     var chestLoot = event.addLootTypeModifier(BC_LOOT_CHEST_TYPE)
     for (var j = 0; j < BC_CHEST_LOOT_REMOVE_SEEDS.length; j++) {
-        if (bcLootItemExists(BC_CHEST_LOOT_REMOVE_SEEDS[j])) chestLoot.removeLoot(BC_CHEST_LOOT_REMOVE_SEEDS[j])
+        if (live.has(BC_CHEST_LOOT_REMOVE_SEEDS[j])) chestLoot.removeLoot(BC_CHEST_LOOT_REMOVE_SEEDS[j])
     }
 
     // Village kitchens also roll chili and rice. Don't touch produce, harvests or nursery loot.
     var overworldChests = event.addLootTypeModifier(BC_LOOT_CHEST_TYPE).anyDimension('minecraft:overworld')
-    if (bcLootItemExists('kaleidoscope_cookery:chili_seed')) overworldChests.removeLoot('kaleidoscope_cookery:chili_seed')
-    if (bcLootItemExists('seed_nurseries:farmersdelight_rice_seeds')) overworldChests.removeLoot('seed_nurseries:farmersdelight_rice_seeds')
+    overworldSeeds.forEach(function (id) { if (live.has(id)) overworldChests.removeLoot(id) })
 })

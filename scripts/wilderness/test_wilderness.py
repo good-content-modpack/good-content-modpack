@@ -141,8 +141,12 @@ class Finds(unittest.TestCase):
         own = {gen.PREFIX+k for k in DESIGNS}
         self.assertEqual({r['name'] for r in cfg['structure_sets']},
                          set(gen.SPACING) | {gen.PREFIX+k for k in gen.GRIDS})
+        totems = {'takesapillage:villager_totem_'+kind for kind in ('inland','mountain','shore','ocean')}
+        self.assertEqual({r['name'] for r in cfg['structures'] if r.get('is_disabled') and
+                          r['name'].startswith('takesapillage:villager_totem_')}, totems)
+        self.assertFalse(any('villager_totem' in tag for tag in gen.TAG_ADDITIONS))
         self.assertEqual({r['name'] for r in cfg['structures'] if not r.get('is_disabled')},
-                         (land | own)-{'minecraft:shipwreck_beached','minecraft:trail_ruins'})
+                         (land | own)-totems-{'minecraft:shipwreck_beached','minecraft:trail_ruins'})
         self.assertEqual({r['name'] for r in cfg['structures'] if 'whitelisted_biomes' in r}, set(gen.EXTRA))
         for key in ['structures','structure_sets']:
             self.assertEqual(len(cfg[key]),len({v['name'] for v in cfg[key]}))

@@ -3,8 +3,8 @@
 // recipes remain visible.
 var BC_RETIRED_RATLANTIS_ITEMS = [
     'rats:chunky_cheese_token', 'rats:ratlantis_portal',
-    'rats:gem_of_ratlantis', 'rats:idol_of_ratlantis',
-    'rats:oratchalcum_ore', 'rats:oratchalcum_ingot',
+    'rats:gem_of_ratlantis', 'rats:ratlantean_gem_ore', 'rats:idol_of_ratlantis',
+    'rats:oratchalcum_ore', 'rats:raw_oratchalcum', 'rats:oratchalcum_ingot',
     'rats:oratchalcum_nugget', 'rats:oratchalcum_block',
     'rats:ghost_pirat_ectoplasm', 'rats:ghost_pirat_cutlass',
     'rats:ghost_pirat_hat', 'rats:pirat_cutlass', 'rats:pirat_hat',

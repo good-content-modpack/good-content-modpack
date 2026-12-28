@@ -7,6 +7,10 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import java.util.ArrayList;
 import com.momosoftworks.coldsweat.api.util.Temperature;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
@@ -26,8 +30,25 @@ final class EnvironmentTrials {
         Ambient(){super("weather_ambient",180);}
         boolean observe() {
             if (tick==0) {
-                level.setChunkForced(0,0,true);
-                put(full,PIPE); put(A,PIPE);
+                long chunk = ChunkPos.asLong(0,0);
+                boolean alreadyForced = level.getForcedChunks().contains(chunk);
+                if (!alreadyForced) {
+                    onClose(() -> { if (level.getForcedChunks().contains(chunk))
+                        require(level.setChunkForced(0,0,false), "owned ambient force removal failed"); });
+                    require(level.setChunkForced(0,0,true), "ambient force acquisition failed");
+                }
+                var original = level.getBlockState(full);
+                require(original.isAir() && level.getBlockEntity(full) == null, "ambient origin is not unoccupied");
+                var pipe = java.util.Objects.requireNonNull(ForgeRegistries.BLOCKS.getValue(new ResourceLocation(PIPE))).defaultBlockState();
+                BlockEntity[] placed = {null};
+                onClose(() -> {
+                    if (level.getBlockState(full) == original && level.getBlockEntity(full) == null) return;
+                    require(level.getBlockState(full) == pipe && level.getBlockEntity(full) == placed[0], "foreign ambient origin replacement preserved");
+                    require(level.setBlockAndUpdate(full,original), "ambient origin restoration failed");
+                });
+                try { put(full,PIPE); }
+                finally { if (level.getBlockState(full) == pipe) placed[0] = level.getBlockEntity(full); }
+                put(A,PIPE);
             }
             if (tick<100) {
                 if (tick%4==0) level.getChunk(-6+3*(tick/20),-6+3*((tick/4)%5));
@@ -46,8 +67,6 @@ final class EnvironmentTrials {
             }
             sample("round","full",h(full),"guard",h(A));
             double actual=h(full);
-            level.removeBlock(full,false);
-            level.setChunkForced(0,0,false);
             require(Math.abs(expected-neutral)>.05,"indistinguishable ambient control");
             near(actual,expected,.05,"Cold Sweat ambient input");
             near(h(A),neutral,.01,"Weather2 fallback");
@@ -66,13 +85,15 @@ final class EnvironmentTrials {
                 move(level,A);
                 for (int i=0;i<2;i++) Temperature.set(player(level,i),CORE,0);
             }
-            if (tick==30) MinecraftForge.EVENT_BUS.register(this);
+            if (tick==30) {
+                onClose(() -> MinecraftForge.EVENT_BUS.unregister(this));
+                MinecraftForge.EVENT_BUS.register(this);
+            }
             if (tick==30 || tick==90) Temperature.set(player(level,0),CORE,tick==30?90:-90);
             if (tick==60 || tick==120) Temperature.set(player(level,0),CORE,0);
             if (tick>=30 && tick%30==0) sample("body","subject",Temperature.get(player(level,0),BODY),
                 "control",Temperature.get(player(level,1),BODY),"transitions",events.size());
             if (tick<150) return false;
-            MinecraftForge.EVENT_BUS.unregister(this);
             for (var event : events) sample("transition","stage",event.getStage().name(),"episode",event.getEpisodeId());
             require(events.stream().allMatch(e -> e.getPlayer()==player(level,0)),"unexposed player triggered episode");
             require(events.stream().map(e->e.getStage().name()).toList().equals(List.of(

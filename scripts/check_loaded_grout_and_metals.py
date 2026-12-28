@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def verify(folder):
+    if not __debug__:
+        raise RuntimeError('Grout and Metals evidence validation requires assertions; disable Python optimization')
     def read(path):
         return json.loads(path.read_text())
     regs, recipes, tags = (read(folder / (name + '.json')) for name in ('registries','recipes','tags'))

@@ -16,6 +16,7 @@ StartupEvents.registry('block', function (event) {
             .hardness(3.5)
             .resistance(6.0)
             .soundType('metal')
+            .tagBlock('minecraft:mineable/pickaxe')
             .requiresTool(true)
     })
 })

@@ -55,6 +55,23 @@ internal object TeleSoakProbes {
         return ids
     }
 
+    /** One lightweight, nonce-bound native levelKeys reply (no recipe export). */
+    fun levelReply(records: List<String>, nonce: String): List<String>? {
+        require(nonce.matches(Regex("[a-f0-9]{32}")))
+        val prefix = "BC_LEVEL_ROSTER $nonce "
+        val replies = records.mapNotNull { record ->
+            val text = serverReply.matchEntire(record)?.groupValues?.get(1) ?: return@mapNotNull null
+            text.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)
+        }
+        require(replies.size <= 1) { "duplicate native level roster reply" }
+        val fields = replies.singleOrNull()?.split(' ') ?: return null
+        val count = fields.first().toIntOrNull()
+        val entries = fields.drop(1)
+        require(count != null && count in 1..256 && entries.size == count && entries == entries.distinct().sorted() &&
+            entries.all(dimensionId::matches) && "minecraft:overworld" in entries) { "invalid native level roster reply" }
+        return entries
+    }
+
     /** The packaged server can differ from the checkout or the client manifest. */
     fun forgeTpsSource(serverLog: String): String {
         // Log4j shortens the logger and includes its marker in the pack-session profile.
@@ -69,8 +86,10 @@ internal object TeleSoakProbes {
         "one fresh Forge overall TPS result required; observed none"
     }
 
-    fun overallTpsOrNull(consoleAfterCommand: String): Double? {
-        val samples = consoleAfterCommand.lineSequence().mapNotNull { record ->
+    fun overallTpsOrNull(consoleAfterCommand: String): Double? = overallTpsOrNull(consoleAfterCommand.lineSequence())
+
+    internal fun overallTpsOrNull(records: Sequence<String>): Double? {
+        val samples = records.mapNotNull { record ->
             val message = serverReply.matchEntire(record)?.groupValues?.get(1) ?: return@mapNotNull null
             if (!message.startsWith("Overall:")) return@mapNotNull null
             val sample = requireNotNull(tpsLine.matchEntire(message)) { "malformed Forge overall TPS record" }
@@ -81,5 +100,40 @@ internal object TeleSoakProbes {
         }.toList()
         require(samples.size <= 1) { "one fresh Forge overall TPS result required; observed ${samples.size}" }
         return samples.singleOrNull()
+    }
+}
+
+/** One outstanding /forge tps request. Poll the suffix once and finish its observed log window. */
+internal class ForgeTpsReply(private val log: LogCursor) {
+    private var sample: Double? = null
+    private var end: Long? = null
+
+    fun poll(): Double? {
+        val batch = log.poll(end)
+        TeleSoakProbes.overallTpsOrNull(batch.lines.asSequence())?.let { value ->
+            require(sample == null) { "one fresh Forge overall TPS result required; observed duplicate replies" }
+            sample = value
+            end = batch.observedEnd
+        }
+        return sample.takeIf { end != null && log.nextOffset == end }
+    }
+}
+
+/** A point-in-time TPS reply and an in-flight client proof have separate clocks, not nested waits. */
+internal class TpsWhileProvingClient(private val clock: () -> Long, private val budget: ProbeDeadline,
+                                     private val proofDue: Long, private val readTps: () -> Double?,
+                                     private val beginClientProof: () -> (() -> Boolean)) {
+    private var sample: Double? = null
+    private var proof: (() -> Boolean)? = null
+    private var proved = false
+
+    fun poll(): Double? {
+        budget.requireOpen("fresh Forge TPS receipt")
+        if (sample == null) sample = readTps()
+        budget.requireOpen("fresh Forge TPS receipt")
+        if (sample == null && proof == null && clock() >= proofDue) proof = beginClientProof()
+        if (!proved) proof?.let { proved = it() }
+        budget.requireOpen("fresh Forge TPS and client proof")
+        return sample.takeIf { proof == null || proved }
     }
 }

@@ -6,7 +6,7 @@ This is a static packaging contract, not a substitute for fresh-world runtime sa
 import hashlib
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 import tomllib
 import unittest
 import zipfile
@@ -44,7 +44,16 @@ GHOSTPITCH_CFG = DEPOSITS / 'ghostpitch.cfg'
 EMBERCROWN_HOME = 'embercrown_home.json'
 
 
+def index_path(path):
+    return path.as_posix() if isinstance(path, PurePath) else path
+
+
 class OreWorldgenContractTests(unittest.TestCase):
+    def test_index_paths_are_portable(self):
+        name = 'config/adlods/Deposits/ghostpitch.cfg'
+        self.assertEqual(index_path(PureWindowsPath(name)), name)
+        self.assertEqual(index_path(name), name)
+
     def test_industrial_bodies_and_native_cobalt(self):
         for rock, rarity in [('copper_bloom', 560), ('brassroot', 680), ('tin_quartz', 760)]:
             cfg = (ROOT / DEPOSITS / (rock + '.cfg')).read_text()
@@ -310,13 +319,13 @@ class OreWorldgenContractTests(unittest.TestCase):
         self.assertEqual(pack["index"]["hash"], hashlib.sha256(index_bytes).hexdigest())
         records = tomllib.loads(index_bytes.decode())["files"]
         self.assertFalse(any(re.search(r'evaporite_beds|hotstone', record['file']) for record in records))
-        for path in [SUBWILD, VEIN_TOGGLE, REMOVAL, str(OVERWORLD_SETTINGS), ADLODS, str(COAL_FOSSIL),
-                     str(GHOSTPITCH_CFG),
+        for candidate in [SUBWILD, VEIN_TOGGLE, REMOVAL, OVERWORLD_SETTINGS, ADLODS, COAL_FOSSIL, GHOSTPITCH_CFG,
                      *(f'config/adlods/VanillaOres/{ore}.cfg' for ore in NETHER_ORES.values()),
                      *(f'config/adlods/Deposits/{gem}.cfg' for gem in GEMS),
                      *(f'config/adlods/VanillaOres/{gem}_ore.cfg' for gem in ('diamond', 'emerald', 'lapis', 'nether_quartz')),
                      *(BIOME_TAGS + name + '.json' for name in ('sapphire_deposit', 'sapphire_snowy_dry')),
-                     *(str(p.relative_to(ROOT)) for p in (ROOT / PLACED).glob('*.json'))]:
+                     *(p.relative_to(ROOT) for p in (ROOT / PLACED).glob('*.json'))]:
+            path = index_path(candidate)
             matches = [record for record in records if record["file"] == path]
             self.assertEqual(len(matches), 1, path)
             self.assertEqual(matches[0]["hash"],

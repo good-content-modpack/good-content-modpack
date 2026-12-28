@@ -40,7 +40,7 @@ def items(node):
 
 
 def references(node):
-    return {qualify(key) for key in inputs.table_references(node)}
+    return set(inputs.table_references(node))
 
 
 def forge_links(modifier):
@@ -62,14 +62,27 @@ def restricts_tables(condition):
     return kind == 'minecraft:all_of' and any(restricts_tables(term) for term in terms)
 
 
-def sidecar_targets(doc):
-    if 'name' in doc:  # Mantle
-        return {qualify(doc['name'])}
-    selector = doc['selector']  # Blueprint
-    if isinstance(selector, str):
-        return {qualify(selector)}
-    require(selector.get('type') == 'names', f'unreviewed Blueprint selector {selector}')
-    return {qualify(k) for k in selector['config']}
+def sidecar_targets(path, doc):
+    name = path.split('!data/', 1)[-1]
+    codec = re.fullmatch(r'[^/]+/(mantle/loot_injectors|modifiers/loot_tables)/.+\.json', name)
+    require(codec is not None and isinstance(doc, dict), f'unreviewed sidecar path or shape {path}')
+    if codec[1] == 'mantle/loot_injectors':
+        require('selector' not in doc and isinstance(doc.get('name'), str), f'invalid Mantle loot target {path}')
+        values = [doc['name']]
+    else:
+        selector = doc.get('selector')
+        require('name' not in doc, f'ambiguous Blueprint loot target {path}')
+        if isinstance(selector, str):
+            values = [selector]
+        else:
+            require(isinstance(selector, dict) and set(selector) == {'type', 'config'} and
+                    selector['type'] == 'names' and isinstance(selector['config'], list),
+                    f'unreviewed Blueprint selector {path}')
+            values = selector['config']
+    require(values and all(isinstance(id, str) and ID.fullmatch(qualify(id)) for id in values), f'invalid sidecar target IDs {path}')
+    targets = {qualify(id) for id in values}
+    require(len(targets) == len(values), f'duplicate sidecar target IDs {path}')
+    return targets
 
 
 def source_inputs(root, owners, providers, outputs):
@@ -164,6 +177,20 @@ def closure(key, graph, path=()):
     return result
 
 
+def loaded_reference_graph(tables, roots):
+    """Discover all reachable definitions without adding them to the owned fingerprint."""
+    graph, missing = {}, set()
+    pending = list(roots)
+    while pending:
+        key = pending.pop()
+        if key in graph or key not in tables:
+            continue
+        children = graph[key] = references(tables[key])
+        missing.update((key, child) for child in children if child not in tables)
+        pending.extend(children - graph.keys())
+    return graph, missing
+
+
 def bind_providers(modifiers, sidecars, providers, owners, errors):
     """Review the native targets even when a generated override masks the definition."""
     active = inputs.effective_injections(modifiers)
@@ -174,13 +201,14 @@ def bind_providers(modifiers, sidecars, providers, owners, errors):
         targets, _ = forge_links(doc)
         if not targets & owners.keys():
             continue
-        if targets - owners.keys() or any(o.get('condition') == 'minecraft:inverted' for o in objects(doc)):
+        if (targets - owners.keys() or not any(restricts_tables(c) for c in doc.get('conditions', []))
+                or any(o.get('condition') == 'minecraft:inverted' for o in objects(doc))):
             external[key] = doc
             continue
         namespace, name = key.split(':', 1)
         registered[f'{namespace}/loot_modifiers/{name}.json'] = (key, targets)
     for path, doc in sidecars.items():
-        targets = sidecar_targets(doc)
+        targets = sidecar_targets(path, doc)
         if targets & owners.keys():
             name = path.split('!data/', 1)[1]
             require(name not in registered, f'duplicate injection provider: {name}')
@@ -206,7 +234,7 @@ def bind_providers(modifiers, sidecars, providers, owners, errors):
                         f'broadened/untargeted override: {name}')
                 active[key] = doc
             else:
-                new_targets = sidecar_targets(doc)
+                new_targets = sidecar_targets(name, doc)
                 auxiliary[key] = doc
             require(not any(o.get('condition') == 'minecraft:inverted' for o in objects(doc)),
                     f'inversion may broaden provider: {name}')
@@ -303,7 +331,7 @@ def archive_evidence(scan, details, owners, files, excluded, actions, hooks, pro
             if helpers - rows.keys():
                 errors.append(f'{modifier}: unknown injection helper {helpers - rows.keys()}')
     for path, doc in sidecars.items():
-        for key in sidecar_targets(doc) & rows.keys():
+        for key in sidecar_targets(path, doc) & rows.keys():
             rows[key]['sidecars'].append(path)
             rows[key]['contributors'].append(path.split('!data/', 1)[1])
             direct[key].update(items(doc))

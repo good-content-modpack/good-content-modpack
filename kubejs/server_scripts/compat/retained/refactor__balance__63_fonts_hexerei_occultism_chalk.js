@@ -18,20 +18,22 @@ function bcFontResult(id, count) {
 }
 
 function bcFontCanCraft(output, inputs) {
-    try {
-        if (!Item.exists(output)) return false
-        for (var i = 0; i < inputs.length; i++) {
-            if (inputs[i].charAt(0) !== '#' && !Item.exists(inputs[i])) return false
+    try { if (!Item.exists(output)) return false } catch (error) { return false }
+    for (var i = 0; i < inputs.length; i++) {
+        var input = inputs[i], available = false
+        try {
+            available = input.charAt(0) === '#' ? Ingredient.of(input).itemIds.length > 0 : Item.exists(input)
+        } catch (error) { /* Treat unreadable ingredients as unavailable. */ }
+        if (!available) {
+            console.warn('[fonts-spine] kept native ' + output + '; unavailable input: ' + input)
+            return false
         }
-        return true
-    } catch (e) {
-        return false
     }
+    return true
 }
 
 function bcFontCauldron(event, id, output, count, fluid, inputs, options) {
     if (!bcFontCanCraft(output, inputs)) return
-    event.remove({ output: output })
     var recipe = {
         type: 'hexerei:mixingcauldron',
         liquid: { fluid: fluid },
@@ -42,7 +44,14 @@ function bcFontCauldron(event, id, output, count, fluid, inputs, options) {
     }
     if (options.heatRequirement) recipe.heatRequirement = options.heatRequirement
     if (options.moonRequirement) recipe.moonRequirement = options.moonRequirement
-    event.custom(recipe).id('kubejs:fonts_spine/hexerei_cauldron/' + id)
+    try {
+        var staged = event.custom(recipe)
+        if (!staged || staged.json === null) throw new Error('serializer rejected the recipe')
+        staged.id('kubejs:fonts_spine/hexerei_cauldron/' + id)
+        event.remove({ output: output })
+    } catch (error) {
+        console.warn('[fonts-spine] kept native ' + output + '; registration failed: ' + error)
+    }
 }
 
 ServerEvents.recipes(function (event) {
@@ -144,11 +153,6 @@ ServerEvents.recipes(function (event) {
 
     // These are physical components/tools. Their ritual-derived ingredients
     // preserve Occultism's summoning and spirit-fire progression.
-    ;[
-        'occultism:spirit_attuned_crystal',
-        'occultism:spirit_attuned_pickaxe_head',
-        'occultism:book_of_binding_empty'
-    ].forEach(function (output) { event.remove({ output: output }) })
     bcFontCauldron(event, 'occultism_spirit_attuned_crystal', 'occultism:spirit_attuned_crystal', 1, 'minecraft:water', [
         'occultism:spirit_attuned_gem', 'occultism:spirit_attuned_gem',
         'occultism:spirit_attuned_gem', 'minecraft:amethyst_shard'

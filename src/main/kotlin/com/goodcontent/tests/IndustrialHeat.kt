@@ -4,7 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.time.Duration
 import java.util.UUID
@@ -14,6 +17,50 @@ internal interface HeatDriver {
     fun testHeat(phase: String)
     fun reopenSavedHeatFixture()
     fun requireHeatPassed()
+}
+
+internal data class HeatGridCalibration private constructor(
+    val ambientHeat: Double, val ambientC: Double, val scale: Double, val maxHeat: Double
+) {
+    val ceiling: Double get() = ambientC + (maxHeat - ambientHeat) / scale
+    val unitDrop: Double get() = 1.0 / scale
+    data class Snapshot(val settings: HeatGridCalibration, val sha256: String)
+
+    companion object {
+        private val keys = setOf("ambient_heat", "ambient_temperature_c", "heat_per_degree_c", "max_heat")
+        private val number = Regex("[+-]?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+        fun read(path: Path): Snapshot {
+            require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Missing exact heat config: $path" }
+            val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(65_537) }
+            require(bytes.size in 1..65_536) { "Invalid heat config size" }
+            return Snapshot(parse(bytes.decodeToString(throwOnInvalidSequence = true)),
+                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
+        }
+        fun parse(text: String): HeatGridCalibration {
+            val values = mutableMapOf<String, Double>()
+            var seen = false
+            var powerGrid = false
+            for (raw in text.lineSequence()) {
+                val line = raw.substringBefore('#').trim()
+                if (line.isEmpty()) continue
+                if (line.startsWith('[')) {
+                    powerGrid = line == "[power_grid]"
+                    if (powerGrid) { require(!seen) { "Duplicate power_grid configuration" }; seen = true }
+                } else if (powerGrid) {
+                    val key = line.substringBefore('=').trim()
+                    val value = line.substringAfter('=', "").trim()
+                    require(key in keys && key !in values && number.matches(value)) { "Invalid Power Grid scalar $key" }
+                    values[key] = value.toDouble().also { require(it.isFinite()) { "Nonfinite Power Grid scalar $key" } }
+                }
+            }
+            require(values.keys == keys) { "Incomplete Power Grid config" }
+            return HeatGridCalibration(values.getValue("ambient_heat"), values.getValue("ambient_temperature_c"),
+                values.getValue("heat_per_degree_c"), values.getValue("max_heat")).also { grid ->
+                require(grid.ambientHeat >= 0 && grid.ambientC >= -273.15 && grid.scale >= .0001 && grid.maxHeat > grid.ambientHeat &&
+                    grid.ceiling.isFinite() && grid.maxHeat - 100 * grid.scale >= 1.0 && grid.unitDrop < 100) { "Power Grid config does not admit both rated regimes" }
+            }
+        }
+    }
 }
 
 /** Independent population, controls, minimum observation windows and cross-process state. */
@@ -57,7 +104,7 @@ internal object HeatContract {
         require(n.isNumber && n.doubleValue().isFinite()) { "missing or invalid $name" }
         return n.doubleValue()
     }
-    fun verifyCase(row: JsonNode) {
+    fun verifyCase(row: JsonNode, grid: HeatGridCalibration? = null) {
         val id = row.path("id").asText()
         val (minimum, labels) = cases.getValue(id)
         require(row.path("status").asText() == "passed" && !row.has("error")) { "$id: ${row.path("error")}" }
@@ -67,9 +114,19 @@ internal object HeatContract {
             samples.map { it.path("label").asText() }.toSet() == labels.split(' ').toSet()) { "$id missing control or tick evidence" }
         // Recheck the highest-risk ledgers from the raw measurements, independent of the fixture's verdict.
         when (id) {
-            "grid_ceiling" -> for (s in samples) {
-                require(s.measure("debit") == 1.0 && kotlin.math.abs(s.measure("afterC") - s.measure("expectedC")) <= .002 &&
-                    s.measure("beforeC") > s.measure("afterC")) { "nonlinear extraction: $s" }
+            "grid_ceiling" -> {
+                val calibration = requireNotNull(grid) { "Missing independent Power Grid calibration" }
+                require(samples.map { it.path("label").asText() } == listOf("linear", "saturated")) { "Power Grid requires exactly one sample per regime in trial order" }
+                for (s in samples) {
+                    val before = s.measure("beforeC")
+                    val saturated = s.path("label").asText() == "saturated"
+                    val seed = calibration.ceiling + if (saturated) 100 else -100
+                    val after = s.measure("afterC")
+                    val expected = before - calibration.unitDrop
+                    require((before > calibration.ceiling) == saturated && kotlin.math.abs(before - seed) <= .002 &&
+                        s.measure("debit") == 1.0 && before > after && kotlin.math.abs(after - expected) <= .002 &&
+                        kotlin.math.abs(s.measure("expectedC") - expected) <= .002) { "nonlinear extraction or wrong rated regime: $s" }
+                }
             }
             "grid_removal" -> for (s in samples) {
                 val live = s.path("label").asText() == "live"
@@ -119,6 +176,7 @@ internal class HeatSession(private val evidence: SessionEvidence) {
     private val clientReceipts = mutableSetOf<String>()
     private lateinit var fixtureHash: String
     private lateinit var mods: JsonNode
+    private lateinit var candidateGrid: HeatGridCalibration.Snapshot
 
     fun install(server: Path, client: Path) {
         val forge = evidence.root.resolve("test-support/forge")
@@ -155,8 +213,9 @@ internal class HeatSession(private val evidence: SessionEvidence) {
             require(!Files.isSymbolicLink(source)) { "unsafe client path $source" }
             Files.copy(source, peerRoot.resolve(client.relativize(source)))
         } }
+        candidateGrid = HeatGridCalibration.read(server.resolve("config/heat_pipes-common.toml"))
         evidence.event("heat_fixture_installed", mapOf("sha256" to fixtureHash, "seed" to 424242,
-            "config_sha256" to Hashes.sha256(server.resolve("config/heat_pipes-common.toml")),
+            "config_sha256" to candidateGrid.sha256,
             "expected" to HeatContract.ids, "profiles" to listOf("qualify","restore")))
         summary()
     }
@@ -171,11 +230,15 @@ internal class HeatSession(private val evidence: SessionEvidence) {
             require(Hashes.sha256(root.resolve("mods/bc-heat-fixture.jar")) == fixtureHash)
         }
         require(!Files.exists(report)) { "stale heat report" }
+        val config = serverRoot.resolve("config/heat_pipes-common.toml")
+        val effectiveGrid = HeatGridCalibration.read(config)
+        require(effectiveGrid.settings == candidateGrid.settings) { "Effective Power Grid calibration differs from candidate" }
         server.send("bc_heat $phase")
         server.waitUntil(Duration.ofMinutes(12),"$phase heat report") {
             checkConnection(); Files.isRegularFile(report)
         }
         val retained = Files.copy(report, dir.resolve(report.fileName))
+        require(HeatGridCalibration.read(config) == effectiveGrid) { "Power Grid calibration drifted during heat trial" }
         val (data, reportHash) = HeatReceipt.readRetained(retained, mapper)
         val loaded = HeatReceipt.mods(data, phase, HeatContract.mods)
         if (phase == "qualify") mods = loaded else require(mods == loaded) { "mod roster changed on restart" }
@@ -188,7 +251,7 @@ internal class HeatSession(private val evidence: SessionEvidence) {
         for (row in rows) {
             val id = row.path("id").asText()
             val error = runCatching {
-                HeatContract.verifyCase(row)
+                HeatContract.verifyCase(row, effectiveGrid.settings)
                 if (id == "create_boiler") {
                     val craft = row.path("samples").any { it.path("recipe").asText() == "kubejs:world_axioms/captive_hearth/firebox" }
                     require(hearth == craft) { "firebox recipe disagrees with active captive_hearth projection" }

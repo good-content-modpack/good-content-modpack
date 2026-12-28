@@ -12,8 +12,8 @@ ServerEvents.recipes(function (event) {
             var helm = 'vs_eureka:' + wood + '_ship_helm'
             var helmKey = { H: 'tconstruct:tool_handle', B: 'minecraft:barrel',
                 F: 'minecraft:' + wood + '_fence', P: 'minecraft:' + wood + '_planks' }
-            if (manufacturing) helmKey.L = 'tconstruct:large_plate'
-            event.shaped(helm, manufacturing ? ['LH ', 'FBF', 'P P'] : [' H ', 'FBF', 'P P'], helmKey)
+            // Eureka is outside Manufacturing's fitted-part repricing.
+            event.shaped(helm, [' H ', 'FBF', 'P P'], helmKey)
                 .id('kubejs:transport/hand_workshop/eureka/' + wood + '_ship_helm')
         })
     }

@@ -25,6 +25,8 @@ class TeleSoakLifecycleTest {
         var failTpsIn: String? = null
         var tpsProbeLatency = Duration.ZERO
         var rosterProbeLatency = Duration.ZERO
+        var finalRosterExtra: String? = null
+        private var rosterReads = 0
         var arrivalProbeLatency = Duration.ZERO
         var arrivalHeartbeats = 0
         var currentProbeCount = 0
@@ -43,7 +45,7 @@ class TeleSoakLifecycleTest {
                 clock.sleep(Duration.ofSeconds(1))
                 progress()
             }
-            return dimensions.toList()
+            return dimensions.toList() + if (++rosterReads > 1) listOfNotNull(finalRosterExtra) else emptyList()
         }
         override fun prepareLanding(dimension: String, progress: () -> Unit) {
             progress()
@@ -100,6 +102,23 @@ class TeleSoakLifecycleTest {
         assertEquals(3, driver.events.count { it.first == "relocation_tps_stable" })
         assertFalse(driver.events.any { it.first.startsWith("circuit_") })
         assertTrue(driver.events.filter { it.first == "tps_sample" }.all { (it.second.getValue("tps") as Double) >= 19.0 })
+    }
+
+    @Test fun healthyRecoveryUsesElapsedTimeEvenWhenTheMonotonicClockIsNegative() {
+        val clock = Clock().apply { now = -Duration.ofHours(1).toNanos() }
+        val driver = Driver(clock)
+        runTeleSoak(driver, clock)
+        assertTrue(clock.now < 0)
+        assertEquals(driver.dimensions.size, driver.events.count { it.first == "tps_stable" })
+        assertTrue(driver.events.any { it.first == "tele_soak_complete" })
+    }
+
+    @Test fun finalNativeRosterRejectsAnExtraLoadedLevel() {
+        val clock = Clock()
+        val driver = Driver(clock).apply { finalRosterExtra = "test:appeared" }
+        val failure = assertThrows(IllegalStateException::class.java) { runTeleSoak(driver, clock) }
+        assertTrue(failure.message!!.contains("roster changed"))
+        assertFalse(driver.events.any { it.first == "tele_soak_complete" })
     }
 
     @Test fun sweepPacesSixteenDimensionsButNeverSkipsRecoveryWhenBehind() {
@@ -163,11 +182,21 @@ class TeleSoakLifecycleTest {
         assertEquals(1, driver.events.count { it.first == "overworld_tele_soak_complete" })
     }
 
+    @Test fun nonzeroDiagnosticCircuitIsRejectedBeforeAnyPreparation() {
+        val clock = Clock(); val driver = Driver(clock)
+        val roster = driver.dimensions.sortedDescending()
+        val replay = DiagnosticReplay("failed-run", java.nio.file.Path.of("failed/run.json"), emptyMap(),
+            roster, HopCursor(roster[1], 2))
+        assertThrows(IllegalArgumentException::class.java) { runTeleSoak(driver, clock, replay) }
+        assertTrue(driver.prepared.isEmpty())
+        assertTrue(driver.events.isEmpty())
+    }
+
     @Test fun boundedDiagnosticVisitsOnlyTheRecordedHopAndOneFreshRelocation() {
         val clock = Clock(); val driver = Driver(clock)
         val roster = driver.dimensions.sortedDescending()
         val replay = DiagnosticReplay("failure", java.nio.file.Path.of("run.json"), emptyMap(),
-            roster, HopCursor(roster[1], 0), 0, 0, singleHop = true)
+            roster, HopCursor(roster[1], 0), singleHop = true)
         runTeleSoak(driver, clock, replay)
         assertEquals(2, driver.teleports)
         assertEquals(1, driver.events.count { it.first == "diagnostic_hop_complete" })
@@ -179,7 +208,7 @@ class TeleSoakLifecycleTest {
         val clock = Clock(); val driver = Driver(clock)
         val roster = driver.dimensions.sortedDescending()
         val replay = DiagnosticReplay("failed-run", java.nio.file.Path.of("failed/run.json"), emptyMap(),
-            roster, HopCursor(roster[1], 0), 0, 0)
+            roster, HopCursor(roster[1], 0))
         runTeleSoak(driver, clock, replay)
         assertEquals(roster.toSet(), driver.prepared, "fresh fixture still prepares the live complete roster")
         assertEquals(2, driver.events.count { it.first == "dwell_completed" })
@@ -281,7 +310,26 @@ class TeleSoakLifecycleTest {
             "chunk_x" to chunk, "chunk_z" to 0, "route" to "native_font", "novel_chunk" to true)
         receipt.record("landing_verified", landing(0.5, 0))
         assertThrows(IllegalStateException::class.java) { receipt.record("landing_verified", landing(16.5, 1)) }
+        assertThrows(IllegalStateException::class.java) { receipt.record("landing_verified", landing(9_999.5, 624)) }
         receipt.record("landing_verified", landing(10_000.5, 625))
+    }
+
+    @Test fun neitherProfileCanIgnoreExtraEvidenceOutsideItsItinerary() {
+        for (overworld in listOf(false, true)) {
+            val clock = Clock()
+            val driver = Driver(clock)
+            runTeleSoak(driver, clock, overworldOnly = overworld)
+            val stray = mapOf("dimension" to "test:off_roster", "x" to 16.5, "z" to 0.5, "chunk_x" to 1,
+                "chunk_z" to 0, "circuit" to 0, "novel_chunk" to true, "route" to "remote_ungenerated_chunk",
+                "actual_seconds" to 30.0, "relocation" to 1)
+            for (type in listOf("landing_verified", "tps_stable", "relocation_tps_stable", "dwell_completed")) {
+                val receipt = TeleSoakReceipt(overworld)
+                driver.events.forEach { (event, fields) -> receipt.record(event, fields) }
+                assertEquals(true, receipt.result(true)["scenario_completed"])
+                receipt.record(type, stray)
+                assertEquals(false, receipt.result(true)["scenario_completed"], "out-of-roster $type in overworldOnly=$overworld")
+            }
+        }
     }
 
     @Test fun receiptCannotPromoteIncompleteOrFailedEvidence() {

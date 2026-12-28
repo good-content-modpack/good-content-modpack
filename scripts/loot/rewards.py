@@ -45,9 +45,19 @@ def assign(key, owner, plan, design):
     original = table['pools']
     omit = plan.get('omit', [])
     rolls = plan.get('rolls', {})
+    require(isinstance(omit, list) and all(type(i) is int for i in omit) and isinstance(rolls, dict)
+            and all(isinstance(i, str) and re.fullmatch('[1-9][0-9]*', i) for i in rolls),
+            f'invalid pool index or roll key: {key}')
     changes = omit + [int(i) for i in rolls]
     require(len(set(changes)) == len(changes) and all(0 < i <= len(original) for i in changes),
             f'unknown or conflicting pool edit: {key}')
+    preservation = plan.get('preserve', False)
+    # An authored rationale is an affirmative preserve decision; arbitrary
+    # truthy JSON values and blank reasons are not decisions.
+    require(type(preservation) is bool or isinstance(preservation, str) and bool(preservation.strip()),
+            f'expected boolean preserve or nonempty rationale: {key}')
+    preserve = bool(preservation)
+    new_rolls = {int(index): count(*bounds) for index, bounds in rolls.items()}
     additions = []
     powers = 0
     tiers = design['accessories']
@@ -63,7 +73,7 @@ def assign(key, owner, plan, design):
                 require(item in power or item in tiers['bonus'], f'unapproved accessory: {item}')
                 require(choices[item][:2] == [1, 1], f'accessory stack: {item}')
         additions.append(make_pool(name, choices, rate, index))
-    require(bool(changes or additions) != bool(plan.get('preserve')), f'unreviewed or conflicting reward: {key}')
+    require(bool(changes or additions) != preserve, f'unreviewed or conflicting reward: {key}')
     for item in plan.get('remove', []):
         resource(item)
     if plan.get('supplement'):
@@ -71,12 +81,12 @@ def assign(key, owner, plan, design):
         owner['supplement'] = additions
     elif additions or changes:
         owner['delivery'] = 'override'
-        for index, bounds in rolls.items():
-            original[int(index)-1]['rolls'] = count(*bounds)
+        for index, amount in new_rolls.items():
+            original[index-1]['rolls'] = amount
         table['pools'] = [p for i, p in enumerate(original, 1) if i not in omit] + additions
         require(table['pools'], f'empty result: {key}')
     owner['reward'] = plan
-    if role == 'normal' and 'preserve' not in plan:
+    if role == 'normal' and not preserve:
         owner['general'] = design['general']
 
 
@@ -127,7 +137,7 @@ def expand_variants(design, owners, files, excluded):
             require(base in design['locations'], f'unknown base stock: {base}')
             row['table']['pools'].append({'name': 'good_content:site_stock', 'rolls': 1,
                                           'entries': [{'type': 'minecraft:loot_table', 'name': base}]})
-        require(not plan.get('supplement') and not plan.get('omit') and not plan.get('rolls'),
+        require(plan.get('pools') and not plan.get('supplement') and not plan.get('omit') and not plan.get('rolls'),
                 f'variant must own its prize directly: {key}')
         assign(key, row, plan, design)
         require(row['table']['pools'], f'no prize at {key}')
@@ -171,8 +181,9 @@ def projections(source, owners, design):
     affixes = design['omit_workshop_injections']
     require(len(set(affixes)) == len(affixes) and all(owners[k]['kind'] == 'container' for k in affixes),
             'invalid workshop exclusions')
-    remove[tuple('part_affixes:' + item for item in (
-        'affixed_part_cache', 'recasting_flux', 'shearing_flux', 'grafting_flux', 'ruinous_flux'))] = affixes
+    group = tuple('part_affixes:' + item for item in (
+        'affixed_part_cache', 'recasting_flux', 'shearing_flux', 'grafting_flux', 'ruinous_flux'))
+    remove[group] = list(dict.fromkeys([*remove[group], *affixes]))
     lines = []
     for items, keys in remove.items():
         for group in modifier_groups(keys):
@@ -205,6 +216,20 @@ def projections(source, owners, design):
         'invalid or duplicate surface tool root')
     additions.extend(block + f".apply(generalEquipment({chance(rates['default'])}, true))"
                      for block in modifier_groups(surface))
+    # Each reference site sets the odds of one tool, not the entire profession roll.
+    supplies = field['local_supplies']
+    require(set(supplies) == {'rod', 'bowl'}, 'invalid local supplies')
+    covered = set(keys) | set(surface)
+    for kind, assignments in supplies.items():
+        seen = set()
+        for reference, tables in assignments.items():
+            group, rate, _, _ = field['sites'][reference]
+            require(tables and len(set(tables)) == len(tables) and set(tables) <= covered - seen,
+                    f'invalid or duplicate local {kind} roots: {reference}')
+            seen.update(tables)
+            per_tool = chance(rate / len(groups[group]))
+            additions.extend(block + f".apply(localSupply('{kind}', {per_tool}))"
+                             for block in modifier_groups(tables))
     drinks = ',\n'.join(f"        'water_collection:{name}'" for name in general['drinks'])
     js = (source / 'rewards.js.in').read_text().replace('@assignments@', '\n'.join(lines + additions))
     js = js.replace('@drinks@', drinks).replace('@drink_chance@', chance(general['drink_chance']))

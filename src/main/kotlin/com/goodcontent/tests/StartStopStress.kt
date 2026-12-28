@@ -10,8 +10,7 @@ import java.util.Properties
 import kotlin.io.path.*
 
 private fun prepareServer(zip: Path, directory: Path): Path {
-    ZipContracts.extract(zip, directory)
-    val server = directory.resolve(ZipContracts.soleTopLevelDirectory(zip))
+    val server = ZipContracts.extract(zip, directory)
     require(!server.resolve("world").exists()) { "packaged world is not a disposable test input" }
     for (name in listOf("run.sh", "run-forge.sh", "lineage-world-succession-and-inheritance-server.sh")) {
         val file = server.resolve(name)
@@ -29,14 +28,9 @@ private fun prepareServer(zip: Path, directory: Path): Path {
 private fun awaitPlayable(server: ManagedProcess, supervised: Boolean, timeout: Duration) {
     val done = Regex("Done \\([0-9.]+s\\)!.*For help")
     var finalLaunch = !supervised
-    var offset = 0L
-    var partial = ""
+    val log = LogCursor(server.log)
     server.waitUntil(timeout, "playable server startup") {
-        val slice = readLogFrom(server.log, offset)
-        offset = slice.nextOffset
-        val lines = (partial + slice.text).split('\n')
-        partial = lines.last()
-        lines.dropLast(1).any { line ->
+        log.anyLine { line ->
             check(!line.contains("Failed to start the minecraft server")) { "startup failed: ${server.log}" }
             if (line.contains("launching current world under lifecycle supervision")) finalLaunch = true
             finalLaunch && done.containsMatchIn(line)
@@ -46,24 +40,23 @@ private fun awaitPlayable(server: ManagedProcess, supervised: Boolean, timeout: 
 
 // Keep only one console request outstanding. A slow or unhealthy sample breaks the streak.
 private fun awaitHealthyTicks(server: ManagedProcess, timeout: Duration, report: (Double) -> Unit) {
-    var offset: Long? = null
+    var reply: ForgeTpsReply? = null
     var lastSample: Long? = null
     var healthySince: Long? = null
     server.waitUntil(timeout, "sustained healthy Forge TPS") {
         val now = System.nanoTime()
-        val pending = offset
+        val pending = reply
         if (pending == null) {
             if (lastSample?.let { now - it >= Duration.ofSeconds(1).toNanos() } != false) {
-                offset = Files.size(server.log)
+                reply = ForgeTpsReply(LogCursor(server.log, Files.size(server.log)))
                 server.send("forge tps")
             }
             return@waitUntil false
         }
-        val tps = runCatching { TeleSoakProbes.overallTps(readLogFrom(server.log, pending).text) }.getOrNull()
-            ?: return@waitUntil false
+        val tps = pending.poll() ?: return@waitUntil false
         if (lastSample?.let { now - it > Duration.ofSeconds(5).toNanos() } == true) healthySince = null
         lastSample = now
-        offset = null
+        reply = null
         healthySince = if (tps >= 19.0) healthySince ?: now else null
         report(tps)
         healthySince?.let { now - it >= Duration.ofSeconds(30).toNanos() } == true
@@ -118,11 +111,11 @@ fun main(args: Array<String>) {
             ManagedProcess("server", listOf("./run.sh", "nogui"), server, log).use { process ->
                 awaitPlayable(process, server.resolve("lineage-world-succession-and-inheritance-server.sh").isRegularFile(), timeout)
                 event("startup_marker", "pid" to process.pid)
-                val beforeList = Files.size(log)
+                val console = LogCursor(log, Files.size(log))
                 process.send("list") // Console equivalent of /list; no player or client needed.
                 val listReply = Regex("""There are \d+ of a max of \d+ players online:""")
                 process.waitUntil(timeout, "fresh list command reply") {
-                    listReply.containsMatchIn(readLogFrom(log, beforeList).text)
+                    console.anyLine(listReply::containsMatchIn)
                 }
                 event("ready", "command" to "list", "pid" to process.pid)
                 awaitHealthyTicks(process, timeout) { tps -> event("overall_tps", "tps" to tps) }

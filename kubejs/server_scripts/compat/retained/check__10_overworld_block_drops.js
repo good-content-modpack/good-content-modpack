@@ -1,8 +1,7 @@
 LootJS.modifiers(event => {
-    const m = event.addBlockLootModifier("minecraft:gravel");
-
+    // LootJS conditions are modifier-wide; give each 0–1 drop its own roll.
     for (let i = 0; i < 3; i++) {
-        m.addLoot("minecraft:gunpowder").randomChance(0.0625);
-        // ~0–3 drops depending on RNG
+        event.addBlockLootModifier("minecraft:gravel")
+            .addLoot("minecraft:gunpowder").randomChance(0.0625);
     }
 });

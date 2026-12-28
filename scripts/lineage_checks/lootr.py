@@ -23,7 +23,7 @@ def open_loot(peer, pos, stocked):
             break
         require(time.monotonic() < deadline, f'{pos}: expected stocked={stocked}, got {slots}')
         time.sleep(.25)
-    # An opening menu may report zero slots before the first inventory sync.
+    # The fixture already requires native full-content sync; recheck stability after it.
     time.sleep(1)
     expect(peer, 'loot-slots', slots)
     return int(slots)

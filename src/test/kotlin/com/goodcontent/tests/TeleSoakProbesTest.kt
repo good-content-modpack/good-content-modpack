@@ -82,6 +82,9 @@ class TeleSoakProbesTest {
         }
         write("run-snapshot", fields)
         assertEquals(registered + dynamic, TeleSoakProbes.dimensions(output))
+        write("run-snapshot", fields + mapOf("dynamic_loaded_dimensions" to dynamic + dynamic,
+            "loaded_not_registered_dimensions" to dynamic + dynamic))
+        assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.dimensions(output) }
         for ((header, body) in listOf(null to (fields + ("snapshot_id" to null)), 10 to (fields + ("snapshot_id" to "10")),
             "run-snapshot" to (fields - "registered_loaded_dimensions_match"),
             "run-snapshot" to (fields + ("registered_loaded_dimensions_match" to null)),
@@ -93,6 +96,17 @@ class TeleSoakProbesTest {
             write("run-snapshot", fields + mapOf("registered_dimensions" to listOf("minecraft:overworld", invalid),
                 "loaded_dimensions" to listOf("minecraft:overworld", invalid, dynamic.single())))
             assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.dimensions(output) }
+        }
+    }
+
+    @Test fun lightweightLevelReplyPreservesNewDimensionAndRejectsStaleOrDuplicateReplies() {
+        val nonce = "a".repeat(32)
+        val text = "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: BC_LEVEL_ROSTER $nonce 2 minecraft:overworld test:added"
+        assertEquals(listOf("minecraft:overworld", "test:added"), TeleSoakProbes.levelReply(listOf(text), nonce))
+        assertNull(TeleSoakProbes.levelReply(listOf(text), "b".repeat(32)))
+        assertThrows(IllegalArgumentException::class.java) { TeleSoakProbes.levelReply(listOf(text, text), nonce) }
+        assertThrows(IllegalArgumentException::class.java) {
+            TeleSoakProbes.levelReply(listOf(text.replace("test:added", "minecraft:overworld")), nonce)
         }
     }
 

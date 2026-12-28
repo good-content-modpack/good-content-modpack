@@ -82,6 +82,15 @@ class ReleaseSourceMetadataTest {
         assertEquals("changed", inspectSourceUpdate(pack, root, mod).status)
     }
 
+    @Test fun providerBuildArgumentOrderIsExplicitForNormalAndForcedRequests() {
+        val ordinary = listOf("--no-daemon", "--max-workers=2")
+        assertEquals(ordinary, providerGradleFlags(null, offline = false, force = false))
+        assertEquals(ordinary + listOf("--no-build-cache", "--rerun-tasks"),
+            providerGradleFlags(null, offline = false, force = true))
+        assertEquals(ordinary + listOf("-I", "fixture.init", "--offline", "--no-build-cache", "--rerun-tasks"),
+            providerGradleFlags("fixture.init", offline = true, force = true))
+    }
+
     @Test fun changedSourceBuildsOnlyStageTaskAndAnnotatesTheStagedCopy() {
         val repository = fixture()
         val pack = Files.createDirectories(root.resolve("pack"))
@@ -91,8 +100,15 @@ class ReleaseSourceMetadataTest {
         val staged = Files.createDirectories(root.resolve("staging"))
         val evidence = Files.createDirectories(root.resolve("evidence"))
         val update = inspectSourceUpdate(pack, root, mod)
-        val built = build(pack, root, evidence, staged, mod, update, nativeLock = root.resolve("fixture-gradle.lock"))
-        assertEquals(listOf("--no-daemon", "--max-workers=2", "stageRuntimeJar"), Files.readAllLines(repository.resolve("build/invoked-args")))
+        val privateOutputs = Files.createDirectories(root.resolve("private-outputs"))
+        val built = build(pack, root, evidence, staged, privateOutputs, mod, update, nativeLock = root.resolve("fixture-gradle.lock"))
+        assertEquals(privateOutputs.resolve(mod.artifact), built.jar)
+        val expected = listOf("--no-daemon", "--max-workers=2") +
+            (System.getenv("GC_PT_GRADLE_INIT")?.let { listOf("-I", it) } ?: emptyList()) +
+            (if (System.getenv("GC_PT_OFFLINE") == "1") listOf("--offline") else emptyList()) +
+            (if (System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1") listOf("--no-build-cache", "--rerun-tasks") else emptyList()) +
+            "stageRuntimeJar"
+        assertEquals(expected, Files.readAllLines(repository.resolve("build/invoked-args")))
         assertEquals("rebuilt", built.mode)
         assertEquals(git(repository, "rev-parse", "HEAD"), readSourceCommit(built.jar, mod))
         assertNull(readSourceCommit(artifact, mod))
@@ -112,7 +128,8 @@ class ReleaseSourceMetadataTest {
         assertEquals("baseline-missing", update.status)
         val staged = Files.createDirectories(root.resolve("staging"))
         val evidence = Files.createDirectories(root.resolve("evidence"))
-        val built = build(pack, root, evidence, staged, mod, update, nativeLock = root.resolve("fixture.lock"))
+        val privateOutputs = Files.createDirectories(root.resolve("private-outputs"))
+        val built = build(pack, root, evidence, staged, privateOutputs, mod, update, nativeLock = root.resolve("fixture.lock"))
         assertEquals(update.localCommit, readSourceCommit(built.jar, mod))
         Files.createDirectories(pack.resolve("mods"))
         Files.copy(built.jar, pack.resolve("mods/fixture.jar"))
@@ -147,7 +164,9 @@ class ReleaseSourceMetadataTest {
         annotateJar(bundled, mod, git(repository, "rev-parse", "HEAD"), productionFingerprint(repository))
         val staged = Files.createDirectories(root.resolve("staging"))
         val evidence = Files.createDirectories(root.resolve("evidence"))
-        val built = build(pack, root, evidence, staged, mod, inspectSourceUpdate(pack, root, mod))
+        val privateOutputs = Files.createDirectories(root.resolve("private-outputs"))
+        val built = build(pack, root, evidence, staged, privateOutputs, mod, inspectSourceUpdate(pack, root, mod),
+            nativeLock = root.resolve("fixture.lock"))
         assertEquals("reused", built.mode)
         assertEquals(Hashes.sha256(bundled), built.sha256)
         assertFalse(Files.exists(repository.resolve("gradlew")))

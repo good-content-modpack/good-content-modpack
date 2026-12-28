@@ -5,10 +5,16 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.system.exitProcess
 
-// Cached Kotlin scripts can retain __FILE__ from a byte-identical development checkout.
+// Resolve the invocation, not the Kotlin compilation cache's __FILE__.
+val invocation = ProcessHandle.current().info().arguments().orElse(emptyArray()).dropLast(args.size).lastOrNull()
 val root = System.getenv("GC_PT_RELEASE_ROOT")?.let { java.io.File(it).canonicalFile }
-    ?: __FILE__.canonicalFile.parentFile
-if (args.firstOrNull() in setOf("build", "test", "release", "resume", "recover", "review")) {
+    ?: invocation?.let { java.io.File(it) }?.takeIf { it.name == "release.main.kts" && it.isFile }?.canonicalFile?.parentFile
+    ?: error("Run the checkout's release.main.kts directly or set GC_PT_RELEASE_ROOT")
+require(root.resolve("release.main.kts").isFile && root.resolve("pack-test-lock.main.kts").isFile) { "Not a release checkout: $root" }
+val internalDispatch = args.firstOrNull() == "--lock-dispatch"
+val request = if (internalDispatch) args.drop(1) else args.toList()
+val normalized = request.toMutableList()
+if (!internalDispatch && args.firstOrNull() in setOf("build", "test", "release", "resume", "recover", "review")) {
     exitProcess(ProcessBuilder(listOf("python3", "-B", root.resolve("scripts/pt_release.py").path) + args)
         .directory(root).inheritIO().start().waitFor())
 }
@@ -26,20 +32,21 @@ var visualPackage: String? = null
 var visualReview: String? = null
 val seen = mutableSetOf<String>()
 var index = 0
-while (index < args.size) {
-    val option = args[index]
+while (index < request.size) {
+    val option = request[index]
     if (option !in setOf("--jobs", "--runtime-tiers", "--use-bundled-mods", "--fresh-source-plan", "--finalize-visual", "--visual-tier", "--visual-review") || !seen.add(option)) {
         System.err.println(usage)
         exitProcess(2)
     }
     if (option in setOf("--fresh-source-plan", "--finalize-visual", "--visual-tier", "--visual-review", "--runtime-tiers")) {
-        val value = args.getOrNull(index + 1)
+        val value = request.getOrNull(index + 1)
         if (value.isNullOrBlank() || value.startsWith("--")) {
             System.err.println(usage)
             exitProcess(2)
         }
         if (option == "--runtime-tiers") runtimeTiers = value else {
             val path = java.io.File(value).canonicalPath
+            normalized[index + 1] = path
             when (option) {
                 "--fresh-source-plan" -> freshSourcePlan = path
                 "--finalize-visual" -> pendingVisual = path
@@ -55,7 +62,7 @@ while (index < args.size) {
         index++
         continue
     }
-    val value = args.getOrNull(index + 1)?.toIntOrNull()
+    val value = request.getOrNull(index + 1)?.toIntOrNull()
     if (value == null || (option == "--jobs" && value !in 1..4)) {
         System.err.println(usage)
         exitProcess(2)
@@ -80,11 +87,20 @@ if ((freshSourcePlan != null && useBundledMods) ||
     exitProcess(2)
 }
 
-if (System.getenv("BC_PACK_TEST_LOCK_TOKEN").isNullOrBlank()) {
-    val command = listOf(root.resolve("pack-test-lock.main.kts").absolutePath,
-        "run", "release", "smoke", "--", root.resolve("release.main.kts").absolutePath) + args
+val mutex = root.resolve("pack-test-lock.main.kts").absolutePath
+if (!internalDispatch) {
+    val selector = when {
+        visualPackage != null -> "visual-tier"
+        pendingVisual != null -> "finalize-visual"
+        selectedTiers.isEmpty() -> "package-only"
+        else -> selectedTiers.joinToString(",")
+    }
+    val command = listOf(mutex, "run", "release", selector, "--", root.resolve("release.main.kts").absolutePath,
+        "--lock-dispatch") + normalized
     exitProcess(ProcessBuilder(command).directory(root).inheritIO().start().waitFor())
 }
+val admission = ProcessBuilder(mutex, "verify", "release").directory(root).inheritIO().start().waitFor()
+if (admission != 0) exitProcess(admission)
 
 // Visual validation is separate from packaging and never starts a world or rewrites release markers.
 if (visualPackage != null) {

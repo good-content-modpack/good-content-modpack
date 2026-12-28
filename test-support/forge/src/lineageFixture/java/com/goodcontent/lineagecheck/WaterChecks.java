@@ -33,7 +33,8 @@ final class WaterChecks {
     private static final InteractionHand HAND = InteractionHand.MAIN_HAND;
 
     static String check(ServerLevel overworld, String[] args) {
-        var level = args.length > 6 && args[6].equals("nether") ? overworld.getServer().getLevel(Level.NETHER) : overworld;
+        var dimension = LineageFixtureBoundary.waterDimension(args);
+        var level = dimension == LineageFixtureBoundary.Dimension.NETHER ? overworld.getServer().getLevel(Level.NETHER) : overworld;
         BlockPos p = Probe.pos(args);
         if (level == null || !level.hasChunkAt(p)) throw new IllegalStateException("unloaded");
         try {
@@ -43,15 +44,12 @@ final class WaterChecks {
                 case "mask" -> {
                     var chunk = level.getChunkAt(p);
                     BitSet bits = (BitSet) chunk.getClass().getMethod("goodcontent$renewal").invoke(chunk);
-                    if (bits == null) yield "empty";
-                    int i = bits.length() - 1;
-                    yield bits.cardinality()+" "+bits.hashCode()+" "+(chunk.getPos().getMinBlockX()+(i&15))+" "
-                            +(chunk.getMinBuildHeight()+(i>>>8))+" "+(chunk.getPos().getMinBlockZ()+((i>>>4)&15));
+                    yield LineageFixtureBoundary.mask(bits, chunk.getPos().getMinBlockX(), chunk.getMinBuildHeight(), chunk.getPos().getMinBlockZ());
                 }
                 case "source" -> {
                     var fluid = level.getFluidState(p);
-                    yield fluid.isSource() ? "source" : fluid.is(Fluids.FLOWING_WATER) && fluid.getValue(FlowingFluid.FALLING)
-                            ? "falling" : "other";
+                    yield LineageFixtureBoundary.waterState(fluid.is(Fluids.WATER), fluid.isSource(),
+                            fluid.is(Fluids.FLOWING_WATER) && fluid.getValue(FlowingFluid.FALLING));
                 }
                 case "pump" -> pump(level,p);
                 case "dispenser" -> dispenser(level,p);
@@ -138,23 +136,46 @@ final class WaterChecks {
         return "ok";
     }
 
+    private static void clearBottleRay(ServerLevel level, BlockPos p) {
+        LineageFixtureBoundary.clearOverhead(offset -> {
+            var position = p.above(offset);
+            if (level.isOutsideBuildHeight(position)) return false;
+            var state = level.getBlockState(position);
+            return state.isAir() || state.is(Blocks.WATER);
+        }, offset -> level.setBlock(p.above(offset), Blocks.AIR.defaultBlockState(), 2));
+    }
+
     private static String dispenser(ServerLevel level, BlockPos p) {
+        clearBottleRay(level,p);
         var state = Blocks.DISPENSER.defaultBlockState().setValue(DispenserBlock.FACING,Direction.DOWN);
-        level.setBlock(p.above(),state,3);
-        var inventory = (DispenserBlockEntity) level.getBlockEntity(p.above());
-        int drained=0;
-        for (int i=0;i<100;i++) {
-            level.setBlock(p,Blocks.WATER.defaultBlockState(),2);
-            inventory.setItem(0,new ItemStack(Items.GLASS_BOTTLE));
-            state.tick(level,p.above(),level.random);
-            if (PotionUtils.getPotion(inventory.getItem(0))!=Potions.WATER) throw new IllegalStateException("dispense "+i);
-            if (!level.getFluidState(p).isSource()) drained++;
+        BlockPos overhead = p.above();
+        level.setBlock(overhead,state,3);
+        var placed = level.getBlockEntity(overhead);
+        if (!(placed instanceof DispenserBlockEntity inventory)) {
+            if (placed == null && level.getBlockState(overhead) == state) level.setBlock(overhead, Blocks.AIR.defaultBlockState(), 2);
+            throw new IllegalStateException("dispenser fixture not installed");
         }
-        return Integer.toString(drained);
+        try {
+            int drained=0;
+            for (int i=0;i<100;i++) {
+                level.setBlock(p,Blocks.WATER.defaultBlockState(),2);
+                inventory.setItem(0,new ItemStack(Items.GLASS_BOTTLE));
+                state.tick(level,overhead,level.random);
+                if (PotionUtils.getPotion(inventory.getItem(0))!=Potions.WATER) throw new IllegalStateException("dispense "+i);
+                if (!level.getFluidState(p).isSource()) drained++;
+            }
+            return Integer.toString(drained);
+        } finally {
+            if (level.getBlockEntity(overhead) == inventory && level.getBlockState(overhead).is(Blocks.DISPENSER)) {
+                inventory.clearContent(); // no fixture bottles are dropped into later trials
+                level.setBlock(overhead, Blocks.AIR.defaultBlockState(), 2);
+            }
+        }
     }
 
     // Measure conversion routes separately: they are not source-block pickups.
     private static String transfer(ServerLevel level, BlockPos p) throws ReflectiveOperationException {
+        clearBottleRay(level,p);
         var user = player(level,p,"Transfer");
         level.setBlock(p,Blocks.WATER.defaultBlockState(),2);
         user.setItemInHand(HAND,new ItemStack(Items.GLASS_BOTTLE));
@@ -176,8 +197,7 @@ final class WaterChecks {
 
     private static String bottles(ServerLevel level, BlockPos p) {
         var user = player(level,p,"WaterProbe");
-        level.setBlock(p.above(),Blocks.AIR.defaultBlockState(),2);
-        level.setBlock(p.above(2),Blocks.AIR.defaultBlockState(),2);
+        clearBottleRay(level,p);
         int drained=0;
         for (int i=0;i<100;i++) {
             level.setBlock(p,Blocks.WATER.defaultBlockState(),2);

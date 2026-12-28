@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, nonshipping materialization of the exact main Build22 Smoke pair.
+"""Fail-closed, nonshipping materialization of an exact pinned main Smoke pair.
 Never imports worlds/credentials, overwrites an attempt, follows a symlink, or edits ZIPs.
 Synthetic parent initialization and all-24 succession require separate evidence.
 """
@@ -17,7 +17,9 @@ from datetime import datetime, timezone
 PACK = Path(__file__).absolute().parents[1]
 ROOT = PACK
 RUNTIMES = PACK / 'generated/world-axiom-runtimes'
-RELEASE = PACK / 'dist/build-26'
+BUILD = 26
+RELEASE = PACK / f'dist/build-{BUILD}'
+RELEASE_LABEL = f'main Build{BUILD} Smoke pair'
 SERVER = RELEASE / 'server/good-content.zip'
 CLIENT = RELEASE / 'client/good-content.zip'
 SERVER_SHA = 'c18aebc94e5b5d14860c5ef72725f65003d6f313c37295f7833216ec40d0c6fa'
@@ -31,7 +33,7 @@ FORBIDDEN = {'world', 'saves', 'logs', 'crash-reports', '.lineage', '.prestige',
              'credentials.json', 'accounts.json', 'session.lock'}
 MAX_ENTRY = 2 * 1024**3
 MAX_TOTAL = 12 * 1024**3
-SCHEMA = 'world_axioms_main_build26_materialization_v1'
+SCHEMA = f'world_axioms_main_build{BUILD}_materialization_v1'
 
 
 def need(value, reason):
@@ -105,7 +107,7 @@ def admit():
     need(ready.get('candidates', {}).get('server') == str(SERVER)
          and ready['candidates'].get('server_sha256') == SERVER_SHA
          and ready['candidates'].get('client') == str(CLIENT)
-         and ready['candidates'].get('client_sha256') == CLIENT_SHA, 'not exact pinned main Build26 pair')
+         and ready['candidates'].get('client_sha256') == CLIENT_SHA, f'not exact pinned {RELEASE_LABEL}')
     package_ready = safe(RELEASE / 'package-ready.json')
     need(sha(package_ready) == ready.get('package_ready_sha256'), 'package marker changed')
     need(sha(SERVER) == SERVER_SHA and sha(CLIENT) == CLIENT_SHA, 'ZIP changed')
@@ -118,6 +120,10 @@ def admit():
                      for n, artifact in FEATURES.items()}
     return {'ready_sha256':sha(ready_path),'package_ready_sha256':sha(package_ready),
             'custom_manifest_sha256':sha(PACK / 'gradle/active-custom-mods.json'), 'source_build_sha256':source_hashes}
+
+
+EULA_AUTHORITY = 'standing_good_content_disposable_server_acceptance'
+EULA_ORIGIN = 'standing_disposable_test_permission_from_packaged_false'
 
 
 def materialize(destination):
@@ -139,8 +145,8 @@ def materialize(destination):
                  'accepted_zip_expected_sha256':SERVER_SHA,'client_zip':str(CLIENT),
                  'client_zip_expected_sha256':CLIENT_SHA,'created_utc':datetime.now(timezone.utc).isoformat(),
                  'pinned_release':pins,'expected_archive_files':len(entries), 'expected_archive_bytes':total,
-                 'eula':'explicit_user_permission_flag','final_files':{},'overrides':[],
-                 'warning':'Main Build22 Smoke input; materialization alone is not all-24 succession acceptance.'}
+                 'eula':EULA_AUTHORITY,'final_files':{},'overrides':[],
+                 'warning':f'Input: {RELEASE_LABEL}; materialization alone is not all-24 succession acceptance.'}
         destination.parent.mkdir(mode=0o700, exist_ok=True)
         need(safe(destination.parent) == safe(RUNTIMES), 'runtime parent changed')
         fsync_dir(destination.parent.parent)
@@ -175,7 +181,7 @@ def materialize(destination):
             with eula.open('wb') as output:
                 output.write(b'eula=true\n');output.flush();os.fsync(output.fileno())
             state['final_files']['eula.txt'] = {'sha256':sha(eula),'bytes':len(b'eula=true\n'),
-                                                'origin':'explicit_disposable_test_permission_from_packaged_false'}
+                                                'origin':EULA_ORIGIN}
             need(sha(SERVER) == SERVER_SHA and sha(CLIENT) == CLIENT_SHA, 'ZIP changed during materialization')
             for rel, info in state['final_files'].items():
                 need(sha(destination/rel) == info['sha256'], 'copied file changed: '+rel)
@@ -189,7 +195,7 @@ def materialize(destination):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=argparse.ArgumentParser(description=f'Fail-closed, nonshipping materialization of the exact {RELEASE_LABEL}.')
     parser.add_argument('--destination',required=True,type=Path)
     args=parser.parse_args()
     try: materialize(args.destination)

@@ -149,10 +149,7 @@
       "born_in_chaos_v1:dark_vortex",
       "goety:reaper",
       "born_in_chaos_v1:seared_spirit",
-      "tconstruct:ender_slime",
-      "endermanoverhaul:cave_enderman",
-      "endermanoverhaul:end_enderman",
-      "endermanoverhaul:end_islands_enderman"
+      "tconstruct:ender_slime"
     ],
     "dimension": "minecraft:overworld",
     "maxheight": 62,

@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import uuid
 
 ROOT = Path(__file__).absolute().parents[1]
@@ -32,6 +33,33 @@ def safe(path):
 def sha(path):
     with safe(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def runtime_entries(root):
+    root = safe(root)
+    need(root.is_dir(), 'Missing runtime inventory root: ' + str(root))
+    directories = [root]
+    while directories:
+        # Unlike rglob, iterating the directory explicitly propagates scan errors.
+        for member in safe(directories.pop()).iterdir():
+            info = member.lstat()
+            need(stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1),
+                 'Nonregular/hardlinked runtime entry: ' + str(member))
+            yield member, info
+            if stat.S_ISDIR(info.st_mode): directories.append(member)
+
+
+def require_eula(runtime):
+    path = safe(runtime / 'eula.txt')
+    expected = b'eula=true\n'
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid() and info.st_size == len(expected),
+             'Disposable EULA binding is not an owned exact-size regular file')
+        need(os.read(fd, len(expected) + 1) == expected, 'Disposable EULA binding changed')
+    finally:
+        os.close(fd)
 
 
 def pairs(items):
@@ -93,6 +121,19 @@ def validate_overrides(overrides, inventory, features, source_hashes):
              'Copied JAR inventory differs from pinned source build: ' + row['path'])
 
 
+def require_fresh_root(runtime):
+    forbidden_root = {'world', 'saves', 'logs', 'crash-reports', '.lineage', '.prestige', 'axiom-native-results',
+                      'ops.json', 'whitelist.json', 'usercache.json', 'playerdata', 'advancements', 'stats'}
+    forbidden = [runtime / name for name in sorted(forbidden_root)] + [runtime / 'kubejs/config/world_axioms_runtime.json']
+    for entry in forbidden:
+        need(not os.path.lexists(entry), 'Runtime already contains state or a projection: ' + str(entry.relative_to(runtime)))
+
+
+def validate_eula_claim(module, report, inventory):
+    need(report.get('eula') == module.EULA_AUTHORITY and inventory['eula.txt'].get('origin') == module.EULA_ORIGIN,
+         'Disposable EULA permission binding changed')
+
+
 def validate_runtime(runtime, receipt_sha256, *, lab=ROOT):
     """Read-only exact main Build22 admission before any synthetic fixture writes."""
     need(safe(lab) == safe(ROOT), 'All-24 preparation is main-pack only')
@@ -100,6 +141,7 @@ def validate_runtime(runtime, receipt_sha256, *, lab=ROOT):
     need(runtime.parent == safe(ROOT / 'generated/world-axiom-runtimes') and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', runtime.name),
          'Runtime must be a fresh main-pack nonce')
     need(runtime.is_dir() and runtime.stat().st_uid == os.getuid(), 'Missing/unowned runtime')
+    require_fresh_root(runtime)
     need(isinstance(receipt_sha256, str) and re.fullmatch('[0-9a-f]{64}', receipt_sha256), 'Explicit receipt SHA required')
     path = safe(runtime / 'runtime-inputs-v1.json')
     need(path.is_file() and path.stat().st_nlink == 1 and path.stat().st_size <= 32 * 1024**2
@@ -122,22 +164,15 @@ def validate_runtime(runtime, receipt_sha256, *, lab=ROOT):
     required = {'run.sh', 'run-forge.sh', 'lineage-world-succession-and-inheritance-server.sh', 'world-axioms.py',
                 'server.properties', 'user_jvm_args.txt', 'eula.txt'}
     need(required <= inventory.keys(), 'Required native/projector inputs absent')
-    need(report.get('eula') == 'explicit_user_permission_flag'
-         and safe(runtime / 'eula.txt').read_bytes() == b'eula=true\n', 'Disposable EULA binding changed')
+    validate_eula_claim(module, report, inventory)
+    require_eula(runtime)
     validate_overrides(report.get('overrides'), inventory, module.FEATURES, pins['source_build_sha256'])
-    forbidden_root = {'world', 'saves', 'logs', 'crash-reports', '.lineage', '.prestige',
-                      'ops.json', 'whitelist.json', 'usercache.json', 'playerdata', 'advancements', 'stats'}
-    need(not any((runtime / name).exists() for name in forbidden_root)
-         and not (runtime / 'kubejs/config/world_axioms_runtime.json').exists(),
-         'Runtime already contains state or a projection')
     actual = {}
-    for member in runtime.rglob('*'):
-        member = safe(member)
-        need(member.is_dir() or (member.is_file() and member.stat().st_nlink == 1), 'Nonregular/hardlinked runtime entry')
-        need(member.stat().st_uid == os.getuid(), 'Unowned runtime entry')
-        if member.is_file():
+    for member, info in runtime_entries(runtime):
+        need(info.st_uid == os.getuid(), 'Unowned runtime entry')
+        if stat.S_ISREG(info.st_mode):
             name = member.relative_to(runtime).as_posix()
-            actual[name] = {'sha256': sha(member), 'bytes': member.stat().st_size}
+            actual[name] = {'sha256': sha(member), 'bytes': info.st_size}
     expected = {name: {'sha256': row['sha256'], 'bytes': row['bytes']} for name, row in inventory.items()}
     expected['runtime-inputs-v1.json'] = {'sha256': receipt_sha256, 'bytes': path.stat().st_size}
     need(actual == expected, 'Extra/missing/drifted materialized runtime bytes')

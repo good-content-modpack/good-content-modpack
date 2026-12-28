@@ -1,1 +1,1 @@
-packwiz cf install $@
+packwiz cf install "$@"

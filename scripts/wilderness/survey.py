@@ -15,12 +15,35 @@ import zipfile
 from templates import ROOT, PACK
 
 
+MAX_SAMPLES = 256  # Completing one remote find already costs at least one second.
+
+
+def bounded_int(minimum, maximum, description):
+    def parse(value):
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f'{description} must be an integer') from None
+        if not minimum <= number <= maximum:
+            raise argparse.ArgumentTypeError(f'{description} must be in {minimum}..{maximum}')
+        return number
+    return parse
+
+
+def verify_survey_identity(report, side, seed):
+    with report.open() as rows:
+        observed = rows.readline().rstrip('\n').split('\t')
+    if observed != ['survey', str(side), str(seed)]:
+        raise ValueError(f'survey identity mismatch in {report}: expected side={side} seed={seed}, got {observed!r}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('archive', type=Path)
-    ap.add_argument('--seed', type=int, default=424242)
+    ap.add_argument('--seed', type=bounded_int(-(1 << 63), (1 << 63) - 1, 'Java long seed'), default=424242)
     ap.add_argument('--side', type=int, choices=range(16,257,8), default=80)
-    ap.add_argument('--samples', type=int, default=24)
+    ap.add_argument('--samples', type=bounded_int(0, MAX_SAMPLES, 'find samples'), default=24,
+                    help=f'0..{MAX_SAMPLES} fully generated finds; 0 records only the grid')
     ap.add_argument('--baseline', action='store_true', help='use the archive without source overlays')
     ap.add_argument('--accept-eula', action='store_true', required=True)
     args = ap.parse_args()
@@ -103,7 +126,9 @@ def main():
     text = log.read_text(errors='replace')
     if proc.returncode or 'WILD_DONE' not in text or 'All dimensions are saved' not in text:
         raise SystemExit('survey incomplete; see '+str(log))
-    print(server/'sites.tsv')
+    report = server/'sites.tsv'
+    verify_survey_identity(report, args.side, args.seed)
+    print(report)
 
 
 if __name__ == '__main__':

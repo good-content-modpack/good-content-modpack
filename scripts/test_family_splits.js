@@ -152,7 +152,12 @@ assert.equal(recipes.get(ritual).pentacle_id,'test:keep');assert.deepEqual(recip
 const alloys = {brass:['copper',1,'zinc'],rose_gold:['copper',1,'gold'],constantan:['copper',1,'nickel'],electrum:['gold',1,'silver'],invar:['bronze',2,'nickel'],bronze:['copper',3,'tin']}
 global.ServerEvents = {recipes:fn => fn({custom:put, forEachRecipe({id},cb) {
     const metal = id.split('/molten_')[1]
-    if (metal in alloys) cb({removed:false})
+    if (metal in alloys) {
+        const [first,units,second] = alloys[metal]
+        const amount = (name,units) => ({tag:'forge:molten_'+name,amount:90*units})
+        cb({removed:false,getId:()=>id,serialize(){},json:JSON.stringify({type:'tconstruct:alloy',
+            inputs:[amount(first,units),amount(second,1)],result:amount(metal,units+1)})})
+    }
     else if (metal==='duralumin') cb({removed:true})
 }})}
 require('../kubejs/server_scripts/processing/ore_alloys.js')

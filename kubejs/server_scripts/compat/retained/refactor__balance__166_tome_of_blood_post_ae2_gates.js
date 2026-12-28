@@ -17,15 +17,13 @@ function bcTobInputExists(input) {
     return true
 }
 
-function bcTobInputsExist(inputs) {
-    for (var i = 0; i < inputs.length; i++) {
-        if (!bcTobInputExists(inputs[i])) return false
-    }
-    return true
+function bcTobRequire(inputs, id) {
+    var missing = inputs.filter(function (input) { return !bcTobInputExists(input) })
+    if (missing.length) throw new Error(id + ' missing ' + missing.map(function (input) { return input.item || input }).join(', '))
 }
 
 function bcTobAlchemy(event, output, input, syphon, ticks, upgradeLevel, id) {
-    if (!bcTobExists(output) || !bcTobInputsExist(input)) return
+    bcTobRequire([output].concat(input), id)
     event.custom({
         type: 'bloodmagic:alchemytable',
         input: input,
@@ -37,7 +35,7 @@ function bcTobAlchemy(event, output, input, syphon, ticks, upgradeLevel, id) {
 }
 
 function bcTobGlyph(event, output, exp, inputItems, id) {
-    if (!bcTobExists(output) || !bcTobInputsExist(inputItems)) return
+    bcTobRequire([output].concat(inputItems), id)
     event.custom({
         type: 'ars_nouveau:glyph',
         count: 1,
@@ -48,14 +46,14 @@ function bcTobGlyph(event, output, exp, inputItems, id) {
 }
 
 function bcTobArmor(event, output, reagent, id) {
-    if (!bcTobExists(output) || !bcTobExists(reagent) || !bcTobInputsExist([
-        'ars_nouveau:magebloom_fiber',
+    bcTobRequire([
+        output, reagent, 'ars_nouveau:magebloom_fiber',
         'bloodmagic:etherealslate',
         'kubejs:ae_logic_package',
         'kubejs:sky_steel_sheet',
         'kubejs:purified_source_core',
         'kubejs:living_binding'
-    ])) return
+    ], id)
     event.custom({
         type: 'ars_nouveau:enchanting_apparatus',
         keepNbtOfReagent: true,
@@ -73,9 +71,7 @@ function bcTobArmor(event, output, reagent, id) {
     }).id(id)
 }
 
-ServerEvents.recipes(function (event) {
-    if (!bcTobExists('tomeofblood:novice_tome_of_blood')) return
-    bcTobRemoveIds(event, [
+var BC_TOB_RETIRED_IDS = [
         'tomeofblood:altar/novice_blood_tome',
         'tomeofblood:altar/apprentice_blood_tome',
         'tomeofblood:altar/archmage_blood_tome',
@@ -87,9 +83,10 @@ ServerEvents.recipes(function (event) {
         'tomeofblood:living_mage_robes',
         'tomeofblood:living_mage_leggings',
         'tomeofblood:living_mage_boots'
-    ])
+]
 
-     bcTobAlchemy(event, 'kubejs:purified_blood_catalyst', [
+function bcTobPlan(event) {
+    bcTobAlchemy(event, 'kubejs:purified_blood_catalyst', [
         { item: 'bloodmagic:reinforcedslate' },
         { item: 'ars_nouveau:source_gem' },
         { item: 'minecraft:amethyst_shard' }
@@ -103,7 +100,7 @@ ServerEvents.recipes(function (event) {
         { item: 'kubejs:soulstone_carbon_matrix' }
     ], 90000, 300, 5, 'kubejs:tomeofblood/alchemytable/living_binding')
 
-    if (bcTobInputsExist([
+    bcTobRequire([
         'ars_nouveau:source_gem_block',
         'ars_nouveau:wilden_tribute',
         'ars_nouveau:manipulation_essence',
@@ -114,8 +111,8 @@ ServerEvents.recipes(function (event) {
         'kubejs:ae_logic_package',
         'ars_nouveau:archmage_spell_book',
         'kubejs:purified_source_core'
-    ])) {
-        event.custom({
+    ], 'purified source core')
+    event.custom({
             type: 'ars_nouveau:enchanting_apparatus',
             keepNbtOfReagent: false,
             output: { item: 'kubejs:purified_source_core' },
@@ -131,8 +128,7 @@ ServerEvents.recipes(function (event) {
             ],
             reagent: [{ item: 'ars_nouveau:archmage_spell_book' }],
             sourceCost: 12000
-        }).id('kubejs:tomeofblood/enchanting_apparatus/purified_source_core')
-    }
+    }).id('kubejs:tomeofblood/enchanting_apparatus/purified_source_core')
 
      bcTobAlchemy(event, 'tomeofblood:novice_tome_of_blood', [
         { item: 'ars_nouveau:novice_spell_book' },
@@ -181,4 +177,24 @@ ServerEvents.recipes(function (event) {
      bcTobArmor(event, 'tomeofblood:living_mage_robes', 'bloodmagic:livingplate', 'kubejs:tomeofblood/living_mage_robes_post_ae2')
      bcTobArmor(event, 'tomeofblood:living_mage_leggings', 'bloodmagic:livingleggings', 'kubejs:tomeofblood/living_mage_leggings_post_ae2')
      bcTobArmor(event, 'tomeofblood:living_mage_boots', 'bloodmagic:livingboots', 'kubejs:tomeofblood/living_mage_boots_post_ae2')
+}
+
+ServerEvents.recipes(function (event) {
+    if (!bcTobExists('tomeofblood:novice_tome_of_blood')) return
+    var planned = [], staged = []
+    try {
+        bcTobPlan({custom:function (data) { return {id:function (id) { planned.push({id:id,data:data}) }} }})
+        planned.forEach(function (definition) {
+            var recipe = event.custom(definition.data)
+            if (!recipe || recipe.json === null) throw new Error('rejected ' + definition.id)
+            staged.push(recipe)
+            recipe.id(definition.id)
+        })
+    } catch (error) {
+        staged.forEach(function (recipe) { recipe.removed = true })
+        console.error('[tome-of-blood] disabled installed branch; incomplete mandatory route: ' + error)
+        bcTobRemoveIds(event, BC_TOB_RETIRED_IDS)
+        return
+    }
+    bcTobRemoveIds(event, BC_TOB_RETIRED_IDS)
 })

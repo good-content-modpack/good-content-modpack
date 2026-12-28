@@ -99,6 +99,28 @@ class FirstEdgeBindingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlinked ancestor"):
             module.bind(self.discovery, self.client, self.server)
 
+    def test_native_child_link_cannot_point_at_a_different_run_with_matching_bytes(self):
+        other = self.root / "other-run-native"
+        self.native.rename(other)
+        self.native.symlink_to(other, target_is_directory=True)
+        self.discovery["native_directory"] = str(other)
+        with self.assertRaisesRegex(ValueError, "ownership differs"):
+            module.bind(self.discovery, self.client, self.server)
+
+    def test_support_sha_must_be_real_even_when_both_claims_match(self):
+        for value in (None, "x" * 64, "a" * 63, 64):
+            self.write_session_receipts()
+            rows = [json.loads(line) for line in (self.evidence / "events.jsonl").read_text().splitlines()]
+            support = next(row for row in rows if row["type"] == "test_support_installed")
+            if value is None:
+                del support["sha256"]
+            else:
+                support["sha256"] = value
+            self.discovery["test_support_sha256"] = value
+            (self.evidence / "events.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\n")
+            with self.assertRaisesRegex(ValueError, "support SHA-256"):
+                module.bind(self.discovery, self.client, self.server)
+
     def test_matching_effective_recipe_remains_nonqualifying(self):
         observation = module.bind(self.discovery, self.client, self.server)
         self.assertFalse(observation["qualification_eligible"])
@@ -115,6 +137,13 @@ class FirstEdgeBindingTest(unittest.TestCase):
         self.server.write_bytes(b"different")
         with self.assertRaisesRegex(ValueError, "candidate server bytes"):
             module.bind(self.discovery, self.client, self.server)
+
+    def test_tag_requires_exact_normalized_item_list(self):
+        for malformed in ("minecraft:oak_log_extra", ["minecraft:oak_log", "oak_log"], ["minecraft:oak_log", None],
+                          ["minecraft:oak_log", "minecraft:foo/../bar"], ["minecraft:oak_log_extra"]):
+            self.write_domain("item_tags", {"id": "minecraft:oak_logs", "values": malformed, "metadata_complete": True})
+            with self.assertRaisesRegex(ValueError, "root item/tag"):
+                module.bind(self.discovery, self.client, self.server)
 
     def test_wrong_output_tag_or_incomplete_discovery_rejected(self):
         changed = dict(self.recipe)

@@ -65,10 +65,25 @@ done
 [[ "$HEALTH_STABILITY_SECONDS" =~ ^[0-9]+$ ]] || die "PRESTIGE_HEALTH_STABILITY_SECONDS must be non-negative"
 [[ "$MIN_FREE_RESERVE_BYTES" =~ ^[1-9][0-9]*$ ]] || die "PRESTIGE_MIN_FREE_RESERVE_BYTES must be positive"
 JAVA="${BC_JAVA:-}"
-[[ -n "$JAVA" && -x "$JAVA" ]] || die "BC_JAVA is not an executable; start the server with ./run.sh"
+[[ -f "$JAVA" && -x "$JAVA" ]] || die "BC_JAVA is not an executable file; start the server with ./run.sh"
 JAVA="$(readlink -f -- "$JAVA")"
-JAVA_MAJOR="$("$JAVA" -version 2>&1 | awk -F'[".]' '/version/ { if ($2 == "1") print $3; else print $2; exit }')"
-[[ "$JAVA_MAJOR" == 17 ]] || die "World Lifecycle Manager requires Java 17, found ${JAVA_MAJOR:-unknown}"
+java_major() {
+  local banner line major='' next
+  local pattern='^(openjdk|java)[[:blank:]]+version[[:blank:]]+"([0-9]+)(\.([0-9]+))?([.+_-][^\"]*)?"([[:blank:]]|$)'
+  # Capture the complete output and the JVM status, not a pipeline cut off by awk.
+  banner="$("$1" -version 2>&1)" || return 1
+  while IFS= read -r line; do
+    if [[ "$line" =~ $pattern ]]; then
+      next="${BASH_REMATCH[2]}"
+      if [[ "$next" == 1 ]]; then next="${BASH_REMATCH[4]}"; fi
+      [[ -n "$next" && ( -z "$major" || "$major" == "$next" ) ]] || return 1
+      major="$next"
+    fi
+  done <<< "$banner"
+  [[ -n "$major" ]] && printf '%s\n' "$major"
+}
+JAVA_MAJOR="$(java_major "$JAVA")" || die "could not determine Java version from $JAVA"
+[[ "$JAVA_MAJOR" == 17 ]] || die "World Lifecycle Manager requires Java 17, found $JAVA_MAJOR"
 export BC_JAVA="$JAVA" BC_WLM_SUPERVISED=1
 event INFO "startup java=$JAVA pid=$$"
 shopt -s nullglob
@@ -142,12 +157,14 @@ load_allowed_biomes() {
 
 atomic_write() {
   local target="$1"; shift
-  local partial="${target}.partial"
-  [[ ! -e "$partial" && ! -L "$partial" ]] || die "partial contract already exists: $partial"
+  local partial
+  # A legacy/stale .partial must not redirect this write or obstruct a clean retry.
+  partial="$(mktemp -- "${target}.partial.XXXXXXXX")" || return 1
   # Callers may run in an if/while condition, where Bash ignores errexit.
-  (umask 077; printf '%s\n' "$@" > "$partial") || return 1
-  sync -f -- "$partial" || return 1
-  mv -T -- "$partial" "$target" || return 1
+  if ! printf '%s\n' "$@" > "$partial" || ! sync -f -- "$partial" || ! mv -T -- "$partial" "$target"; then
+    rm -f -- "$partial"
+    return 1
+  fi
   sync -f -- "$(dirname -- "$target")"
 }
 
@@ -277,7 +294,7 @@ parse_reset_perks() {
 }
 
 write_phase() {
-  local next="$1" current="${CURRENT_PHASE:-}"
+  local next="$1" current="${CURRENT_PHASE:-}" target="${2:-$PHASE_FILE}"
   case "$current:$next" in
     :request-recorded|request-recorded:world-staged|world-staged:archive-verified|archive-verified:attempt-1-prepared|\
     attempt-[1-8]-prepared:attempt-[1-8]-prepared|attempt-[1-8]-prepared:attempt-[1-8]-running|\
@@ -292,10 +309,14 @@ write_phase() {
         || die "rollback attempted before the final authorized successor attempt" ;;
     *) die "illegal transaction phase transition: ${current:-none} -> $next" ;;
   esac
-  rm -f -- "$PHASE_FILE.partial" || die "could not prepare transaction phase: $next"
-  atomic_write "$PHASE_FILE" 'BC_PRESTIGE_TRANSACTION_PHASE_V2' \
+  atomic_write "$target" 'BC_PRESTIGE_TRANSACTION_PHASE_V2' \
     "transaction"$'\t'"$REQUEST_TRANSACTION" "phase"$'\t'"$next" \
     || die "could not durably publish transaction phase: $next"
+  [[ "$target" != "$PHASE_FILE" ]] || enter_phase "$next"
+}
+
+enter_phase() {
+  local next="$1"
   CURRENT_PHASE="$next"
   event INFO "transaction=$REQUEST_TRANSACTION phase=$next"
   if [[ "${PRESTIGE_TEST_INTERRUPT_AT:-}" == "$next" ]]; then
@@ -675,21 +696,21 @@ verify_successor_axioms() {
 }
 
 retain_axiom_evidence() {
-  local prefix="$1" source target suffix
+  local prefix="$1" root="${2:-$TRANSACTION_ROOT}" source target suffix
   for suffix in health runtime; do
     if [[ "$suffix" == health ]]; then source="$AXIOM_HEALTH_FILE"; else source="$SCRIPT_DIR/kubejs/config/world_axioms_runtime.json"; fi
     [[ -e "$source" || -L "$source" ]] || continue
     [[ -f "$source" && ! -L "$source" ]] || die "unsafe World Axiom attempt evidence: $source"
-    target="$TRANSACTION_ROOT/$prefix-world-axiom-$suffix-v1.json"
+    target="$root/$prefix-world-axiom-$suffix-v1.json"
     if [[ -e "$target" ]]; then
       [[ -f "$target" && ! -L "$target" ]] || die "unsafe retained World Axiom evidence: $target"
       cmp -s -- "$source" "$target" && continue
-      target="$TRANSACTION_ROOT/$prefix-world-axiom-$suffix-$(date +%s%N).json"
+      target="$root/$prefix-world-axiom-$suffix-$(date +%s%N).json"
     fi
     cp -- "$source" "$target"
     sync -f -- "$target"
   done
-  sync -f -- "$TRANSACTION_ROOT"
+  sync -f -- "$root"
 }
 
 restore_normal_axioms() {
@@ -1049,31 +1070,35 @@ if [[ ! -e "$TRANSACTION_ROOT" && ! -L "$TRANSACTION_ROOT" ]]; then
   [[ -f "$AXIOM_RESET_FILE" && ! -L "$AXIOM_RESET_FILE" ]] || die "new transaction requires committed World Axiom laws"
   axiom_cli validate "$AXIOM_RESET_FILE" || die "committed World Axiom laws rejected before world staging"
   verify_clean_source_exit "$SOURCE_RUN_FILE" "$SOURCE_EXIT_FILE" "$RESET_FILE"
-  mkdir -p -- "$ARCHIVE_INPUT"
-  cp -- "$SCRIPT_DIR/server.properties" "$TRANSACTION_ROOT/server.properties.before"
-  cp -- "$RESET_FILE" "$TRANSACTION_ROOT/reset-request-v5.tsv"
-  cp -- "$SOURCE_RUN_FILE" "$SOURCE_EXIT_FILE" "$TRANSACTION_ROOT/"
-  verify_clean_source_exit "$TRANSACTION_ROOT/$(basename -- "$SOURCE_RUN_FILE")" \
-    "$TRANSACTION_ROOT/$(basename -- "$SOURCE_EXIT_FILE")" "$RESET_FILE"
-  cp -- "$PERK_RESET_FILE" "$TRANSACTION_ROOT/reset-perks-v2.tsv"
-  cp -- "$AXIOM_RESET_FILE" "$FROZEN_AXIOMS"
-  cmp -s -- "$AXIOM_RESET_FILE" "$FROZEN_AXIOMS" || die "World Axiom freeze copy differs"
-  sync -f -- "$FROZEN_AXIOMS"
+  # A failed initialization leaves only an unpublished sibling, never a journal which
+  # a retry could mistake for permission to stage the source save.
+  INIT_ROOT="$(mktemp -d -- "$TRANSACTION_DIR/.init-${REQUEST_TRANSACTION}.XXXXXXXX")"
+  mkdir -- "$INIT_ROOT/archive-input"
+  cp -- "$SCRIPT_DIR/server.properties" "$INIT_ROOT/server.properties.before"
+  cp -- "$RESET_FILE" "$INIT_ROOT/reset-request-v5.tsv"
+  cp -- "$SOURCE_RUN_FILE" "$SOURCE_EXIT_FILE" "$INIT_ROOT/"
+  verify_clean_source_exit "$INIT_ROOT/$(basename -- "$SOURCE_RUN_FILE")" \
+    "$INIT_ROOT/$(basename -- "$SOURCE_EXIT_FILE")" "$RESET_FILE"
+  cp -- "$PERK_RESET_FILE" "$INIT_ROOT/reset-perks-v2.tsv"
+  cp -- "$AXIOM_RESET_FILE" "$INIT_ROOT/$(basename -- "$FROZEN_AXIOMS")"
+  cmp -s -- "$AXIOM_RESET_FILE" "$INIT_ROOT/$(basename -- "$FROZEN_AXIOMS")" || die "World Axiom freeze copy differs"
   for axiom_contract in "$AXIOM_DRAFT_FILE" "$AXIOM_STAGED_FILE"; do
     [[ -e "$axiom_contract" || -L "$axiom_contract" ]] || continue
     [[ -f "$axiom_contract" && ! -L "$axiom_contract" ]] || die "unsafe World Axiom control evidence"
-    cp -- "$axiom_contract" "$TRANSACTION_ROOT/$(basename -- "$axiom_contract")"
-    sync -f -- "$TRANSACTION_ROOT/$(basename -- "$axiom_contract")"
+    cp -- "$axiom_contract" "$INIT_ROOT/$(basename -- "$axiom_contract")"
   done
   if [[ -e "$STATE_DIR/world-axioms-v1.json" || -L "$STATE_DIR/world-axioms-v1.json" ]]; then
     [[ -f "$STATE_DIR/world-axioms-v1.json" && ! -L "$STATE_DIR/world-axioms-v1.json" ]] || die "unsafe active World Axiom evidence"
-    cp -- "$STATE_DIR/world-axioms-v1.json" "$TRANSACTION_ROOT/world-axioms-before-v1.json"
-    sync -f -- "$TRANSACTION_ROOT/world-axioms-before-v1.json"
+    cp -- "$STATE_DIR/world-axioms-v1.json" "$INIT_ROOT/world-axioms-before-v1.json"
   fi
-  retain_axiom_evidence before-reset
-  cp -- "$LINEAGE_FILE" "$TRANSACTION_ROOT/lineage-before-v5.tsv"
-  sync -f -- "$TRANSACTION_ROOT"
-  write_phase request-recorded
+  retain_axiom_evidence before-reset "$INIT_ROOT"
+  cp -- "$LINEAGE_FILE" "$INIT_ROOT/lineage-before-v5.tsv"
+  write_phase request-recorded "$INIT_ROOT/$(basename -- "$PHASE_FILE")"
+  sync -f -- "$INIT_ROOT" || die "could not sync initial transaction"
+  mv -T --no-clobber -- "$INIT_ROOT" "$TRANSACTION_ROOT" || die "could not publish initial transaction"
+  [[ ! -e "$INIT_ROOT" && ! -L "$INIT_ROOT" ]] || die "initial transaction destination already exists"
+  sync -f -- "$TRANSACTION_DIR" || die "could not sync transaction publication"
+  enter_phase request-recorded
 else
   [[ -d "$TRANSACTION_ROOT" && ! -L "$TRANSACTION_ROOT" && -d "$ARCHIVE_INPUT" && ! -L "$ARCHIVE_INPUT" ]] \
     || die "existing transaction paths are unsafe"

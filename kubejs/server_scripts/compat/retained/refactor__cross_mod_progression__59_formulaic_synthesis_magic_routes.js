@@ -7,7 +7,8 @@ function bcSynExists(id) {
 }
 
 function bcSynArsImbuement(event, id, input, output, pedestalItems, sourceCost) {
-    if (!bcSynExists(input) || !bcSynExists(output)) return
+    if (!Platform.isLoaded('ars_nouveau') || !bcSynExists(input) || !bcSynExists(output) ||
+        !Array.isArray(pedestalItems) || !pedestalItems.length || !pedestalItems.every(bcSynExists)) return
     event.custom({
         type: 'ars_nouveau:imbuement',
         count: 1,

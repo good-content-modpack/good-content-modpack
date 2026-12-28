@@ -23,7 +23,7 @@ function bcPpMechanical(event, output, pattern, key, id) {
 }
 
 function bcPpSequence(event, input, transitional, output, sequence, loops, id) {
-    if (!bcPpExists(output) || !bcPpExists(transitional)) return
+    if (!bcPpExists(output)) return
     event.remove({ output: output })
     event.custom({
         type: 'create:sequenced_assembly',
@@ -59,9 +59,9 @@ function bcPpFillLava(transitional, amount) {
     }
 }
 
-ServerEvents.recipes(function (event) {
+ServerEvents.recipes(function (liveEvent) {
     if (!bcPpExists('protection_pixel:armorloadplatform')) return
-    if (!bcPpExists('kubejs:sky_steel_sheet') || !bcPpExists('kubejs:ae_logic_package')) return bcPpRemove(event, [
+    var gatedRoots = [
         'protection_pixel:smallnetheritesheet',
         'protection_pixel:ironarmorplate',
         'protection_pixel:brassarmorplate',
@@ -84,7 +84,12 @@ ServerEvents.recipes(function (event) {
         'protection_pixel:maneuveringwing',
         'protection_pixel:suspjetpack',
         'protection_pixel:wingsofprismas_chestplate'
-    ])
+    ]
+    var planned = [], nativeRemovals = []
+    var event = {
+        remove: function (filter) { nativeRemovals.push(filter) },
+        custom: function (data) { return {id:function (id) { planned.push({id:id,data:data}) }} }
+    }
 
     event.remove({ output: 'protection_pixel:smallnetheritesheet' })
     event.custom({
@@ -114,7 +119,8 @@ ServerEvents.recipes(function (event) {
         results: [{ item: 'protection_pixel:reinforcedfiber', count: 2 }]
     }).id('kubejs:protection_pixel/reinforced_fiber')
 
-    // Keep old stacks valid without broadening payments to every mod's nugget tag.
+    // Legacy nuggets are direct payments only without Fission Reactors. With it loaded,
+    // these recipes take its exact nugget IDs, not the dual-provider final_forms tags.
     function radioactivePayment(metal, legacy) {
         if (!Platform.isLoaded('fission_reactors')) return {item: legacy}
         return {item: 'fission_reactors:' + metal + '_nugget'}
@@ -376,13 +382,46 @@ ServerEvents.recipes(function (event) {
         'protection_pixel:pneumaticgrenadelauncharm', 'protection_pixel:hookcannon', 'protection_pixel:heatpulsethruster',
         'protection_pixel:tacticaloxygensupplydevice', 'protection_pixel:blooddialysisdevice', 'protection_pixel:evasionwing'
     ]
+    var missing = Object.create(null)
+    function requireItems(value) {
+        if (!value || typeof value !== 'object') return
+        if (typeof value.item === 'string' && !bcPpExists(value.item)) missing[value.item] = true
+        Object.keys(value).forEach(function (key) { requireItems(value[key]) })
+    }
+    planned.forEach(function (definition) { requireItems(definition.data) })
+    ;['kubejs:sky_steel_sheet','kubejs:ae_logic_package','ae2:engineering_processor'].forEach(function (id) {
+        if (!bcPpExists(id)) missing[id] = true
+    })
+    var gated = gatedRoots.concat(lateOutputs)
+    var absent = Object.keys(missing).sort()
+    if (absent.length) {
+        console.error('[protection-pixel] disabled gated equipment; missing bill: ' + absent.join(', '))
+        bcPpRemove(liveEvent, gated)
+        return
+    }
+    var staged = []
+    try {
+        planned.forEach(function (definition) {
+            var recipe = liveEvent.custom(definition.data)
+            // KubeJS can return an ErroredRecipeJS instead of throwing.
+            if (!recipe || recipe.json === null) throw new Error('rejected ' + definition.id)
+            staged.push(recipe)
+            recipe.id(definition.id)
+        })
+    } catch (error) {
+        staged.forEach(function (recipe) { recipe.removed = true })
+        console.error('[protection-pixel] disabled gated equipment; registration failed: ' + error)
+        bcPpRemove(liveEvent, gated)
+        return
+    }
+    nativeRemovals.forEach(function (filter) { liveEvent.remove(filter) })
     for (var i = 0; i < lateOutputs.length; i++) {
         if (!bcPpExists(lateOutputs[i])) continue
-        event.replaceInput({ output: lateOutputs[i] }, 'minecraft:iron_ingot', 'protection_pixel:alloyarmorplate')
-        event.replaceInput({ output: lateOutputs[i] }, '#forge:ingots/iron', 'protection_pixel:alloyarmorplate')
-        event.replaceInput({ output: lateOutputs[i] }, 'create:andesite_alloy', 'ae2:engineering_processor')
-        event.replaceInput({ output: lateOutputs[i] }, 'create:precision_mechanism', 'kubejs:ae_logic_package')
-        event.replaceInput({ output: lateOutputs[i] }, 'create:brass_sheet', 'protection_pixel:smallnetheritesheet')
-        event.replaceInput({ output: lateOutputs[i] }, '#forge:ingots/brass', 'protection_pixel:smallnetheritesheet')
+        liveEvent.replaceInput({ output: lateOutputs[i] }, 'minecraft:iron_ingot', 'protection_pixel:alloyarmorplate')
+        liveEvent.replaceInput({ output: lateOutputs[i] }, '#forge:ingots/iron', 'protection_pixel:alloyarmorplate')
+        liveEvent.replaceInput({ output: lateOutputs[i] }, 'create:andesite_alloy', 'ae2:engineering_processor')
+        liveEvent.replaceInput({ output: lateOutputs[i] }, 'create:precision_mechanism', 'kubejs:ae_logic_package')
+        liveEvent.replaceInput({ output: lateOutputs[i] }, 'create:brass_sheet', 'protection_pixel:smallnetheritesheet')
+        liveEvent.replaceInput({ output: lateOutputs[i] }, '#forge:ingots/brass', 'protection_pixel:smallnetheritesheet')
     }
 })

@@ -24,6 +24,8 @@ global.JsonIO = {readString: () => JSON.stringify({
     transaction: 'test',
     generation: 1,
     selected: ['iron_law'],
+    configuration: {},
+    build_sha256: 'a'.repeat(64),
 })}
 global.ServerEvents = {
     recipes: fn => fn(event),

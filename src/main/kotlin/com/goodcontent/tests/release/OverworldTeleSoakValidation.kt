@@ -2,6 +2,7 @@ package com.goodcontent.tests.release
 
 import com.goodcontent.tests.CandidatePair
 import com.goodcontent.tests.Hashes
+import com.goodcontent.tests.TELE_SOAK_MIN_SPACING_BLOCKS
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
@@ -13,13 +14,14 @@ import kotlin.math.floor
 import kotlin.math.hypot
 
 /** Independent raw-evidence gate: a 30-minute Overworld run cannot inherit full-roster Tele Soak claims. */
-internal fun validateOverworldTeleSoakReceipt(path: Path, runId: String, pair: CandidatePair, started: Instant) {
+internal fun validateOverworldTeleSoakReceipt(path: Path, runId: String, pair: CandidatePair, started: Instant): ValidatedRuntimeReceipt {
     require(Files.isRegularFile(path) &&
         !Files.getLastModifiedTime(path).toInstant().isBefore(started.truncatedTo(java.time.temporal.ChronoUnit.SECONDS))) {
         "missing or stale Overworld Tele Soak receipt"
     }
     val mapper = jacksonObjectMapper()
-    val receipt = mapper.readTree(path.toFile())
+    val bytes = Files.readAllBytes(path)
+    val receipt = mapper.readTree(bytes)
     require(receipt.path("run_id").asText() == runId && receipt.path("tier").asText() == "overworld-tele-soak" &&
         receipt.path("status").asText() == "passed") { "incomplete 30-minute Overworld receipt" }
     val receiptDwell = overworldReceiptDwell(receipt)
@@ -31,6 +33,7 @@ internal fun validateOverworldTeleSoakReceipt(path: Path, runId: String, pair: C
     requireStableCandidates(pair)
     validateOverworldTeleSoakEvents(eventsPath, receiptDwell)
     requireAmbientAttributionEnabled(path.resolveSibling("server.log"))
+    return ValidatedRuntimeReceipt.fromValidatedBytes(path, bytes)
 }
 
 internal fun overworldReceiptDwell(receipt: JsonNode): Double {
@@ -68,6 +71,13 @@ internal fun validateOverworldDwellClock(start: JsonNode, end: JsonNode, stable:
         !time(complete).isBefore(finished) && stable.isNotEmpty() && !time(stable.first()).isAfter(began) &&
         stable.drop(1).all { time(it) in began..finished } && stable.zipWithNext().all { (a, b) -> !time(b).isBefore(time(a)) }) {
         "Overworld dwell timestamps or receipt duration disagree with native recovery"
+    }
+}
+
+internal fun requireOverworldRelocationDue(dwellStarted: Instant, relocationStarted: Instant, ordinal: Int) {
+    require(ordinal in 1..10)
+    require(!relocationStarted.isBefore(dwellStarted.plusSeconds(180L * ordinal - 1))) {
+        "Overworld relocation $ordinal started before its dwell schedule"
     }
 }
 
@@ -126,7 +136,7 @@ internal fun validateOverworldTeleSoakEvents(path: Path, receiptDwell: Double? =
         require(e.path("dimension").asText() == "minecraft:overworld" && e.path("novel_chunk").asBoolean() &&
             e.path("route").asText() == "remote_ungenerated_chunk" && x.isFinite() && z.isFinite() &&
             chunk == (floor(x / 16).toInt() to floor(z / 16).toInt()) && visited.add(chunk) &&
-            (distance == null || distance >= 9999.0 &&
+            (distance == null || distance >= TELE_SOAK_MIN_SPACING_BLOCKS &&
                 abs(distance - e.path("distance_from_previous").asDouble(Double.NaN)) <= 1.0)) {
             "reused, near or unproven Overworld landing"
         }
@@ -176,19 +186,22 @@ internal fun validateOverworldTeleSoakEvents(path: Path, receiptDwell: Double? =
         }
     }
     recovery(hop, arrival, stable, "tps_sample", "minecraft:overworld", 0)
-    var prior = dwellStart
-    var priorStable = stable
+    val dwellStartedAt = Instant.parse(events[dwellStart].path("time").asText())
+    var priorStable = dwellStart
     (1..10).forEach { ordinal ->
         val start = one("relocation_started", ordinal)
         val arrived = one("relocation_arrival_verified", ordinal)
         val done = one("relocation_tps_stable", ordinal)
-        require(priorStable < start && start < arrived && arrived < done && done < dwellEnd &&
-            Duration.between(Instant.parse(events[prior].path("time").asText()),
-                Instant.parse(events[start].path("time").asText())) >= Duration.ofSeconds(179)) {
-            "Overworld relocations were omitted, reordered or too close together"
+        require(priorStable < start && start < arrived && arrived < done && done < dwellEnd) {
+            "Overworld relocations were omitted or reordered"
         }
+        val startedAt = Instant.parse(events[start].path("time").asText())
+        require(!startedAt.isBefore(Instant.parse(events[priorStable].path("time").asText()))) {
+            "Overworld relocation $ordinal started before prior recovery completed"
+        }
+        requireOverworldRelocationDue(dwellStartedAt, startedAt, ordinal)
         recovery(start, arrived, done, "relocation_tps_sample", "minecraft:overworld", ordinal)
-        prior = start; priorStable = done
+        priorStable = done
     }
     require(events.count { it.path("type").asText() == "relocation_started" } == 10 &&
         events.count { it.path("type").asText() == "relocation_tps_stable" } == 10 &&

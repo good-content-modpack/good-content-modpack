@@ -20,6 +20,7 @@ internal class ProcessTracker(root: ProcessHandle, private val observer: Schedul
     private data class Lifetime(val pid: Long, val started: Instant)
     private data class Owned(val identity: Lifetime, val handle: ProcessHandle)
     private val scanLock = Any()
+    private val rootPid = root.pid()
     private val handles = mutableMapOf<Long, Owned>()
     private var incomplete: Exception? = null
     private var observing = true
@@ -28,7 +29,7 @@ internal class ProcessTracker(root: ProcessHandle, private val observer: Schedul
         try {
             observe(root)
             discover()
-            observer?.scheduleWithFixedDelay({ synchronized(scanLock) { if (observing) discover() } }, 0, 25, TimeUnit.MILLISECONDS)
+            observer?.scheduleWithFixedDelay(::refresh, 0, 25, TimeUnit.MILLISECONDS)
         } catch (failure: Throwable) {
             runCatching { stop(Duration.ofMillis(200), Duration.ofSeconds(2)) }.exceptionOrNull()?.let(failure::addSuppressed)
             throw failure
@@ -70,11 +71,23 @@ internal class ProcessTracker(root: ProcessHandle, private val observer: Schedul
     }
 
     private fun discover() {
-        for (owned in handles.values.toList()) if (alive(owned)) inspect {
-            owned.handle.descendants().use { descendants -> descendants.forEach { child -> inspect { observe(child) } } }
+        // A root census already includes nested handles. Only scan retained
+        // lifetimes that were not reached, since those may have been reparented.
+        val previouslyOwned = handles.values.toList()
+        val reached = mutableSetOf<Long>()
+        fun scan(owned: Owned) {
+            if (!reached.add(owned.identity.pid) || !alive(owned)) return
+            inspect {
+                owned.handle.descendants().use { descendants -> descendants.forEach { child ->
+                    if (reached.add(child.pid())) inspect { observe(child) }
+                } }
+            }
         }
+        handles[rootPid]?.let(::scan)
+        previouslyOwned.forEach(::scan)
     }
 
+    internal fun refresh() = synchronized(scanLock) { if (observing) discover() }
     internal fun trackedPids(): Set<Long> = synchronized(scanLock) { handles.keys.toSet() }
     internal fun processStarts(): Map<Long, Instant> = synchronized(scanLock) { handles.mapValues { it.value.identity.started } }
 
@@ -82,21 +95,36 @@ internal class ProcessTracker(root: ProcessHandle, private val observer: Schedul
     fun stop(grace: Duration, force: Duration = Duration.ofSeconds(5)) {
         require(!grace.isNegative && !force.isNegative)
         observer?.shutdown() // Do not interrupt discovery before it publishes already-observed descendants.
+        var interruption: InterruptedException? = null
+        fun interrupted(error: InterruptedException) { if (interruption == null) interruption = error }
+        if (Thread.interrupted()) interrupted(InterruptedException("interrupted before process cleanup"))
         try {
             synchronized(scanLock) {
                 observing = false
-                terminate(false, grace)
-                terminate(true, force)
+                terminate(false, if (interruption == null) grace else Duration.ZERO) { error ->
+                    interrupted(error)
+                    false // Skip the remaining grace period, not the forced pass.
+                }
+                terminate(true, force) { error ->
+                    interrupted(error)
+                    true // Keep the bounded force deadline even under interruption.
+                }
                 discover()
                 val survivors = handles.values.filter(::alive).map { it.identity.pid }.sorted()
-                if (survivors.isNotEmpty() || incomplete != null) throw ProcessCleanupException(survivors, incomplete)
+                if (Thread.interrupted()) interrupted(InterruptedException("interrupted during process cleanup"))
+                if (survivors.isNotEmpty() || incomplete != null || interruption != null) {
+                    val failure = ProcessCleanupException(survivors, incomplete ?: interruption)
+                    if (incomplete != null) interruption?.let(failure::addSuppressed)
+                    throw failure
+                }
             }
         } finally {
             observer?.shutdownNow()
+            if (interruption != null) Thread.currentThread().interrupt()
         }
     }
 
-    private fun terminate(force: Boolean, timeout: Duration) {
+    private fun terminate(force: Boolean, timeout: Duration, onInterrupt: (InterruptedException) -> Boolean) {
         val signalled = mutableSetOf<Lifetime>()
         val deadline = System.nanoTime() + timeout.toNanos()
         do {
@@ -107,7 +135,7 @@ internal class ProcessTracker(root: ProcessHandle, private val observer: Schedul
                 inspect { if (force) owned.handle.destroyForcibly() else owned.handle.destroy() }
             }
             if (System.nanoTime() >= deadline) return
-            Thread.sleep(25)
+            try { Thread.sleep(25) } catch (error: InterruptedException) { if (!onInterrupt(error)) return }
         } while (true)
     }
 }

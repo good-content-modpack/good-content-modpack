@@ -10,12 +10,31 @@ ServerEvents.recipes(event => {
         ;['kaleidoscope_cookery/millstone/ore_chunks/', 'ars_nouveau/separation/'].forEach(path => {
             const id = geo + 'compat/' + path + family
             event.forEachRecipe({id: id}, recipe => {
-                recipe.serialize()
-                const data = JSON.parse(String(recipe.json))
-                if (data.type === 'ars_nouveau:crush') data.output[0].count = advanced
-                else data.result.count = basic
-                event.remove({id: id})
-                event.custom(data).id(id)
+                if (recipe.removed) return
+                try {
+                    recipe.serialize()
+                    const data = JSON.parse(String(recipe.json))
+                    const ars = path.startsWith('ars_nouveau/')
+                    if (!data || data.type !== (ars ? 'ars_nouveau:crush' : 'kaleidoscope_cookery:millstone')) {
+                        throw new Error('unexpected crusher serializer')
+                    }
+                    if (ars) {
+                        const edges = Array.isArray(data.output) ? data.output.filter(edge => edge && edge.item === feed) : []
+                        if (edges.length !== 1 || (edges[0].chance !== undefined && edges[0].chance !== 1)) {
+                            throw new Error('expected one guaranteed crushed-feed output')
+                        }
+                        edges[0].count = advanced
+                    } else {
+                        if (!data.result || data.result.item !== feed) throw new Error('unexpected millstone output')
+                        data.result.count = basic
+                    }
+                    const staged = event.custom(data)
+                    if (!staged || staged.json === null) throw new Error('serializer rejected the recipe')
+                    staged.id(id)
+                    event.remove({id: id})
+                } catch (error) {
+                    console.warn('[ore-crushing] kept ' + id + ': ' + error)
+                }
             })
         })
         ;['milling', 'crushing'].forEach(method => {

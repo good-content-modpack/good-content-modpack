@@ -32,11 +32,42 @@ global.bcIsLargeFormatPattern = function (pattern) {
     return pattern.length > 3 || global.bcPatternWidth(pattern) > 3
 }
 
-global.bcFactoryCrafting = function (event, id, output, count, pattern, keys) {
-    if (global.bcIsLargeFormatPattern(pattern)) return
-    var recipeCount = count || 1
-    var result = recipeCount > 1 ? recipeCount + 'x ' + output : output
-    event.shaped(result, pattern, keys).id(id)
+global.bcCraftingPatternProblem = function (pattern, keys, limit) {
+    if (!Array.isArray(pattern) || !pattern.length || pattern.length > limit || !keys || typeof keys !== 'object' || Array.isArray(keys))
+        return 'invalid grid or keys (limit ' + limit + 'x' + limit + ')'
+    if (typeof pattern[0] !== 'string' || !pattern[0].length || pattern[0].length > limit ||
+        pattern.some(function (row) { return typeof row !== 'string' || row.length !== pattern[0].length }))
+        return 'invalid grid dimensions (limit ' + limit + 'x' + limit + ')'
+    var used = new Set(pattern.join('').split('').filter(function (symbol) { return symbol !== ' ' }))
+    var names = Object.keys(keys)
+    if (!used.size || used.size !== names.length || names.some(function (key) { return !used.has(key) }))
+        return 'grid and key symbols do not match'
+    if (names.some(function (key) {
+        return typeof keys[key] !== 'string' || !/^#?(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(keys[key])
+    })) return 'invalid item or tag selector'
+    return null
+}
+
+global.bcFactoryCrafting = function (event, id, output, count, pattern, keys, mechanical) {
+    // Create sets its supported native shaped serializer maximum to 9x9.
+    var problem = global.bcCraftingPatternProblem(pattern, keys, mechanical ? 9 : 3)
+    if (problem) { console.warn('[recipe-surface] kept native route for ' + id + ': ' + problem); return false }
+    var staged = null
+    try {
+        if (mechanical) staged = event.custom({type: 'create:mechanical_crafting', acceptMirrored: false, pattern: pattern,
+            key: global.bcRecipeKey(keys), result: global.bcRecipeResult(output, count || 1)})
+        else {
+            var recipeCount = count || 1
+            staged = event.shaped(recipeCount > 1 ? recipeCount + 'x ' + output : output, pattern, keys)
+        }
+        if (!staged || staged.json === null) throw new Error('serializer rejected replacement')
+        staged.id(id)
+        return true
+    } catch (error) {
+        if (staged) staged.removed = true
+        console.warn('[recipe-surface] kept native route for ' + id + ': ' + error)
+        return false
+    }
 }
 
 global.bcCreateCompacting = function (event, id, output, count, inputs, heat) {

@@ -186,6 +186,56 @@ class DedicatedSpawnStageTest(unittest.TestCase):
         self.assertTrue((self.root / 'level.dat').is_file())
         self.assertEqual('pending\n', (self.root / spawn.STATUS).read_text())
 
+    def test_post_rename_errors_report_visible_world_and_keep_recovery_latch(self):
+        original = b'level-name=lineage\nlevel-seed=17\n'
+        sync, atomic = spawn.sync_directory, spawn.atomic_bytes
+        for failure in ('root sync', 'property restore'):
+            with self.subTest(failure=failure):
+                pack = self.root.parent / failure
+                pack.mkdir()
+                final = pack / 'lineage'
+                props = pack / 'server.properties'
+                props.write_bytes(original)
+
+                def fake_stage(root, stage, *args):
+                    stage.mkdir()
+                    (stage / spawn.RECEIPT.parent).mkdir(parents=True)
+                    (stage / spawn.RECEIPT).write_bytes(self.receipt.read_bytes())
+                    (stage / 'level.dat').write_bytes((self.root / 'level.dat').read_bytes())
+                    return 'verified', spawn.time.monotonic() + 600
+
+                sync_failed = False
+
+                def checked_sync(path):
+                    nonlocal sync_failed
+                    if failure == 'root sync' and not sync_failed and path == pack and final.exists():
+                        sync_failed = True
+                        raise OSError('simulated sync failure')
+                    sync(path)
+
+                def checked_atomic(path, raw):
+                    if failure == 'property restore' and path == props and raw == original:
+                        raise OSError('simulated restore failure')
+                    atomic(path, raw)
+
+                with patch.object(spawn, 'require_companion_admission_gate'), \
+                        patch.object(spawn, 'run_stage', side_effect=fake_stage), \
+                        patch.object(spawn, 'receipt_info', return_value='resolved'), \
+                        patch.object(spawn, 'sync_directory', side_effect=checked_sync), \
+                        patch.object(spawn, 'atomic_bytes', side_effect=checked_atomic), \
+                        patch.object(spawn, 'log') as log, \
+                        patch.object(spawn.sys, 'argv', [str(SCRIPT), '--root', str(pack), '--world', 'lineage']):
+                    self.assertEqual(1, spawn.main())
+                self.assertIn('The final world exists', log.call_args.args[0])
+                self.assertNotIn('no staged candidate was admitted', log.call_args.args[0])
+                self.assertTrue((pack / '.lineage/initial-spawn/active-v2.tsv').is_file())
+                self.assertTrue((final / 'level.dat').is_file())
+                if failure == 'root sync':
+                    self.assertEqual(original, props.read_bytes())
+                    self.assertIn('could not be confirmed durable', log.call_args.args[0])
+                else:
+                    self.assertIn('restoration incomplete', log.call_args.args[0])
+
     def test_v3_receipt_matches_saved_state_without_a_biome_whitelist(self):
         # No config/lineage-biomes.txt exists in this fixture.
         self.assertEqual('resolved', spawn.receipt_info(

@@ -124,14 +124,9 @@ var BC_ROCK_IDENTITY_RECIPES = [
 ServerEvents.recipes(function (event) {
     // KubeJS RecipeFilter parses the string array as OR of exact IDs; not
     // excludes that identity whitelist while leaving all other uses generic.
-    var genericRockUses = { not: BC_ROCK_IDENTITY_RECIPES }
+    var genericRockUses = { not: BC_ROCK_IDENTITY_RECIPES.concat(['minecraft:furnace']) }
     event.replaceInput(genericRockUses, 'minecraft:stone', '#forge:stone')
     event.replaceInput(genericRockUses, 'minecraft:cobblestone', '#forge:cobblestone')
-    event.shaped('minecraft:furnace', [
-        'SSS',
-        'S S',
-        'SSS'
-    ], {
-        S: '#kubejs:furnace_materials'
-    }).id('kubejs:crafting/furnace_from_stone_or_cobblestone')
+    // Keep the vanilla unlock and ring; the wider ingredient belongs only to this recipe.
+    event.replaceInput({ id: 'minecraft:furnace' }, '#minecraft:stone_crafting_materials', '#kubejs:furnace_materials')
 })

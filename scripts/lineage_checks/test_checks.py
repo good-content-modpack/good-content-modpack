@@ -1,18 +1,120 @@
 """Offline checks of the diagnostic comparators, never a runtime qualification."""
+import subprocess
 import tempfile
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import TestCase, mock
 import zipfile
 
 from aquifer import mask
-from load import verify
+from clients import finish_client
+from display import probe_context
+from load import TickBoundary, frame_window, tick_boundary, tick_window, verify
 from persistence import restore_world
 from seasons import settle_transition, spring_recovery
-from session import STATE, check_snapshot
+from session import Console, Run, STATE, check_snapshot
 from succession import identity
 
 
 class Checks(TestCase):
+    def test_client_pipe_failure_still_tears_down_both_processes(self):
+        host = mock.Mock()
+        host.proc.poll.return_value = None
+        host.send.side_effect = BrokenPipeError('server exited just after poll')
+        display, peer = mock.Mock(), mock.Mock()
+        for process in display, peer: process.poll.return_value = None
+        peer.wait.side_effect = subprocess.TimeoutExpired('mock guardian', 12)
+        original = RuntimeError('primary test failure')
+        finish_client(host, 'Fixture', [display, peer], original)
+        for process in display, peer:
+            process.terminate.assert_called_once()
+            process.wait.assert_called_once_with(timeout=12)
+        self.assertTrue(any('BrokenPipeError' in note for note in original.__notes__))
+        self.assertTrue(any('TimeoutExpired' in note for note in original.__notes__))
+        with self.assertRaises(BrokenPipeError):
+            finish_client(host, 'Fixture', [display, peer], None)
+
+    def test_console_timeout_requests_owned_cleanup_not_a_clean_save(self):
+        run = Run.__new__(Run)
+        with tempfile.TemporaryDirectory() as tmp:
+            run.root = Path(tmp)
+            run.record = mock.Mock()
+            world_root = run.root / 'fixture' / 'server'
+            world_root.mkdir(parents=True)
+            console = Console.__new__(Console)
+            console.proc = mock.Mock()
+            console.proc.poll.return_value = None
+            console.proc.wait.side_effect = [subprocess.TimeoutExpired('mock graceful stop', 360), -9]
+            console.send = mock.Mock()
+            console.wait = mock.Mock()
+            console.command = mock.Mock()
+            with mock.patch('session.Console', return_value=console), \
+                    mock.patch('session.shutil.disk_usage', return_value=SimpleNamespace(free=10 * 1024**3)), \
+                    self.assertRaises(subprocess.TimeoutExpired):
+                with run.boot(world_root, 'fixture'):
+                    pass
+            console.send.assert_called_once_with('stop')
+            console.proc.terminate.assert_called_once()
+            self.assertEqual([mock.call(timeout=360), mock.call(timeout=12)], console.proc.wait.call_args_list)
+            console.proc.stdin.close.assert_called_once()
+            run.record.assert_called_once_with('ready', label='fixture')
+
+    def test_console_drains_terminal_marker_after_observing_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            console = Console.__new__(Console)
+            console.log = Path(tmp) / 'console.log'
+            console.log.write_text('starting\n')
+            def exit_with_marker():
+                with console.log.open('a') as stream:
+                    stream.write('terminal-receipt 42\n')
+                return 0
+            console.proc = mock.Mock()
+            console.proc.poll.side_effect = exit_with_marker
+            self.assertEqual('42', console.wait(r'terminal-receipt (\d+)', timeout=0)[1])
+            console.proc.poll.assert_called_once()
+
+    def test_gl_probe_refuses_null_version_or_renderer_and_cleans_up(self):
+        for values in [(None, b'renderer'), (b'version', None), (b'version', b'renderer')]:
+            glfw, gl = mock.Mock(), mock.Mock()
+            glfw.glfwInit.return_value = 1
+            glfw.glfwCreateWindow.return_value = 42
+            gl.glGetString.side_effect = values
+            if None in values:
+                with self.assertRaisesRegex(RuntimeError, 'OpenGL version and renderer'):
+                    probe_context(glfw, lambda: gl)
+            else:
+                self.assertEqual(values, probe_context(glfw, lambda: gl))
+            glfw.glfwDestroyWindow.assert_called_once()
+            glfw.glfwTerminate.assert_called_once()
+
+    def test_frame_window_measures_observed_boundary_stalls_and_marks_censoring(self):
+        begin, end = 100_000_000, 1000_000_000
+        interior = list(range(110_000_000, 880_000_000, 50_000_000))
+        frames, intervals, censoring = frame_window([50_000_000, *interior, 1100_000_000], begin, end, 700_000_000)
+        self.assertEqual(interior, frames)
+        self.assertEqual(140, intervals[-1])  # stall resumes after the end; clip to exactly the observed overlap
+        self.assertEqual(10, intervals[0])
+        self.assertEqual({'start_censored_ns': 0, 'end_censored_ns': 0}, censoring)
+        _, intervals, censoring = frame_window(interior, begin, end, 700_000_000)
+        self.assertEqual(50, intervals[-1])
+        self.assertEqual({'start_censored_ns': 10_000_000, 'end_censored_ns': 140_000_000}, censoring)
+
+    def test_tick_query_round_trip_is_bounded_and_denominator_is_conservative(self):
+        console = mock.Mock()
+        console.command.return_value = ['The time is 900', '900']
+        with self.assertRaisesRegex(RuntimeError, 'boundary uncertainty'):
+            tick_boundary(console, mock.Mock(side_effect=[60.0, 61.5]), mock.Mock(side_effect=[100.0, 101.5]))
+        self.assertEqual(1, console.command.call_args.kwargs['timeout'])
+        begin = TickBoundary(sent=0.0, received=.2, wall_sent_ms=100000, wall_received_ms=100200, tick=100)
+        end = TickBoundary(sent=600.2, received=600.7, wall_sent_ms=700200, wall_received_ms=700700, tick=12100)
+        result = tick_window(begin, end)
+        self.assertAlmostEqual(600.0, result['min_seconds'])
+        self.assertAlmostEqual(600.7, result['seconds'])
+        self.assertLess(result['tps'], 20.0)
+        self.assertEqual((100200, 700200), (result['jfr_start_ms'], result['jfr_end_ms']))
+        with self.assertRaisesRegex(RuntimeError, 'clock moved'):
+            tick_window(begin, TickBoundary(600.2, 600.7, 710200, 710700, 12100))
+
     def test_mask_reads_actual_voxels_not_stale_palette(self):
         palette=[{'Name':'minecraft:'+name} for name in ['air','water','lava']+['stone']*14]
         data=[0]*342
@@ -95,6 +197,16 @@ class Checks(TestCase):
                          '2501 0 64 1 2048 0 1 true false']
         with self.assertRaisesRegex(RuntimeError,'queues stalled'):
             settle_transition(run,None,0,'EARLY_WINTER')
+
+    @mock.patch('seasons.time.sleep')
+    @mock.patch('seasons.ask')
+    def test_roots_enqueued_after_first_sample_can_show_later_progress(self, ask, sleep):
+        run = mock.Mock()
+        ask.side_effect = ['100 0 64 1 2048 0 3 true true', '388 240 27', '225 125 16',
+                           '2100 64 64 101 2048 320 3 true true', '388 40 27', '225 50 16',
+                           '2600 64 64 101 2048 240 3 true true', '388 0 27', '225 0 16']
+        settle_transition(run, None, 0, 'EARLY_WINTER')
+        self.assertEqual(3, run.record.call_count)
 
     @mock.patch('seasons.time.sleep')
     @mock.patch('seasons.ask')

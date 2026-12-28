@@ -136,8 +136,8 @@ ServerEvents.recipes(function (event) {
         W: '#minecraft:wool', S: '#forge:rods/wooden', I: '#forge:nuggets/iron'
     }).id('kubejs:powered_works/workshop/white_sail')
 
-    // Skyroot proves renewable water/wind generation. The consumed native
-    // handle/binding remains part of each built machine with Manufacturing.
+    // Skyroot proves renewable water/wind generation. With Manufacturing, the handle
+    // or binding is a construction ingredient only; its material is not retained.
     ;[
         ['create:water_wheel', ['LIL', 'ISI', 'LPL'], ['LIL', 'ISI', 'LIL'], 'tconstruct:tool_handle'],
         ['create:large_water_wheel', ['LIL', 'IWI', 'LPL'], ['LIL', 'IWI', 'LIL'], 'tconstruct:tool_handle'],

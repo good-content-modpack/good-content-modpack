@@ -1,0 +1,11 @@
+{
+  "type": "kaleidoscope_cookery:bamboo_tray",
+  "duration": 900,
+  "ingredient": {
+    "type": "forge:difference",
+    "base": { "tag": "kubejs:dirt_like" },
+    "subtracted": { "item": "minecraft:mud" }
+  },
+  "result": { "item": "minecraft:mud" },
+  "subtype": "wetting"
+}

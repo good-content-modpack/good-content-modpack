@@ -89,10 +89,11 @@ class ReleaseResultGateTest {
         """.trimIndent())
         for (side in listOf("client", "server")) {
             val target = root.resolve(side)
+            val log = root.resolve("$side.log")
             ManagedProcess("dh-$side", listOf("bash", repo.resolve("package.sh").toString(), "resolve",
-                root.toString(), target.toString(), side), root, root.resolve("$side.log"),
+                root.toString(), target.toString(), side), root, log,
                 mapOf("BC_PACKAGE_ARTIFACT_CACHE" to root.resolve("cache").toString())).use {
-                assertEquals(0, it.waitForExit(Duration.ofSeconds(10)))
+                assertEquals(0, it.waitForExit(Duration.ofSeconds(10))) { Files.readString(log) }
             }
             val jar = Files.list(target.resolve("mods")).use { it.toList().single() }
             assertArrayEquals(Files.readAllBytes(fixture), Files.readAllBytes(jar), side)
@@ -107,12 +108,21 @@ class ReleaseResultGateTest {
         val original = Files.readAllBytes(old.resolve("client/good-content.zip"))
         val partial = Files.createDirectories(root.resolve("dist/previous-failed"))
         Files.writeString(partial.resolve("failure.log"), "retain on failure")
+        val loot = Files.createDirectories(root.resolve("scripts/loot"))
+        // No loot payload in this fixture; exercise the real artifact preflight with an empty manifest tree.
+        Files.writeString(loot.resolve("__main__.py"), "import sys\nassert sys.argv[1:] == ['check']\n")
+        Files.copy(repo.resolve("scripts/package_artifact_inputs.py"), root.resolve("scripts/package_artifact_inputs.py"))
+        Files.createDirectories(root.resolve("mods"))
         val bin = Files.createDirectories(root.resolve("bin"))
-        Files.writeString(bin.resolve("packwiz"), "#!/bin/sh\nexit 71\n").toFile().setExecutable(true)
-        ManagedProcess("packager-fixture", listOf("bash", root.resolve("package.sh").toString(), "dist"), root,
-            root.resolve("packager.log"), mapOf("PATH" to "$bin:${System.getenv("PATH")}")).use {
-            assertEquals(71, it.waitForExit(Duration.ofSeconds(10)))
+        val stub = Files.writeString(bin.resolve("packwiz"), "#!/bin/sh\nprintf 'fixture-packwiz\n' >&2\nexit 71\n")
+        assertTrue(stub.toFile().setExecutable(true) && Files.isExecutable(stub), "Packwiz fixture is not executable")
+        val log = root.resolve("packager.log")
+        val guard = "[[ \$(command -v packwiz) == \"\$1\" ]] || { echo 'wrong Packwiz resolved' >&2; exit 72; }; exec bash \"\$2\" dist"
+        ManagedProcess("packager-fixture", listOf("bash", "-c", guard, "fixture", stub.toString(), root.resolve("package.sh").toString()), root,
+            log, mapOf("PATH" to "$bin:${System.getenv("PATH")}")).use {
+            assertEquals(71, it.waitForExit(Duration.ofSeconds(10))) { Files.readString(log) }
         }
+        assertTrue(Files.readString(log).contains("fixture-packwiz"))
         assertArrayEquals(original, Files.readAllBytes(old.resolve("client/good-content.zip")))
         assertEquals("server-build-1", Files.readString(old.resolve("server/good-content.zip")))
         assertEquals("retain on failure", Files.readString(partial.resolve("failure.log")))
@@ -209,18 +219,39 @@ class ReleaseResultGateTest {
         }
     }
 
+    private fun replay(path: Path) {
+        val absolute = path.toAbsolutePath().normalize()
+        val receipt = mapper.readTree(absolute.toFile())
+        val candidates = receipt.path("candidates")
+        fun field(owner: com.fasterxml.jackson.databind.JsonNode, name: String): String =
+            requireNotNull(owner.path(name).textValue()?.takeIf { it.isNotBlank() }) { "Smoke replay requires textual $name" }
+        fun digest(name: String): String = field(candidates, name).also {
+            require(it.matches(Regex("[a-f0-9]{64}"))) { "Smoke replay requires a SHA-256 digest for $name" }
+        }
+        val run = field(receipt, "run_id")
+        val pair = CandidatePair(absolute.parent, Path.of(field(candidates, "client")), Path.of(field(candidates, "server")),
+            digest("client_sha256"), digest("server_sha256"))
+        validateSmokeEvidence(absolute, run, pair, Instant.EPOCH)
+    }
+
+    @Test fun replayNormalizesRelativePathAndRejectsMissingIdentity() {
+        val path = evidence(pair())
+        val relative = Path.of("").toAbsolutePath().relativize(path)
+        assertDoesNotThrow { replay(relative) }
+        val original = mapper.readTree(path.toFile()) as com.fasterxml.jackson.databind.node.ObjectNode
+        for (field in listOf("run_id", "client", "server", "client_sha256", "server_sha256")) {
+            val modified = original.deepCopy()
+            val owner = if (field == "run_id") modified else modified.path("candidates") as com.fasterxml.jackson.databind.node.ObjectNode
+            owner.remove(field)
+            mapper.writeValue(path.toFile(), modified)
+            val error = assertThrows(IllegalArgumentException::class.java) { replay(relative) }
+            assertTrue(error.message.orEmpty().contains(field))
+        }
+    }
+
     @Test fun suppliedExactArtifactSmokeEvidenceCanBeRecheckedReadOnly() {
         val good = System.getenv("BC_VALIDATE_SMOKE_GOOD") ?: return
         val bad = System.getenv("BC_VALIDATE_SMOKE_BAD") ?: return
-        fun replay(path: Path) {
-            val receipt = mapper.readTree(path.toFile())
-            val candidates = receipt.path("candidates")
-            val client = Path.of(candidates.path("client").asText())
-            val server = Path.of(candidates.path("server").asText())
-            val pair = CandidatePair(path.parent, client, server,
-                candidates.path("client_sha256").asText(), candidates.path("server_sha256").asText())
-            validateSmokeEvidence(path, receipt.path("run_id").asText(), pair, Instant.EPOCH)
-        }
         assertDoesNotThrow { replay(Path.of(good)) }
         val rejected = assertThrows(IllegalArgumentException::class.java) { replay(Path.of(bad)) }
         assertTrue(rejected.message.orEmpty().contains("KubeJS recipe has an empty result"))

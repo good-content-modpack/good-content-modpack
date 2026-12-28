@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -10,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import structure_loot_inputs as inputs
 import placements
 import rewards
-from audit import (archive_evidence, attach_markers, closure, items, matched_inputs,
-                   references, source_inputs, verify_drinks)
-from catalog import (ROOT, SOURCE, apply, check_outputs, encode, load_owners, read,
+from audit import (archive_evidence, attach_markers, closure, items, loaded_reference_graph,
+                   matched_inputs, references, source_inputs, verify_drinks)
+from catalog import (ID, ROOT, SOURCE, apply, check_outputs, encode, load_owners, read,
                      render, require)
 
 
@@ -36,58 +37,105 @@ def compare(expected, current, prefix=''):
 def observe(path, report):
     """Attach a separately identified runtime observation. Never compile a loaded table back into data."""
     doc = read(path)
-    require(doc['schema'] == 'bc.loot.v1' and doc['complete'] is True and doc['error_count'] == 0
-            and len(doc['tables']) == doc['table_count'] == doc['registered_table_count'],
+    require(isinstance(doc, dict), f'expected loot dump object: {path}')
+    tables = doc.get('tables')
+    require(isinstance(tables, dict), f'expected loot tables object: {path}')
+    require(doc.get('schema') == 'bc.loot.v1' and doc.get('complete') is True
+            and all(type(doc.get(key)) is int and doc[key] == count for key, count in
+                    [('error_count', 0), ('table_count', len(tables)), ('registered_table_count', len(tables))])
+            and isinstance(doc.get('snapshot_id'), str) and bool(doc['snapshot_id']),
             f'incomplete/unsupported loot dump: {path}')
-    tables = doc['tables']
+    for key, table in tables.items():
+        require(ID.fullmatch(key) and isinstance(table, dict), f'invalid table {key!r} in loot dump {path}')
+        pools = table.get('pools', [])
+        require(isinstance(pools, list), f'expected pool list in table {key} in loot dump {path}')
+        for index, pool in enumerate(pools):
+            require(isinstance(pool, dict), f'invalid pool {index} in table {key} in loot dump {path}')
     known = report['tables'].keys() | report['excluded'].keys()
     discovered = {k for k, v in tables.items() if v.get('type') == 'minecraft:chest'
                   or k.split(':', 1)[-1].startswith(('chest/', 'chests/', 'structures/', 'inject/', 'injects/'))}
-    observed = {}
+    observed, loaded = {}, {}
     missing = []
-    for key, row in report['tables'].items():
+    for key in report['tables']:
         if key not in tables:
             missing.append(key)
             continue
         table = tables[key]
-        discovered.update(references(table))
         observed[key] = inputs.fingerprint(table)
-        row['loaded'] = {'sha256': observed[key], 'pools': [p.get('name') for p in table.get('pools', [])],
-                         'items': sorted(items(table)), 'nested': sorted(references(table)), 'document': table}
+        loaded[key] = {'sha256': observed[key], 'pools': [p.get('name') for p in table.get('pools', [])],
+                       'items': sorted(items(table)), 'nested': sorted(references(table)), 'document': table}
     # A loaded table can have additional event-injected pools. Keep this separate from
     # the archive index: Forge post-roll modifiers and LootJS aren't serialized here.
-    graph = {k: references(tables[k]) for k in observed}
+    graph, unknown_edges = loaded_reference_graph(tables, discovered | observed.keys())
+    discovered.update(graph.keys())
+    for children in graph.values():
+        discovered.update(children)
     loaded_items = {}
     for key in sorted(observed):
         for item in sorted(set().union(*(items(tables.get(k)) for k in closure(key, graph)))):
             loaded_items.setdefault(item, []).append(key)
+    baseline = read(SOURCE_DIR / 'loaded.lock.json')['tables']
+    errors = (['unclassified loaded reference: ' + key for key in sorted(discovered - known)]
+              + [f'{parent}: missing loaded nested definition {child}' for parent, child in sorted(unknown_edges)]
+              + ['missing authored table in runtime: ' + key for key in missing if report['tables'][key]['document']]
+              + compare(baseline, observed, 'loaded table/'))
+    for key, evidence in loaded.items():
+        report['tables'][key]['loaded'] = evidence
     report['loaded_by_item'] = loaded_items
     report['observation'] = {'path': str(path), 'snapshot_id': doc['snapshot_id'], 'missing': missing,
-                             'unclassified': sorted(discovered - known), 'observed': len(observed),
+                             'unclassified': sorted(discovered - known), 'missing_references': sorted(unknown_edges),
+                             'observed': len(observed),
                              'tables_sha256': inputs.fingerprint(observed)}
     print('loaded:', doc['snapshot_id'], len(observed), 'table definitions; absent:', missing)
-    baseline = read(SOURCE_DIR / 'loaded.lock.json')['tables']
-    return (['unclassified loaded reference: ' + key for key in sorted(discovered - known)]
-            + ['missing authored table in runtime: ' + key for key in missing if report['tables'][key]['document']]
-            + compare(baseline, observed, 'loaded table/'))
+    return errors
+
+
+def attach_config_uses(tables, references_by_file):
+    for file, lines in references_by_file.items():
+        if not isinstance(lines, list):
+            continue
+        # Preserve both table tokens in e.g. entity|table and table,weight.
+        # Match the whole candidate token, never an ID-shaped substring.
+        tokens = {token for line in lines for token in re.findall(r'[A-Za-z0-9_.:/#-]+', line)}
+        ids = {token for token in tokens if ID.fullmatch(token)}
+        ids.update('minecraft:' + token for token in tokens if token.startswith(('chest/', 'chests/'))
+                   and ID.fullmatch('minecraft:' + token))
+        for key in sorted(ids & tables.keys()):
+            tables[key]['config_uses'].append(file)
 
 
 def attach_filters(report):
     known = report['by_item'].keys() | report.get('loaded_by_item', {}).keys()
     result = subprocess.run(['node', SOURCE_DIR / 'filters.js'], cwd=ROOT,
-                            input=encode(sorted(known)), text=True, stdout=subprocess.PIPE, check=True)
+                            input=encode({'items': sorted(known), 'tables': sorted(report['tables'])}),
+                            text=True, stdout=subprocess.PIPE, check=True)
     filters = report['filters'] = json.loads(result.stdout)
     index = report['filter_targets'] = {}
+    exact = {}
+    potion_ids = {'minecraft:' + name for name in ('potion', 'splash_potion', 'lingering_potion', 'tipped_arrow')}
+    for rule in filters['table_rules']:
+        scoped = {item: {'all': 'remove'} for item in rule['removed']}
+        for item, conversion in rule['conversions'].items():
+            scoped.setdefault(item, {})['conversion'] = conversion
+        if any('bcIsDisabledPotionDelivery' in predicate for predicate in rule['predicates']):
+            for item in potion_ids:
+                scoped.setdefault(item, {})['stack_check'] = 'bcIsDisabledPotionDelivery'
+        for table in rule['tables']:
+            for item, actions in scoped.items():
+                exact.setdefault(table, {}).setdefault(item, {}).update(actions)
     for scope in ('all', 'chest_context', 'overworld_chest'):
         for item in filters[scope]:
             index.setdefault(item, {})[scope] = 'remove'
     for item, rule in filters['conversions'].items():
         index.setdefault(item, {})['conversion'] = rule
-    for item in ('potion', 'splash_potion', 'lingering_potion', 'tipped_arrow'):
-        index.setdefault('minecraft:' + item, {})['stack_check'] = 'bcIsDisabledPotionDelivery'
+    for item in sorted(potion_ids):
+        index.setdefault(item, {})['stack_check'] = 'bcIsDisabledPotionDelivery'
     for item, rules in index.items():
+        context = {key: value for key, value in rules.items() if key in ('chest_context', 'overworld_chest')}
         for table in set(report['by_item'].get(item, [])) | set(report.get('loaded_by_item', {}).get(item, [])):
-            report['tables'][table].setdefault('potential_filters', {})[item] = rules
+            effective = {**context, **exact.get(table, {}).get(item, {})}
+            if effective:
+                report['tables'][table].setdefault('potential_filters', {})[item] = effective
 
 
 def show(name):
@@ -173,11 +221,7 @@ def run(args):
         report['unresolved_markers'] = attach_markers(report['tables'], details['markers'], markers)
         if report['unresolved_markers']:
             errors.append('unmapped loot-like placement markers: see report.json')
-        for file, lines in fast['config_references'].items():
-            if isinstance(lines, list):
-                for key, row in report['tables'].items():
-                    if any(key in line for line in lines):
-                        row['config_uses'].append(file)
+        attach_config_uses(report['tables'], fast['config_references'])
         if args.loaded:
             errors.extend(observe(args.loaded, report))
         attach_filters(report)

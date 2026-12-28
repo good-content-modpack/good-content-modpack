@@ -100,18 +100,6 @@
     {
       "id": "tconstruct:ender_slime",
       "required": false
-    },
-    {
-      "id": "endermanoverhaul:cave_enderman",
-      "required": false
-    },
-    {
-      "id": "endermanoverhaul:end_enderman",
-      "required": false
-    },
-    {
-      "id": "endermanoverhaul:end_islands_enderman",
-      "required": false
     }
   ]
 }

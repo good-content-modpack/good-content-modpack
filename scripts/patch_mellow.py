@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Rebuild the local shader from the unmodified Modrinth PBhzx8fG ZIP (one argument)."""
+"""Rebuild the retired terrain/water shader variant into an explicit offline ZIP."""
+import argparse
 from copy import copy
-from hashlib import sha512
+from hashlib import file_digest
+import os
 from pathlib import Path
 import re
-import sys
+import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
 UPSTREAM = ('62a1892563f27fc1ae66e047d52f2b9979c7a67c5dab3ad14089aac721f840d3'
             'f663e5b7903de0b21fe3c1798eb5eb698b867483cc32f405153803ee05e898c6')
-OUTPUT = Path(__file__).resolve().parents[1] / 'shaderpacks/Mellow-v3.5.1.zip'
+ACTIVE_SHADER_DIR = Path(__file__).resolve().parents[1] / 'shaderpacks'
+ACTIVE_SHADER = 'Mellow-v3.5.1.zip'
 PROGRAMS = ('dh_terrain', 'dh_water', 'gbuffers_terrain', 'gbuffers_water',
             'gbuffers_entities', 'gbuffers_textured_lit', 'clrwl_gbuffers')
 
@@ -178,26 +181,67 @@ def patch(name, source):
     return source
 
 
-def build(upstream):
-    if sha512(upstream.read_bytes()).hexdigest() != UPSTREAM:
-        raise ValueError('Expected the original Mellow 3.5.1 archive from Modrinth PBhzx8fG')
+def write_history(src, out):
     paths = {f'shaders/program/{name}.fsh' for name in PROGRAMS} | {'shaders/lib/distant_horizons.glsl'}
-    with ZipFile(upstream) as src, ZipFile(OUTPUT, 'w', ZIP_DEFLATED, compresslevel=9) as out:
-        for entry in src.infolist():
-            data = src.read(entry)
-            if entry.filename in paths:
-                data = patch(Path(entry.filename).stem, data.decode()).encode()
-            elif entry.filename in ('shaders/program/dh_terrain.vsh', 'shaders/program/dh_water.vsh'):
-                data = patch_dh_vertex(Path(entry.filename).stem, data.decode()).encode()
-            out.writestr(copy(entry), data)
-        for ext in ('vsh', 'fsh'):
-            base = copy(src.getinfo('shaders/world0/gbuffers_textured_lit.' + ext))
-            wrapper = src.read(base)
-            if ext == 'fsh':
-                wrapper = wrapper.replace(b'#include', b'#define MELLOW_PARTICLE_PASS\n#include')
-            base.filename = 'shaders/world0/gbuffers_particles.' + ext
-            out.writestr(base, wrapper)
+    paths.update(('shaders/program/dh_terrain.vsh', 'shaders/program/dh_water.vsh'))
+    wrappers = {f'shaders/world0/gbuffers_textured_lit.{ext}' for ext in ('vsh', 'fsh')}
+    names = src.namelist()
+    if len(names) != len(set(names)) or not (paths | wrappers) <= set(names):
+        raise ValueError('Historical shader source is missing expected entries or has duplicates')
+    if any(name.replace('textured_lit', 'particles') in names for name in wrappers):
+        raise ValueError('Unexpected existing particle wrapper in historical shader source')
+    for entry in src.infolist():
+        data = src.read(entry)
+        if entry.filename in paths and entry.filename.endswith('.vsh'):
+            data = patch_dh_vertex(Path(entry.filename).stem, data.decode()).encode()
+        elif entry.filename in paths:
+            data = patch(Path(entry.filename).stem, data.decode()).encode()
+        out.writestr(copy(entry), data)
+    for name in sorted(wrappers, reverse=True):
+        base = copy(src.getinfo(name))
+        wrapper = src.read(base)
+        if name.endswith('.fsh'):
+            wrapper = wrapper.replace(b'#include', b'#define MELLOW_PARTICLE_PASS\n#include')
+        base.filename = name.replace('textured_lit', 'particles')
+        out.writestr(base, wrapper)
+    return set(names) | {name.replace('textured_lit', 'particles') for name in wrappers}
+
+
+def build(upstream, output):
+    upstream, output = Path(upstream).resolve(strict=True), Path(output)
+    active = ACTIVE_SHADER_DIR.resolve()
+    if output.suffix != '.zip' or output.is_symlink() or output.resolve().is_relative_to(active):
+        raise ValueError('Choose an explicit historical .zip output outside the pack shader directory, not a symlink')
+    output = output.resolve()
+    protected = [upstream, active / ACTIVE_SHADER, active / (ACTIVE_SHADER + '.txt')]
+    if output.exists() and any(path.exists() and output.samefile(path) for path in protected):
+        raise ValueError('Historical output aliases the source or an active shader file')
+
+    with upstream.open('rb') as source:
+        if file_digest(source, 'sha512').hexdigest() != UPSTREAM:
+            raise ValueError('Expected the original Mellow 3.5.1 archive from Modrinth PBhzx8fG')
+        source.seek(0)
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=output.parent, prefix=f'.{output.name}.', suffix='.tmp', delete=False) as f:
+                temp = Path(f.name)
+                with ZipFile(source) as src, ZipFile(f, 'w', ZIP_DEFLATED, compresslevel=9) as out:
+                    expected = write_history(src, out)
+                f.flush()
+                os.fsync(f.fileno())
+            with ZipFile(temp) as check:
+                entries = check.namelist()
+                if len(entries) != len(expected) or set(entries) != expected or check.testzip() is not None:
+                    raise ValueError('Historical shader output archive failed validation')
+            os.replace(temp, output)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':
-    build(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('upstream', type=Path, help='original Mellow 3.5.1 ZIP from Modrinth PBhzx8fG')
+    parser.add_argument('output', type=Path, help='historical ZIP destination outside the active shaderpacks directory')
+    args = parser.parse_args()
+    build(args.upstream, args.output)

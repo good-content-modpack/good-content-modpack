@@ -19,31 +19,49 @@ ServerEvents.recipes(event => {
     function rewrite(id, change) {
         let recipe = queued.get(id)
         if (!recipe) event.forEachRecipe({id:id}, r => { recipe = r })
-        if (!recipe) return
-        recipe.serialize()
-        const d = JSON.parse(String(recipe.json))
-        change(d)
-        event.remove({id:id})
-        recipe.removed = true
-        event.custom(d).id(id)
+        if (!recipe || recipe.removed) return
+        try {
+            recipe.serialize()
+            const d = JSON.parse(String(recipe.json))
+            change(d)
+            event.custom(d).id(id)
+            event.remove({id:id})
+            recipe.removed = true
+        } catch (error) {
+            console.warn('[metal-stock] kept ' + id + ': ' + error)
+        }
     }
     // Preserve native timing and metal identity. Nine small pieces make one
     // chunk: melting them separately forfeits 1 mB, never creates extra stock.
-    function setHeat(d,target) {
-        if (d.type === 'forge:conditional') { d.recipes.forEach(branch => setHeat(branch.recipe,target)); return }
-        if (typeof d.temperature !== 'number') throw new Error('Expected numeric melting temperature in '+d.type)
-        d.temperature = target === 800 ? target : Math.max(target,d.temperature)
+    function leaves(d, change) {
+        if (d && d.type === 'forge:conditional') {
+            if (!Array.isArray(d.recipes) || !d.recipes.length) throw new Error('empty conditional recipe')
+            d.recipes.forEach(branch => {
+                if (!branch || !Array.isArray(branch.conditions)) throw new Error('invalid conditional recipe branch')
+                leaves(branch.recipe, change)
+            })
+        } else {
+            if (!d || typeof d.type !== 'string') throw new Error('invalid melting/casting recipe leaf')
+            change(d)
+        }
     }
     const geo = 'ore_deposits:compat/tconstruct/melting/'
-    policy.heat.forEach(row => rewrite(String(row[0]), d => {
-        setHeat(d, Number(row[1]))
+    policy.heat.forEach(row => rewrite(String(row[0]), d => leaves(d, leaf => {
+        const target = Number(row[1])
+        if (!Number.isFinite(leaf.temperature) || !Number.isFinite(target)) throw new Error('expected numeric melting temperature')
+        leaf.temperature = target === 800 ? target : Math.max(target,leaf.temperature)
         if (String(row[0]).startsWith(geo)) {
+            if (leaf.type !== 'tconstruct:melting' || !leaf.result || !Number.isInteger(leaf.result.amount) ||
+                leaf.result.amount <= 0) throw new Error('invalid ore-chunk melting result')
             const family = String(row[0]).slice(geo.length, -6)
             const split = products.families[family]
-            if (split && nuclear[split.primary]) d.result = {fluid:reactor+'molten_'+split.primary}
-            d.result.amount = 10
+            if (split && nuclear[split.primary]) {
+                delete leaf.result.tag
+                leaf.result.fluid = reactor+'molten_'+split.primary
+            }
+            leaf.result.amount = 10
         }
-    }))
+    })))
     const path = id => String(id).replace(':','/')
     function melt(item, fluid, amount, minHeat) {
         const heat = minHeat || (fluid === 'tconstruct:molten_iron' ? 800 : fluid === 'tconstruct:molten_copper' ? 500 : fluid === 'tconstruct:molten_netherite' ? 1250 : 950)
@@ -109,9 +127,10 @@ ServerEvents.recipes(event => {
         ;['uranium','thorium'].forEach(metal => {
             ;['ingot','dust'].forEach(form => event.remove({id:reactor+'compacting/'+metal+'_'+form}))
         })
-        ;['gold', 'sand'].forEach(c => rewrite('tconstruct:smeltery/casting/metal/uranium/nugget_' + c + '_cast', d => {
-            d.result = nuclear.uranium
-        }))
+        ;['gold', 'sand'].forEach(c => rewrite('tconstruct:smeltery/casting/metal/uranium/nugget_' + c + '_cast', d => leaves(d, leaf => {
+            if (leaf.type !== 'tconstruct:casting_table' || !leaf.result) throw new Error('invalid uranium casting result')
+            leaf.result = nuclear.uranium
+        })))
         ;[['nugget',10],['ingot',90],['dust',90],['block',810]].forEach(row => {
             const item = reactor+'thorium_'+row[0], fluid = reactor+'molten_thorium'
             melt(item,fluid,row[1])

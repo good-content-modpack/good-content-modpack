@@ -47,12 +47,23 @@ function bcExtremeRecipe(event, output, pattern, keys, id, serializer) {
         }
     }
 
-    event.remove({ output: output })
     if (serializer) {
-        event.custom({ type: serializer, pattern: pattern, key: global.bcRecipeKey(keys), result: { item: output } }).id(id)
-    } else {
-        global.bcFactoryCrafting(event, id, output, 1, pattern, keys)
-    }
+        // The registered storage tier upgrade copies the old container state.
+        // Reject bad shapes instead of deleting that old route or using generic crafting.
+        var problem = global.bcCraftingPatternProblem(pattern, keys, 3)
+        if (problem) { console.warn('[extreme-y-rewards] kept native route for ' + id + ': ' + problem); return }
+        var staged = null
+        try {
+            staged = event.custom({ type: serializer, pattern: pattern, key: global.bcRecipeKey(keys), result: { item: output } })
+            if (!staged || staged.json === null) throw new Error('serializer rejected replacement')
+            staged.id(id)
+        } catch (error) {
+            if (staged) staged.removed = true
+            console.warn('[extreme-y-rewards] kept native route for ' + id + ': ' + error)
+            return
+        }
+    } else if (!global.bcFactoryCrafting(event, id, output, 1, pattern, keys)) return
+    event.remove({ output: output })
 }
 
 ServerEvents.recipes(function (event) {

@@ -627,8 +627,15 @@ Applied Armorer, and Immersive Armorer remain external gun-pack ZIPs under `tacz
 weapons, ammunition, attachments, ammo boxes, and turret hardware in PneumaticCraft Pressure
 Chambers. Build the base Gunsmith Table in the chamber, then use its **Misc** tab to issue a
 paper work order for the desired variant. Load the order and the materials listed in the
-chamber recipe. Large bills return an updated order for the next pressure step. The table
-never manufactures equipment; ammo boxes and benches have direct chamber recipes.
+chamber recipe. Large bills return an updated order for the next pressure step. A paid
+step carries the exact bill, gate, output, and conditions that issued it; it cannot pay
+for a newer bill. Unpaid phase-zero orders still start at the first step and pay the
+whole current bill. Do not discard or recycle an unmatched paid order: keep the paper
+and its source/phase NBT for recovery. There is no automatic refund for old or changed
+bills. An operator should compare the exact prior distribution's recipe and payment
+steps before authorizing a replacement or reimbursing verified materials; if necessary,
+inspect the old recipe on a disposable copy, not by rolling back the shared world.
+The table never manufactures equipment; ammo boxes and benches have direct chamber recipes.
 The gates remain brass for base TaCZ, precision assemblies for Create Armorer, electrical
 instrumentation for Immersive Armorer, and AE logic for Applied Armorer and turrets. Shared
 technology recipes, such as PowerGrid's Mechanical Crafter recipe for integrated circuits,
@@ -708,8 +715,9 @@ Rebuild with `python3 scripts/mellow_particles.py STOCK.zip OUTPUT.zip` using th
 3.5.1 download. The held-light patch reads the brighter hand's emitted level, uses warm torch light for unmapped emitters and assigns Ambrosium torches the vanilla torch palette. Compare each hand against an unlit item with shaders on and off. The other change adds an Overworld particle pass. Weather2 uses the particle shader;
 Mellow's stock textured-lit fallback discards particles beyond the terrain handoff even over
 empty sky. The new pass checks opaque DH depth instead, using the projected particle position.
-Check a distant storm head-on and behind a ridge with Mellow and DH enabled. Do not run
-`scripts/patch_mellow.py` on the active pack; the historical terrain and water changes stay retired.
+Check a distant storm head-on and behind a ridge with Mellow and DH enabled. The historical
+terrain and water changes stay retired. For archival reproduction only, use
+`python3 scripts/patch_mellow.py STOCK.zip HISTORICAL.zip` with an output outside `shaderpacks/`.
 
 **Historical patched shader (Build 145).** The archive had a local Overworld
 `gbuffers_particles` pass: it reuses `gbuffers_textured_lit`

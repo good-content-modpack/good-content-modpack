@@ -70,20 +70,20 @@ class SeasonalWindowTest(unittest.TestCase):
         bands = {biome: (lo, hi) for names, lo, hi, unit in world['Biomes']['Biome Temperatures']
                  for biome in names.split(',') if unit == 'mc'}
         self.assertEqual(len(set(bands.values())), 5)
-        for biome, peak, cold in [('minecraft:taiga', 10, True), ('minecraft:savanna', 4, False)]:
-            lo, hi = bands[biome]
-            extreme = [d for d, offset in enumerate(offsets)
-                       if (lo + offset < lower if cold else hi + offset > upper)]
-            # Only nights (cold) or afternoons (hot), never an unsafe full day.
-            self.assertTrue(all(hi + offset > lower and lo + offset < upper for offset in offsets))
-            self.assertIn(peak * days, extreme)
-            self.assertEqual(extreme, list(range(min(extreme), max(extreme) + 1)))
-            # Serene Seasons counts simulation ticks, not extended sky cycles.
-            cycles = len(extreme) * calendar['day_duration'] / (day_ticks + night_ticks)
-            self.assertLessEqual(3, cycles)
-            self.assertLessEqual(cycles, 5)
-        lo, hi = bands['minecraft:plains']
-        self.assertTrue(all(lower < lo + offset <= hi + offset < upper for offset in offsets))
+        self.assertEqual(calendar['day_duration'], 24_000)
+        shade, unit = world['Misc']['Shade Temperature Offset']
+        self.assertEqual(unit, 'c')
+        self.assertEqual(world['Biomes']['Biome Temperature Offsets'], [])
+        self.assertEqual(len(bands), 61)
+        self.assertEqual(sum(name.startswith('minecraft:') for name in bands), 50)
+        for biome in ('wooded_badlands', 'taiga', 'savanna', 'plains', 'frozen_peaks',
+                      'deep_ocean', 'mushroom_fields'):
+            self.assertIn('minecraft:' + biome, bands)
+        for biome, (lo, hi) in bands.items():
+            self.assertLess(lo, hi, biome)
+            for day, offset in enumerate(offsets):
+                self.assertGreater(lo + offset + min(0, shade / 25), lower, (biome, day))
+                self.assertLess(hi + offset + max(0, shade / 25), upper, (biome, day))
 
 
 if __name__ == '__main__':

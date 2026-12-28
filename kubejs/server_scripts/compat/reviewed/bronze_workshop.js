@@ -27,10 +27,12 @@ ServerEvents.recipes(event => {
         if (!node || typeof node !== 'object') return false
         let changed = false
         Object.keys(node).forEach(key => {
-            if (key === 'nbt' || key === 'conditions') return
+            if (key === 'nbt' || key === 'conditions' || key === 'forge:conditions') return
             const v = node[key]
-            if ((key === 'tag' || key === 'item' || key === 'fluid') && typeof v === 'string' && typeof rules[v] === 'string') {
-                node[key] = rules[v]
+            const lookup = rules === brass && key === 'item' && typeof v === 'string' && /^[a-z0-9_./-]+$/.test(v)
+                ? 'minecraft:' + v : v
+            if ((key === 'tag' || key === 'item' || key === 'fluid') && typeof lookup === 'string' && typeof rules[lookup] === 'string') {
+                node[key] = rules[lookup]
                 changed = true
             } else if (swap(v, rules)) changed = true
         })
@@ -40,23 +42,40 @@ ServerEvents.recipes(event => {
     // sheet is bronze, and lead/aluminum are cast as exact Fallout items.
     const nuclear = /^fission_reactors:(fabrication\/((fission_reactor|heat_exchanger|turbine)_casing|steel_turbine_rotor_blade|lead_steel_reflector|californium_source|(lead|aluminum)_fission_(heat_sink|coolant_heater))|mixing\/(thermoconducting_alloy|enderium_blend|lead_nak|aluminum_nak)|compacting\/radiation_lining)$/
     function update(id, d) {
+        if (!d || typeof d !== 'object') throw new Error('invalid recipe leaf')
+        if (d.type === 'forge:conditional') {
+            if (!Array.isArray(d.recipes) || !d.recipes.length) throw new Error('missing conditional branches')
+            var branchesChanged = false
+            d.recipes.forEach(branch => {
+                if (!branch || !Array.isArray(branch.conditions)) throw new Error('invalid conditional branch')
+                if (update(id, branch.recipe)) branchesChanged = true
+            })
+            return branchesChanged
+        }
         if (nuclear.test(id)) {
             // Rhino redeclares captured block-scoped constants on the next recipe.
             var stockInputs = d.key || d.ingredients
+            if (!stockInputs || typeof stockInputs !== 'object' || !Object.keys(stockInputs).length) {
+                throw new Error('missing nuclear ingredients')
+            }
             var changed = swap(stockInputs, steel)
-            Object.keys(stockInputs).forEach(key => {
-                const tag = stockInputs[key].tag
+            function replaceFallout(node) {
+                if (Array.isArray(node)) { node.forEach(replaceFallout); return }
+                if (!node || typeof node !== 'object') throw new Error('invalid nuclear ingredient')
+                var tag = node.tag
                 if (tag === 'forge:ingots/lead' || tag === 'forge:ingots/aluminum') {
-                    stockInputs[key] = {item: 'fallout_wastelands_:' + tag.split('/')[1] + '_ingot'}
+                    if (node.type !== undefined || node.nbt !== undefined || node.item !== undefined)
+                        throw new Error('unexpected typed nuclear ingredient')
+                    node.item = 'fallout_wastelands_:' + tag.split('/')[1] + '_ingot'
+                    delete node.tag
                     changed = true
                 }
-            })
+                ;['ingredient', 'ingredients', 'children', 'base', 'subtracted'].forEach(function (key) {
+                    if (Object.prototype.hasOwnProperty.call(node, key)) replaceFallout(node[key])
+                })
+            }
+            Object.keys(stockInputs).forEach(key => replaceFallout(stockInputs[key]))
             return changed
-        }
-        if (d.type === 'forge:conditional') {
-            var branchesChanged = false
-            d.recipes.forEach(branch => { if (update(id, branch.recipe)) branchesChanged = true })
-            return branchesChanged
         }
         if (brassTier.test(id) || id.startsWith('fallout_wastelands_:')) {
             var inputs = brassTier.test(id) ? brass : steel
@@ -104,12 +123,18 @@ ServerEvents.recipes(event => {
     event.forEachRecipe({}, select)
     if (event.addedRecipes) event.addedRecipes.forEach(select)
     pending.forEach((r,id) => {
-        r.serialize()
-        const d = JSON.parse(String(r.json))
-        if (d.type === 'unknown') d.type = String(r.getType())
-        if (!update(id,d)) return
-        r.removed = true
-        event.custom(d).id(id)
+        try {
+            r.serialize()
+            const d = JSON.parse(String(r.json))
+            if (d.type === 'unknown') d.type = String(r.getType())
+            if (!update(id,d)) return
+            const staged = event.custom(d)
+            if (!staged || staged.json === null) throw new Error('serializer rejected the recipe')
+            staged.id(id)
+            r.removed = true
+        } catch (error) {
+            console.warn('[bronze-workshop] kept ' + id + ': ' + error)
+        }
     })
     // An 800 C heater can cast copper but cannot melt tin nuggets. The string
     // handle distinguishes this first lava bucket from TCon's three copper cans.

@@ -29,6 +29,7 @@ function simulate(data, refused = false) {
         forEachRecipe({type}, callback) { if (data.type === type) callback(original) },
         remove({id}) { assert.equal(id, 'minecraft:glass') },
         custom(replacement) {
+            if (refused === 'quiet') return {json:null,id() { assert.fail('must not stage an errored recipe') }}
             return {id(id) {
                 if (refused) throw new Error('test serializer refusal')
                 installed.push([id, JSON.parse(JSON.stringify(replacement))])
@@ -43,7 +44,7 @@ function simulate(data, refused = false) {
         ServerEvents: {recipes: callback => callback(event)},
         Ingredient: {of(value) {
             assert.match(value, /^#(?:forge|c):nuggets\//)
-            return {itemIds: ['minecraft:iron_nugget']}
+            return {itemIds: ['minecraft:' + value.split('/')[1] + '_nugget']}
         }},
         console: {log() {}}
     })
@@ -61,7 +62,40 @@ test('strict NBT and nested alternatives survive with native cooking metadata un
 })
 
 test('rejected replacement does not retire the original cooking recipe', () => {
-    const {original, installed} = simulate(recipe('minecraft:smelting', {item: 'minecraft:raw_iron'}), true)
-    assert.equal(original.removed, false)
-    assert.deepEqual(installed, [])
+    for (const refusal of [true,'quiet']) {
+        const {original, installed} = simulate(recipe('minecraft:smelting', {item: 'minecraft:raw_iron'}), refusal)
+        assert.equal(original.removed, false)
+        assert.equal(String(original.json.get('result').getAsString()), 'minecraft:iron_ingot')
+        assert.deepEqual(installed, [])
+    }
+})
+
+test('both cooking serializers normalize vanilla shorthand and price native Nether gold ore', () => {
+    for (const type of ['minecraft:smelting', 'minecraft:blasting']) {
+        for (const ns of ['', 'minecraft:']) for (const path of ['gold_ore', 'deepslate_gold_ore', 'nether_gold_ore', 'raw_gold']) {
+            const data = {...recipe(type, {item: ns + path}), result: ns + 'gold_ingot'}
+            const {original, installed} = simulate(data)
+            assert.equal(original.removed, true)
+            assert.deepEqual(installed[0][1], {...data, result: {item: 'minecraft:gold_nugget', count: 4}})
+        }
+        for (const [input, result] of [['test:nether_gold_ore', 'gold_ingot'], ['gold_ore', 'bad:part:gold_ingot'],
+                                       ['bad:part:gold_ore', 'gold_ingot']]) {
+            const data = {...recipe(type, {item: input}), result}
+            const {original, installed} = simulate(data)
+            assert.equal(original.removed, false)
+            assert.deepEqual(installed, [])
+        }
+    }
+})
+
+test('only homogeneous alternatives use a single nugget yield', () => {
+    const raw = {item: 'minecraft:raw_iron'}, block = {item: 'minecraft:raw_iron_block'}
+    for (const alternatives of [[raw, block], [block, raw], [raw, {item: 'minecraft:stone'}],
+                               [{item: 'minecraft:stone'}, raw], [raw, [block]], []]) {
+        const {original, installed} = simulate(recipe('minecraft:smelting', alternatives))
+        assert.equal(original.removed, false)
+        assert.deepEqual(installed, [])
+    }
+    const {installed} = simulate(recipe('minecraft:smelting', [block, {tag: 'forge:storage_blocks/raw_iron'}]))
+    assert.deepEqual(installed[0][1].result, {item: 'minecraft:iron_nugget', count: 36})
 })

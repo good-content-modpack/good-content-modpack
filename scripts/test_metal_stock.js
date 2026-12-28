@@ -105,7 +105,7 @@ for (const m of Object.keys(products.nuggets)) {
 }
 assert(deleted.has(nickelMelt) && deleted.has(molybdenumMelt))
 const names = require('../kubejs/config/stock_only_metals.json'), fluids = new Set(), flags = new Map()
-global.JsonIO={read:()=>names}
+global.JsonIO={readString:()=>JSON.stringify(names)}
 global.StartupEvents={registry(type,fn){assert.equal(type,'fluid');fn({create(id){fluids.add(id);const v=new Set();flags.set(id,v);return {displayName(){return this},thickTexture(){return this},noBucket(){v.add('no bucket');return this},noBlock(){v.add('no block');return this}}}})}}
 require('../kubejs/startup_scripts/progression/metal_stock_fluids.js')
 const selectors = new Set()

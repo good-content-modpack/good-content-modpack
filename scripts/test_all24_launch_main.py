@@ -16,6 +16,73 @@ spec.loader.exec_module(launch)
 
 
 class GateTests(unittest.TestCase):
+    def test_phase_alarm_escapes_owner_read_and_retry_and_runs_cleanup(self):
+        for first_read_times_out in (True, False):
+            with self.subTest(first_read_times_out=first_read_times_out), tempfile.TemporaryDirectory() as temp:
+                sandbox = Path(temp)
+                runtime = sandbox / 'runtime'; runtime.mkdir()
+                proc = sandbox / 'proc'; proc.mkdir()
+                entry = proc / '700001'; entry.mkdir()
+                (entry / 'status').write_text(f'State:\tS (sleeping)\nUid:\t{os.getuid()} 0 0 0\n')
+                token = 'fixture-phase-token'
+                args = SimpleNamespace(phase='source', seconds=180, bootstrap_sha256='bootstrap',
+                                       materialization_sha256='material', source_result_sha256=None, target_result_sha256=None)
+                original = Path.read_bytes
+                reads = 0
+                def env(path):
+                    nonlocal reads
+                    if path.name == 'environ':
+                        reads += 1
+                        if first_read_times_out or reads == 2:
+                            launch.interrupt_phase(launch.signal.SIGALRM, None)
+                        raise PermissionError('fixture first read enters retry')
+                    return original(path)
+                def scan(_paths):
+                    launch.owned(token)
+                with patch.dict(launch.TOKEN_START, {token: 0}), patch.dict(launch.TOKEN_SEEN_PIDS, {token: {}}), \
+                        patch.dict(launch.TOKEN_EXTERNAL_ZOMBIES, {token: {}}), patch.object(launch.uuid, 'uuid4', return_value=token), \
+                        patch.object(launch, 'Path', side_effect=lambda p: proc if p == '/proc' else Path(p)), \
+                        patch.object(launch, 'mark_token'), patch.object(launch, 'process_start_ticks', return_value=123), \
+                        patch.object(Path, 'read_bytes', env), patch.object(launch.time, 'sleep'), \
+                        patch.object(launch, 'snapshot', side_effect=[None, {}]) as snap, \
+                        patch.object(launch.signal, 'signal'), patch.object(launch.signal, 'alarm'), \
+                        patch.object(launch, 'cleanup', return_value={}) as cleanup, \
+                        patch.object(launch.subprocess, 'Popen') as launch_process:
+                    snap.side_effect = lambda paths: scan(paths) if snap.call_count == 1 else {}
+                    self.assertEqual(1, launch.run_phase(args, runtime, {}, None))
+                cleanup.assert_called_once_with(token, None)
+                launch_process.assert_not_called()
+                report = json.loads((runtime / launch.OUT / 'source/result.json').read_text())
+                self.assertIn('PhaseInterrupted', report['error'])
+                self.assertEqual(1 if first_read_times_out else 2, reads)
+        with patch.object(launch.time, 'monotonic', return_value=100):
+            self.assertEqual(1, launch.phase_time_remaining(101))
+            with self.assertRaisesRegex(launch.PhaseInterrupted, 'Monotonic phase deadline'):
+                launch.phase_time_remaining(100)
+
+    def test_owned_command_retains_forge_after_exec_and_rejects_pid_reuse(self):
+        evidence = {}
+        pid = 42
+        java = ['/fixture/bin/java', '@user_jvm_args.txt', 'nogui']
+        launch.retain_owned_commands(evidence, {pid: ['bash', './run-forge.sh']}, {pid: 7})
+        launch.retain_owned_commands(evidence, {pid: java}, {pid: 7})
+        launch.retain_owned_commands(evidence, {pid: ['OWNED_ZOMBIE_AWAIT_REAP']}, {pid: 7})
+        self.assertEqual(java, evidence['observed_owned_commands'][pid])
+        self.assertFalse(launch.forge_command(['bash', '@user_jvm_args.txt']))
+        with self.assertRaisesRegex(ValueError, 'Reused owned PID'):
+            launch.retain_owned_commands(evidence, {pid: ['new', 'command']}, {pid: 9})
+        self.assertEqual(7, evidence['observed_owned_start_ticks'][pid])
+
+    def test_perk_health_rejects_same_size_conflicting_biome_and_spawn_fields(self):
+        health = dict(lineage='test', base_generation='23', target_generation='24', transaction='tx',
+                      attempt='1', resolved_biome='minecraft:plains')
+        perk = dict(health, spawn_x='-42', spawn_y='73', spawn_z='0')
+        launch.require_matching_perk_health(perk, health)
+        bad_key = dict(perk, unknown=perk['spawn_y']); del bad_key['spawn_y']
+        for changed in (dict(perk, resolved_biome='minecraft:forest'), dict(perk, spawn_x='left'), bad_key):
+            with self.assertRaisesRegex(ValueError, 'perk health'):
+                launch.require_matching_perk_health(changed, health)
+
     def test_duplicate_json_rejected(self):
         with self.assertRaisesRegex(ValueError, 'Duplicate'):
             launch.strict(b'{"phase":"source","phase":"target"}')

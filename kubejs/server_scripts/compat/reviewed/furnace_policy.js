@@ -19,8 +19,8 @@
     }
 
     function splitId(id) {
-        var p = ('' + id).split(':')
-        return { ns: p[0] || 'minecraft', path: p[1] || '' }
+        var match = /^(?:([a-z0-9_.-]+):)?([a-z0-9_./-]+)$/.exec(String(id))
+        return match ? { ns: match[1] || 'minecraft', path: match[2] } : null
     }
 
     function getResultItemId(json) {
@@ -94,7 +94,10 @@
 
     function itemMatchesOreOrRaw(itemId, base) {
         try {
-            var p = splitId(itemId).path
+            var parsed = splitId(itemId)
+            if (!parsed) return false
+            var p = parsed.path
+            if (base === 'gold' && parsed.ns === 'minecraft' && p === 'nether_gold_ore') return true
             if (p === (base + '_ore')) return true
                 if (p === ('deepslate_' + base + '_ore')) return true
                     if (p === ('raw_' + base)) return true
@@ -105,7 +108,9 @@
 
     function itemMatchesRawBlock(itemId, base) {
         try {
-            var p = splitId(itemId).path
+            var parsed = splitId(itemId)
+            if (!parsed) return false
+            var p = parsed.path
             if (p === ('raw_' + base + '_block')) return true
                 if (p === (base + '_raw_block')) return true
                     if (p === ('raw_' + base + '_bricks')) return true
@@ -120,17 +125,21 @@
 
             if (ingEl.isJsonArray && ingEl.isJsonArray()) {
                 var arr = ingEl.getAsJsonArray()
-                var i, k, sawOreRaw = false
-                for (i = 0; i < arr.size(); i++) {
-                    k = ingredientKind(arr.get(i), base)
-                    if (k === 'raw_block') return 'raw_block'
-                        if (k === 'ore_raw') sawOreRaw = true
+                var kind = null
+                for (var i = 0; i < arr.size(); i++) {
+                    var branch = ingredientKind(arr.get(i), base)
+                    if (!branch || (kind && kind !== branch)) return null
+                    kind = branch
                 }
-                return sawOreRaw ? 'ore_raw' : null
+                return kind
             }
 
             if (ingEl.isJsonObject && ingEl.isJsonObject()) {
                 var obj = ingEl.getAsJsonObject()
+                // A difference may narrow its base, but cannot add differently priced inputs.
+                if (obj.has('type') && String(obj.get('type').getAsString()) === 'forge:difference') {
+                    return obj.has('base') ? ingredientKind(obj.get('base'), base) : null
+                }
 
                 if (obj.has('item')) {
                     try {
@@ -171,6 +180,7 @@
                     if (!resultId) return
 
                         var res = splitId(resultId)
+                        if (!res) { skippedUnsupportedResult++; return }
                         var base = null
                         if (endsWith(res.path, '_ingot')) {
                             base = res.path.substring(0, res.path.length - '_ingot'.length)
@@ -201,7 +211,9 @@
                             if (replacement.type !== typeId) throw new Error('unexpected cooking recipe serializer')
                             var outCount = (kind === 'raw_block') ? NUGGETS_RAW_BLOCK : NUGGETS_ORE_RAW
                             replacement.result = { item: nuggetId, count: outCount }
-                            event.custom(replacement).id(rid)
+                            var staged = event.custom(replacement)
+                            if (!staged || staged.json === null) throw new Error('cooking serializer rejected the recipe')
+                            staged.id(rid)
                             r.removed = true
                             changed++
                             if (DEBUG) log(typeId + ' ' + rid + ' : ' + resultId + ' (' + kind + ') -> ' + outCount + 'x ' + nuggetId)

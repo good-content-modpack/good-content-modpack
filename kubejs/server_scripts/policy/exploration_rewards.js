@@ -2,6 +2,39 @@
 // Generated from scripts/loot/rewards.json. Exact IDs only; the progression filters run separately.
 // These supplements run after Forge additions, not in the raw tables shared with mob backpacks.
 LootJS.modifiers(event => {
+    function containerSlots(ctx) {
+        if (typeof ctx.getType !== 'function' || String(ctx.getType()) !== 'CHEST') return Infinity
+        // A table ID or a CHEST context alone does not prove a physical inventory.
+        const level = ctx.getLevel(), pos = ctx.getBlockPos()
+        const block = pos && level.hasChunkAt(pos) ? level.getBlockEntity(pos) : null
+        for (const container of [block, ctx.getEntity()]) {
+            if (container && typeof container.getContainerSize === 'function') {
+                const size = Number(container.getContainerSize())
+                if (Number.isSafeInteger(size) && size >= 0) return size
+            }
+        }
+        return Infinity
+    }
+    function stackSlots(stack) {
+        if (!stack || (typeof stack.isEmpty === 'function' && stack.isEmpty())) return 0
+        const count = stack.count === undefined ? 1 : Number(stack.count)
+        const max = typeof stack.getMaxStackSize === 'function' ? Math.min(64, stack.getMaxStackSize()) : 64
+        return count > 0 && max > 0 ? Math.ceil(count / max) : 0
+    }
+    function supplementBudget(ctx, previousCap = Infinity) {
+        const loot = ctx.getLoot(), capacity = Math.min(previousCap, containerSlots(ctx))
+        let free = capacity
+        if (capacity !== Infinity) {
+            for (let i = 0; i < loot.size(); i++) free -= typeof loot.get === 'function' ? stackSlots(loot.get(i)) : 1
+        }
+        return {loot, left: () => free, add(stack) {
+            const slots = stackSlots(stack)
+            if (!slots || slots > free) return false
+            loot.add(stack)
+            free -= slots
+            return true
+        }}
+    }
     function roll(ctx, probability, total, choices) {
         const random = ctx.getRandom()
         if (probability < 1 && random.nextFloat() >= probability) return
@@ -11,7 +44,7 @@ LootJS.modifiers(event => {
             ticket -= option[3]
             if (ticket < 0) {
                 const count = option[1] === option[2] ? option[1] : option[1] + random.nextInt(option[2] - option[1] + 1)
-                ctx.getLoot().add(Item.of(option[0], count))
+                supplementBudget(ctx).add(Item.of(option[0], count))
                 return
             }
         }
@@ -21,48 +54,65 @@ LootJS.modifiers(event => {
         event.addLootTableModifier(id).apply(ctx => {
             const loot = ctx.getLoot()
             if (!field.prepare(ctx.getLevel(), loot)) return
+            const budget = supplementBudget(ctx)
             const random = ctx.getRandom()
             let targets = tools.join(',')
             if (random.nextFloat() < toolRate) {
                 const id = tools[random.nextInt(tools.length)]
                 const tool = field.tool(random, id)
-                if (!tool.isEmpty()) {
-                    loot.add(tool)
-                    targets = id
-                }
+                if (budget.add(tool)) targets = id
             }
             if (random.nextFloat() < partRate) {
                 const count = partRate === 1 && random.nextFloat() < 0.25 ? 2 : 1
                 for (let i = 0; i < count; ++i) {
                     const part = field.part(random, targets)
-                    if (!part.isEmpty()) loot.add(part)
+                    budget.add(part)
                 }
             }
-            if (random.nextFloat() < reagentRate) loot.add(field.reagent(random))
+            if (random.nextFloat() < reagentRate) budget.add(field.reagent(random))
         })
     }
+    function addEquipment(budget, random, id) {
+        if (id === 'bowl') {
+            budget.add(Item.of('thirst:terracotta_water_bowl', 1 + random.nextInt(4), '{Purity:3}'))
+            return
+        }
+        // Starcatcher supplies the basic hook and bobber. Wear 13–25 of 128 uses.
+        const stack = id === 'rod'
+            ? Item.of('starcatcher:starcatcher_rod', 1, '{Damage:' + (13 + random.nextInt(13)) + '}')
+            : field.tool(random, id)
+        budget.add(stack)
+    }
+    function localSupply(id, rate) {
+        return function addLocalSupply(ctx) {
+            if (!field.isOverworld(ctx.getLevel())) return
+            const budget = supplementBudget(ctx, 27)
+            if (budget.left() <= 0) return
+            const random = ctx.getRandom()
+            if (random.nextFloat() < rate) addEquipment(budget, random, id)
+        }
+    }
     function generalEquipment(rate, surfaceOnly) {
+        const equipment = fieldTools.concat(['rod', 'bowl'])
         return function addFieldEquipment(ctx) {
             if (surfaceOnly && !field.isOverworld(ctx.getLevel())) return
             const random = ctx.getRandom()
-            const loot = ctx.getLoot()
-            for (const id of fieldTools) {
-                // Don't crowd an existing prize out of a full single chest or barrel.
-                if (surfaceOnly && loot.size() >= 27) return
-                if (random.nextFloat() >= rate) continue
-                const tool = field.tool(random, id)
-                if (!tool.isEmpty()) loot.add(tool)
+            const budget = supplementBudget(ctx, surfaceOnly ? 27 : Infinity)
+            // Rotate the first roll when capacity could otherwise favor early tool IDs.
+            const start = budget.left() < equipment.length ? random.nextInt(equipment.length) : 0
+            for (let i = 0; i < equipment.length; ++i) {
+                if (budget.left() <= 0) return
+                if (random.nextFloat() < rate) addEquipment(budget, random, equipment[(start + i) % equipment.length])
             }
-            // Starcatcher 5.0 supplies the basic hook and bobber. Wear 13–25 of 128 uses.
-            if ((!surfaceOnly || loot.size() < 27) && random.nextFloat() < rate) {
-                const rod = Item.of('starcatcher:starcatcher_rod', 1, '{Damage:' + (13 + random.nextInt(13)) + '}')
-                if (!rod.isEmpty()) loot.add(rod)
+            if (!surfaceOnly && budget.left() > 0) {
+                if (budget.left() === Infinity) field.addGeneralParts(random, rate, budget.loot)
+                else {
+                    const List = Java.loadClass('java.util.ArrayList')
+                    const parts = new List()
+                    field.addGeneralParts(random, rate, parts)
+                    for (let i = 0; i < parts.size(); i++) budget.add(parts.get(i))
+                }
             }
-            // Fired bowls, already filled to the same purity as the campfire recipe.
-            if ((!surfaceOnly || loot.size() < 27) && random.nextFloat() < rate) {
-                loot.add(Item.of('thirst:terracotta_water_bowl', 1 + random.nextInt(4), '{Purity:3}'))
-            }
-            if (!surfaceOnly) field.addGeneralParts(random, rate, loot)
         }
     }
     event.addLootTableModifier(
@@ -718,6 +768,46 @@ LootJS.modifiers(event => {
         "wares:chests/village/snowy_warehouse",
         "wares:chests/village/taiga_warehouse"
     ).apply(generalEquipment(0.03, true))
+    event.addLootTableModifier(
+        "minecraft:chests/village/village_fisher"
+    ).apply(localSupply('rod', 0.16666666666666666))
+    event.addLootTableModifier(
+        "artifacts:chests/campsite_chest",
+        "artifacts:chests/campsite_barrel",
+        "minecraft:chests/shipwreck_supply",
+        "kaisyn:outpost/exclusives/outpost_beach_barrel",
+        "good_content:expeditions/ocean_mothership"
+    ).apply(localSupply('rod', 0.09999999999999999))
+    event.addLootTableModifier(
+        "takesapillage:chests/villager_campsite/tent",
+        "takesapillage:chests/villager_campsite/storage"
+    ).apply(localSupply('rod', 0.13333333333333333))
+    event.addLootTableModifier(
+        "minecraft:chests/village/village_desert_house",
+        "minecraft:chests/village/village_plains_house",
+        "minecraft:chests/village/village_savanna_house",
+        "minecraft:chests/village/village_snowy_house",
+        "minecraft:chests/village/village_taiga_house",
+        "kaisyn:village/exclusives/village_mediterranean_house",
+        "kaisyn:village/exclusives/village_piglin_house",
+        "kaisyn:village/village_badlands_house",
+        "kaisyn:village/village_birch_forest_house",
+        "kaisyn:village/village_jungle_house",
+        "kaisyn:village/village_mushroom_house",
+        "kaisyn:village/village_swamp_house"
+    ).apply(localSupply('bowl', 0.05))
+    event.addLootTableModifier(
+        "artifacts:chests/campsite_chest",
+        "artifacts:chests/campsite_barrel",
+        "minecraft:chests/shipwreck_supply",
+        "kaisyn:outpost/common/food",
+        "kaleidoscope_cookery:chest/village_chest",
+        "forgottenruins:chest/farming"
+    ).apply(localSupply('bowl', 0.09999999999999999))
+    event.addLootTableModifier(
+        "takesapillage:chests/villager_campsite/tent",
+        "takesapillage:chests/villager_campsite/storage"
+    ).apply(localSupply('bowl', 0.13333333333333333))
     // Optional plant integrations register only with their ingredient mods present.
     const drinks = [
         'water_collection:apple_juice',
@@ -844,7 +934,7 @@ LootJS.modifiers(event => {
     function addDrink(ctx) {
         const random = ctx.getRandom()
         if (random.nextFloat() < 0.15) {
-            ctx.getLoot().add(Item.of(drinks[random.nextInt(drinks.length)], 1))
+            supplementBudget(ctx).add(Item.of(drinks[random.nextInt(drinks.length)], 1))
         }
     }
     event.addLootTableModifier(
