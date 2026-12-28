@@ -42,10 +42,10 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 ## Local workflow (shadow validation, publication disabled)
 
 ```sh
-./release.main.kts plan
+./release.main.kts plan --explain         # projected changes, dependencies and ordered suites
 ./release.main.kts build                  # package or return an identical candidate
 ./release.main.kts test                   # latest candidate, never publish
-./release.main.kts resume SERIAL          # latest serial only; release intent
+./release.main.kts resume SERIAL          # latest serial only; publishes only if enabled and qualified
 ./release.main.kts release --force-all    # full rebuild + test; release intent
 ./release.main.kts recover                # reconcile interrupted successful packaging
 ```
@@ -82,10 +82,25 @@ only. The local Maven script is applied per command, not installed globally.
 
 ### Evidence and safety
 
-`gradle/pt-policy.json` defaults to `shadow`: calculate reuse, execute every suite. Do not switch
-to `validated` until full qualification and controlled invalidation checks pass. A `reviewed`
-entry binds a `repo-<modId>` suite to a reviewed source `head` and additional `providers` (mod IDs)
-beyond its owner and transitive build graph. Absent or stale entries require the complete cohort. Unknown IDs fail planning. Runtime
+`gradle/pt-policy.json` defaults to `shadow`: calculate reuse but run every suite for a new candidate.
+An explicit `resume` can inherit completed, matching passes **only on the same serial** in shadow
+mode. `test` repeats the full shadow run. Neither grants publication rights. Do not switch to
+`validated` until full qualification and controlled invalidation checks pass.
+
+A `reviewed` entry binds `unit-<modId>` and `repo-<modId>` to a source `head` and additional
+`providers` (mod IDs). The verifier reads Git versions of Gradle declarations, launch scripts and
+fixture descriptors to supplement the build DAG with literal references to other mods. Verification
+edges may be cyclic. Their closure includes the owner, transitive providers and any additional
+reviewed fixture edges. Absent, stale or `all_artifacts` mappings require the complete cohort.
+Unknown IDs fail planning. `plan --explain` shows these sets, not permission to skip a suite.
+The attempt's signed `plan.json` records its actual graph, order and fingerprint inputs.
+
+Repositories with native profiles first get a separate JVM `test check` lane. Its XML is copied
+before the aggregate lane can overwrite it. The latter runs the manifest's verification tasks and
+explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
+minimums are lower bounds from actual required GameTest summaries, not claimed passes. Heat requires
+two profile summaries; Metropolis scenarios have separate receipts. Zero-case fixtures do not count.
+Runtime
 receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
 `reviewed_language_only` projection is for the two soaks only and is off by default. Smoke always
 requires the exact pair. Inherited evidence retains its original attempt and paths. No stale,
@@ -105,7 +120,7 @@ a world, pre-generate terrain, lower TPS thresholds or automate single-player.
 
 Local GitHub prereleases require a validated policy, enabled publication and intact qualification.
 The publisher refuses absent exact-asset rights records, nonpublic repositories, missing source,
-secret or world content, conflicting tags and mismatched uploads. It does not change repository
+secret or world content (also inside nested JARs and ZIPs), conflicting tags and mismatched uploads. It does not change repository
 visibility, replace published files, or grant redistribution rights. The production server ZIP
 contains third-party libraries; do not approve that ZIP merely because local testing passed.
 The publisher never uploads that server ZIP. It constructs a server kit, requires exact local

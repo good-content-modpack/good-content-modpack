@@ -12,6 +12,7 @@ import time
 from pt_candidate import build, manifest, recover, validate_files, versions
 from pt_checks import Checks, RUNTIME, inputs_for, suites
 from pt_inputs import key, materialize, preflight, tree
+from pt_graph import verification_graph
 from pt_impact import gameplay_key, harness_keys, runtime_inputs
 from pt_incidents import blockers, incident
 from pt_plan import PACK, plan
@@ -30,13 +31,14 @@ def environment_key(pack, offline):
                 'jvm_options': [os.getenv(k) for k in ('JAVA_TOOL_OPTIONS', 'JAVA_HOME', 'BC_JAVA', 'GRADLE_OPTS')]})
 
 
-def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None):
+def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None, resume=False):
     outcomes = {}
     for name in names:
         inputs = fingerprints[name]
         fingerprint = key(inputs)
         receipt = records.receipt(name, fingerprint)
-        reuse = receipt and not force and policy['mode'] == 'validated'
+        same_attempt_inputs = resume and serial is not None and receipt and receipt.get('serial') == serial
+        reuse = receipt and not force and (policy['mode'] == 'validated' or same_attempt_inputs)
         if reuse:
             outcomes[name] = dict(receipt, status='inherited')
             print(f'{name}: inherited from {receipt["attempt"]}', flush=True)
@@ -51,6 +53,9 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             proofs = run(name, log)
             outcome['proofs'] = {str(file): jar_hash(file) for file in [log, *proofs]}
             outcome['status'] = 'passed'
+        except KeyboardInterrupt:
+            records.put(base / 'result.json', dict(outcome, status='interrupted'))
+            raise
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
             outcome['reason'] = str(error)
             if name in RUNTIME:
@@ -65,13 +70,13 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
 
 def qualify(records, pack, report, item, cache, options, policy):
     validate_files(item)
-    graph = manifest(pack)
     if versions(pack, report, item)[PACK] != item['components'][PACK]['version']:
         raise ValueError('shipping changes require a new candidate')
     attempt = str(time.time_ns())
     commits = {n: c['commit'] for n, c in report['components'].items()}
+    graph = verification_graph(pack, manifest(pack), commits, policy)
     hashes = {n: item['components'][n]['sha256'] for n in graph}
-    names = suites(graph)
+    names = suites(graph, policy)
     if len(set(names)) != len(names):
         raise ValueError('duplicate suite')
     profile = environment_key(pack, options.offline)
@@ -82,10 +87,16 @@ def qualify(records, pack, report, item, cache, options, policy):
         inputs[name] = runtime_inputs(name, inputs[name], item, harness, gameplay, policy)
     # Every attempt owns new test output, GameTest fixtures and disposable worlds.
     work = freeze(pack, report)
+    frozen = work / PACK
+    if (json.loads((frozen / 'gradle/pt-policy.json').read_text()) != policy or
+            environment_key(frozen, options.offline) != profile or manifest(frozen) != manifest(pack)):
+        raise ValueError('verification policy, pins or manifest changed during planning')
     materialize(work, cache)
     checks = Checks(work, item, options.offline)
-    records.put(f'attempts/{attempt}/plan.json', {'serial': item['serial'], 'work': str(work), 'inputs': inputs})
-    outcomes = execute_all(records, names, inputs, checks.execute, policy, options.force_test, attempt, item['serial'])
+    records.put(f'attempts/{attempt}/plan.json', {'serial': item['serial'], 'work': str(work),
+                                                 'order': names, 'graph': graph, 'inputs': inputs})
+    outcomes = execute_all(records, names, inputs, checks.execute, policy, options.force_test, attempt,
+                           item['serial'], resume=options.action == 'resume')
     if profile != environment_key(pack, options.offline):
         raise ValueError('verification environment changed during execution')
     validate_files(item)
@@ -131,7 +142,7 @@ def dispatch(opts, pack, records):
     if any(row['commit'] != verified['components'][n]['commit'] for n, row in report['components'].items()):
         raise ValueError('source changed after planning; resume with clean sources')
     summary = qualify(records, pack, verified, item, cache, opts, policy)
-    if opts.action in ('release', 'resume'):
+    if opts.action == 'release' or (opts.action == 'resume' and policy['publication']):
         if not policy['publication'] or summary['status'] != 'qualified':
             raise ValueError('publication disabled until shadow and redistribution review pass')
         from pt_publish import publish

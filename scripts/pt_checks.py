@@ -9,6 +9,7 @@ import time
 from xml.etree import ElementTree
 
 from pt_candidate import manifest
+from pt_graph import dependencies
 from pt_inputs import environment, key, tree
 from pt_plan import PACK
 from pt_snapshot import jar_hash
@@ -20,26 +21,25 @@ CITY = {'city-bootstrap': ('bootstrap', 'authored_modded'), 'city-vanilla': ('st
 PROVIDERS = ('spices_and_seasoning', 'water_collection', 'nutrition_and_metabolism')
 
 
-def suites(graph):
-    return ['pack-unit', 'recipes'] + ['repo-' + m['modId'] for m in graph.values()] + list(CITY) + list(RUNTIME)
+def suites(graph, policy=None):
+    reviews = policy['reviewed'] if policy else {}
+    repositories = ['repo-' + m['modId'] for m in graph.values()]
+    native = [n for n in repositories if reviews.get(n, {}).get('native')]
+    # Native aggregate tasks can depend on the JVM tests. Run an independent unit
+    # lane first so a failed fixture never erases the completed deterministic evidence.
+    return (['pack-unit', 'recipes'] + ['unit-' + n[5:] for n in native] +
+            [n for n in repositories if n not in native] + native + list(CITY) + list(RUNTIME))
 
 
 def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
     # All unresolved dependencies expand to the entire cohort. A reviewed mapping
     # can narrow repository suites, never runtime distribution identity by default.
     by_id = {m['modId']: n for n, m in graph.items()}
-    dependencies = set(graph)
-    review = policy['reviewed'].get(name)
-    if name.startswith('repo-') and review and review['head'] == commits[by_id[name[5:]]]:
-        dependencies = {by_id[name[5:]], *(by_id[n] for n in review['providers'])}
-        pending = list(dependencies)
-        while pending:
-            for provider in graph[pending.pop()].get('dependsOn', []):
-                if provider not in dependencies:
-                    dependencies.add(provider)
-                    pending.append(provider)
+    selected = set(graph)
+    if name.startswith(('unit-', 'repo-')):
+        selected = dependencies(by_id[name[5:]], graph, commits, policy)
     inputs = {'suite': name, 'policy': key(policy), 'environment': environment_key,
-              'harness': commits[PACK], 'dependencies': {n: [commits[n], hashes[n]] for n in sorted(dependencies)}}
+              'harness': commits[PACK], 'dependencies': {n: [commits[n], hashes[n]] for n in sorted(selected)}}
     if name in RUNTIME:
         inputs['distribution'] = [pair['client_sha256'], pair['server_sha256']]
     return inputs
@@ -69,8 +69,10 @@ def results(repo, log, native, expected):
             raise ValueError(f'no executed {task} task in fresh log')
     if native:
         counts = re.findall(r'All (\d+) required tests passed', text)
-        if not counts or min(map(int, counts)) < 1 or re.search(r'\d+ required tests failed', text):
-            raise ValueError('missing or failed nonzero required native test summary')
+        profile = native if isinstance(native, dict) else {}
+        if (len(counts) < profile.get('profiles', 1) or min(map(int, counts)) < profile.get('minimum', 1)
+                or re.search(r'\d+ required tests failed', text)):
+            raise ValueError(f'missing or incomplete required native summary: {counts}, expected {profile}')
     xml = list((repo / 'build/test-results').glob('*/TEST-*.xml'))
     try:
         cases = [case for path in xml for case in ElementTree.parse(path).iter('testcase')]
@@ -88,6 +90,7 @@ class Checks:
         self.work, self.item, self.offline = work, item, offline
         self.pack = work / PACK
         self.graph = manifest(self.pack)
+        self.reviews = json.loads((self.pack / 'gradle/pt-policy.json').read_text())['reviewed']
         self.by_id = {m['modId']: work / 'mod_source' / n for n, m in self.graph.items()}
         self.env = environment(work)
         self.stage = work / 'providers'
@@ -112,7 +115,7 @@ class Checks:
             if not target.exists():
                 shutil.copytree(dest, target)
 
-    def repository(self, mid, log):
+    def repository(self, mid, log, unit=False):
         repo = self.by_id[mid]
         env = self.env.copy()
         args = gradle(env, self.offline)
@@ -132,7 +135,7 @@ class Checks:
             props['spicyFarmersProviderJar'] = self.stage / self.graph[self.by_id['spices_and_seasoning'].name]['artifact']
         if mid == 'lineage':
             fixtures = self.work / 'world-axiom-compile-only'
-            fixtures.mkdir()
+            fixtures.mkdir(exist_ok=True)
             for pid in ('timed_expeditions', 'ore_deposits', 'seed_nurseries', 'spirit_shard_trading'):
                 shutil.copy2(self.stage / self.graph[self.by_id[pid].name]['artifact'], fixtures)
             for file in (self.work / 'inputs/fixtures').glob('*.jar'):
@@ -151,20 +154,33 @@ class Checks:
         if mid == 'powered_chunk_loaders' and os.getenv('GC_PT_POWERGRID'):
             env['LD_LIBRARY_PATH'] = os.environ['GC_PT_POWERGRID']
         definition = next(repo.glob('build.gradle*')).read_text()
-        expected = [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
-        native = mid not in ('auto_fading_survival_hud', 'underwater_city') and any(
-            word in definition for word in ('runGameTestServer', 'headlessGameTest'))
-        if native and 'verifyFull' not in expected:
-            expected.append('headlessGameTest' if 'headlessGameTest' in definition else 'runGameTestServer')
+        expected = [] if unit else [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
+        native = None if unit else self.reviews.get('repo-' + mid, {}).get('native')
+        if native:
+            # verifyFull is not guaranteed to run native tests (e.g. Ore Deposits).
+            expected.append(native['task'])
+        elif not unit and mid not in ('auto_fading_survival_hud', 'underwater_city') and any(
+                word in definition for word in ('runGameTestServer', 'headlessGameTest')):
+            raise ValueError(f'unmapped native task: {mid}; review the suite before qualification')
         run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys(['test', 'check', *expected])), repo, env, log)
-        return results(repo, log, native, expected)
+        xml = results(repo, log, native, expected)
+        if unit:
+            # verifyFull may re-run :test. Keep the first lane's actual evidence immutable.
+            copies = []
+            for source in xml:
+                copy = log.parent / source.relative_to(repo)
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, copy)
+                copies.append(copy)
+            return copies
+        return xml
 
     def execute(self, name, log):
         env = self.env.copy()
         if tree(self.stage) != self.provider_key:
             raise ValueError('provider directory changed')
-        if name.startswith('repo-'):
-            return self.repository(name[5:], log)
+        if name.startswith(('repo-', 'unit-')):
+            return self.repository(name[5:], log, name.startswith('unit-'))
         if name == 'pack-unit':
             args = gradle(env, self.offline)[:-2]
             run(args + ['test'], self.pack, env, log)

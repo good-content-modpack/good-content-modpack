@@ -48,8 +48,10 @@ def versions(pack, report, prior):
         diff = git(root, 'diff', '--no-renames', '--name-only', '-z', last[name]['commit'], row['commit'], '--')
         nonshipping = ('docs/', 'src/test/', 'tests/', 'test/')
         if name == PACK:
-            nonshipping += ('src/', 'scripts/', 'test-support/', 'release.main.kts', 'test.main.kts')
+            nonshipping += ('src/', 'scripts/', 'test-support/')
         for path in filter(None, diff.split('\0')):
+            if name == PACK and path in ('release.main.kts', 'test.main.kts', 'gradle/pt-policy.json'):
+                continue
             if path.startswith(nonshipping) or path in ('.gitignore', 'LICENSE', 'LICENSE.txt') or ('/' not in path and path.endswith('.md')):
                 continue
             raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
@@ -87,7 +89,8 @@ def packaged(pack, report, planned, prior, work, marker):
     provenance = json.loads((evidence / 'provenance.json').read_text())
     graph = manifest(pack)
     mods = {row['repository']: row for row in provenance['mods']}
-    if graph.keys() != mods.keys() or provenance['runtime_inputs'] != 'source-aware':
+    if (graph.keys() != mods.keys() or len(provenance['mods']) != len(graph) or
+            provenance['runtime_inputs'] != 'source-aware' or provenance['candidates'] != pair):
         raise ValueError('incomplete source build')
     components = {}
     for name, row in report['components'].items():
@@ -100,10 +103,16 @@ def packaged(pack, report, planned, prior, work, marker):
                 raise ValueError(f'{name}: staged artifact changed')
             with zipfile.ZipFile(file) as jar:
                 fields = dict(line.split('=', 1) for line in jar.read('META-INF/better-content-source.properties').decode().splitlines())
-            if fields['pt_version'] != planned[name] or fields['repository'] != name:
+            if (fields['pt_version'] != planned[name] or fields['repository'] != name or
+                    fields['mod_id'] != graph[name]['modId'] or mod['mod_id'] != fields['mod_id'] or
+                    mod['artifact'] != file.name or mod['commit'] != fields['commit']):
                 raise ValueError(f'{name}: wrong PT stamp')
-            if mod['mode'] == 'rebuilt' and fields['commit'] != row['commit']:
-                raise ValueError(f'{name}: wrong compiled commit')
+            if mod['mode'] == 'rebuilt':
+                if fields['commit'] != row['commit']:
+                    raise ValueError(f'{name}: wrong compiled commit')
+            elif (mod['mode'] != 'reused' or not prior or prior['components'][name]['sha256'] != mod['sha256']
+                  or planned[name] != prior['components'][name]['version']):
+                raise ValueError(f'{name}: no trusted build for reused artifact')
             if prior and planned[name] == prior['components'][name]['version'] and mod['sha256'] != prior['components'][name]['sha256']:
                 raise ValueError(f'{name}: immutable version produced different bytes')
             component.update(artifact=str(file), sha256=mod['sha256'], compiled_commit=fields['commit'])
@@ -188,6 +197,9 @@ def recover(records, pack):
     if len(markers) != 1:
         raise ValueError(f'expected one intact package marker, found {len(markers)} under {work}; preserve for investigation')
     marker = markers[0]
+    version = pending['planned'][PACK]
+    if marker.parent.name != f"pt-{version}-build-{pending['build']}":
+        raise ValueError('package marker does not match requested PT and build number')
     item = packaged(work / PACK, pending['report'], pending['planned'], prior, work, marker)
     item['build'] = pending['build']
     if prior and prior['components'][PACK]['version'] == item['components'][PACK]['version']:

@@ -2,8 +2,445 @@
   "schema": "gc.pt.policy.v1",
   "mode": "shadow",
   "reviewed": {
-    "repo-hud_notifications": {"head": "8b9d03bbe6793ed4cd436309f3e71d320bc12553", "providers": []},
-    "repo-automated_excavation_fuel": {"head": "2c52b74ace315a55cbd1d03ef0498ad4a376c444", "providers": []}
+    "repo-auto_fading_survival_hud": {
+      "head": "3e3de1c410d3f07b053c907b229a43534bd10615",
+      "providers": [
+        "nutrition_and_metabolism",
+        "spices_and_seasoning"
+      ]
+    },
+    "repo-automated_excavation_fuel": {
+      "head": "2c52b74ace315a55cbd1d03ef0498ad4a376c444",
+      "providers": []
+    },
+    "repo-block_support_preview": {
+      "head": "224b27da83fc03cf27251410e81c3b6ba715cf39",
+      "providers": [
+        "per_life_rpg_stats",
+        "seed_nurseries",
+        "starter_hooks",
+        "wild_fruit_trees"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 7
+      }
+    },
+    "repo-bouquet_designer": {
+      "head": "01562747adc08f2e518c1f99a305fdaf58e9719f",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 7
+      }
+    },
+    "repo-cross_mod_fixes": {
+      "head": "60b008bfde70ef0137f97b4223bb225f4556216b",
+      "providers": [
+        "dthexerei",
+        "lineage",
+        "machine_parts",
+        "part_affixes",
+        "scout_your_spawn",
+        "seed_nurseries",
+        "status_journal",
+        "tillable_regolith",
+        "water_collection"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 90
+      }
+    },
+    "repo-deaths_door": {
+      "head": "859a3b2d80712afe8b37274c90e881493bdc08ab",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 30
+      }
+    },
+    "repo-depth_scaled_cave_encounters": {
+      "head": "05941f1ef9389339b3b04f0b0bf0389ebbe635c8",
+      "providers": [
+        "lineage"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 12
+      }
+    },
+    "repo-dtgoety": {
+      "head": "e277796ee8a4abc06236b2438c3082a83c33d862",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 2
+      }
+    },
+    "repo-dthexerei": {
+      "head": "9931ab546d79e6390344b5e39f7ed632fd49394c",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 2
+      }
+    },
+    "repo-dtmalum": {
+      "head": "19e1358afceb103e2b78e49a08b65bea2f69190f",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 2
+      }
+    },
+    "repo-first_person_particle_culling": {
+      "head": "46e39903d59db399a6529be09e4bd245e68dad29",
+      "providers": []
+    },
+    "repo-fission_reactors": {
+      "head": "793a0b4c28f2e85e3ad685b16b59d036906c798a",
+      "providers": [],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 24
+      }
+    },
+    "repo-footprints_and_death_echoes": {
+      "head": "549b291e355a7d7b4314e5c1d3a535e040b6faae",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 13
+      }
+    },
+    "repo-heat_pipes": {
+      "head": "59b00a5d8cc7b57bda7c3c68ea57c1d3c6746e2e",
+      "providers": [
+        "machine_parts"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 49,
+        "profiles": 2
+      }
+    },
+    "repo-hud_notifications": {
+      "head": "8b9d03bbe6793ed4cd436309f3e71d320bc12553",
+      "providers": []
+    },
+    "repo-lineage": {
+      "head": "694d340a9cd270506bd748529d231c2f4aff2b8d",
+      "providers": [
+        "heat_pipes",
+        "unsolicited_advice"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 6
+      }
+    },
+    "repo-machine_parts": {
+      "head": "d1cbfaebbea98c570593bb636d82d4e0e3812c4d",
+      "providers": [
+        "cross_mod_fixes",
+        "spices_and_seasoning",
+        "water_collection"
+      ],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 24
+      }
+    },
+    "repo-midgard": {
+      "head": "306bc10d643f5e48849021584a54dba07807d745",
+      "providers": []
+    },
+    "repo-nutrition_and_metabolism": {
+      "head": "2ab109fe7594fbbd84eae190cd45c382ad5b518a",
+      "providers": [
+        "auto_fading_survival_hud"
+      ],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 22
+      }
+    },
+    "repo-oc2r_machine_controls": {
+      "head": "658edf8888f728396415603b5efdd6f73a280034",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 4
+      }
+    },
+    "repo-oc2r_wireless": {
+      "head": "69133f95a0d5a92a634071ceb3105ee3ef33b35f",
+      "providers": []
+    },
+    "repo-ore_deposits": {
+      "head": "835bb36eae4ee6eeb2090fb6d755f054b88ddc42",
+      "providers": [],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 6
+      }
+    },
+    "repo-part_affixes": {
+      "head": "7cda9c6221dfec8908b5ce8e657b79ca3706f7c5",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 13
+      }
+    },
+    "repo-per_life_rpg_stats": {
+      "head": "f58fa4864a680b31cc2287cc2cfa99f65e98e4f5",
+      "providers": [
+        "block_support_preview",
+        "starter_hooks"
+      ],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 8
+      }
+    },
+    "repo-pillager_scouts": {
+      "head": "af3cfee886bbb652711ac55fa37bac519d242d0a",
+      "providers": [
+        "footprints_and_death_echoes"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 20
+      }
+    },
+    "repo-powered_chunk_loaders": {
+      "head": "11935220e485eba2183942ac8d5d5aa5aac4c23a",
+      "providers": [
+        "seed_nurseries",
+        "wild_fruit_trees"
+      ],
+      "all_artifacts": true,
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 13
+      }
+    },
+    "repo-rail_beetle": {
+      "head": "dc083a031d488c54b75ff96105c77deaa955450d",
+      "providers": [
+        "machine_parts"
+      ],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 43
+      }
+    },
+    "repo-recipe_exports": {
+      "head": "29836a1cc65d423e83564c17abfb51ccef9bd4c8",
+      "providers": [],
+      "all_artifacts": true
+    },
+    "repo-scout_your_spawn": {
+      "head": "95b58a05c915814d2c87ecb69a5ea4d9c602e7f2",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 16
+      }
+    },
+    "repo-seasonal_blooms": {
+      "head": "61ea96a44122a3adeeda297cbb8b14f916798f2c",
+      "providers": [
+        "midgard"
+      ]
+    },
+    "repo-seasonal_foliage": {
+      "head": "aa2295c29792c834f031c23d85c0868cfabe8b4a",
+      "providers": [
+        "dthexerei"
+      ],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 9
+      }
+    },
+    "repo-seed_nurseries": {
+      "head": "f189584887d405e6da9c6a77e9f771724d4cd55f",
+      "providers": [
+        "lineage",
+        "ore_deposits",
+        "staaaaaaaaaaaack",
+        "wild_fruit_trees"
+      ],
+      "all_artifacts": true,
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 11
+      }
+    },
+    "repo-smoldering_blocks": {
+      "head": "168a7079acab9b270f198a7d3def8942d359c702",
+      "providers": [],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 12
+      }
+    },
+    "repo-speed_based_train_fuel": {
+      "head": "7a263ee2867ef61e502e284c2afcf79e0d22c5b1",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 10
+      }
+    },
+    "repo-spices_and_seasoning": {
+      "head": "2892ef2beae8f982b20c29eed4e96497b849975a",
+      "providers": [
+        "nutrition_and_metabolism"
+      ],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 90
+      }
+    },
+    "repo-spirit_shard_trading": {
+      "head": "db6ffe5706dce61f2b3e9ff81cab9814f542f7fa",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 30
+      }
+    },
+    "repo-staaaaaaaaaaaack": {
+      "head": "578798f1e58f2b7de7becbd8352cdcb1992ef210",
+      "providers": []
+    },
+    "repo-starter_hooks": {
+      "head": "d0a4dc6a171bfb810847c0a3c7fb5df8c8ce95a1",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 14
+      }
+    },
+    "repo-status_journal": {
+      "head": "658f35f87417567389f6e988b70e4cc45ab459f4",
+      "providers": []
+    },
+    "repo-the_sleeper": {
+      "head": "4848156a6ba4fe4fb000e05eb2f5edbe73c42734",
+      "providers": [
+        "hud_notifications"
+      ]
+    },
+    "repo-threads": {
+      "head": "88445ef1cf80a11826313b4a4a26405b0e16770b",
+      "providers": [
+        "auto_fading_survival_hud",
+        "scout_your_spawn"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 14
+      }
+    },
+    "repo-tillable_regolith": {
+      "head": "7b58e60030751296661bd78fff312000489fe656",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 4
+      }
+    },
+    "repo-timed_expeditions": {
+      "head": "6d513efd7a9900707c8917c9bb13daa24e14cde5",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 56
+      }
+    },
+    "repo-transmission_losses": {
+      "head": "039a33104555379a827df9f4457fd4ab79f33d05",
+      "providers": [],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 2
+      }
+    },
+    "repo-underwater_city": {
+      "head": "d93fea2b5ee3c479cf468bce03b86af4f2bb74c3",
+      "providers": [
+        "dtmalum"
+      ]
+    },
+    "repo-unsolicited_advice": {
+      "head": "2033e6b80ac8f9c0ebdff9f95001b7d8369deeca",
+      "providers": [
+        "spirit_shard_trading"
+      ]
+    },
+    "repo-village_walls": {
+      "head": "b4616944e3ef34d4aaed6b12110036e9c4066459",
+      "providers": [
+        "lineage"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 4
+      }
+    },
+    "repo-visible_foraging": {
+      "head": "3c358ec063e98f8ded4acf31432b500a5de46685",
+      "providers": [
+        "cross_mod_fixes"
+      ],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 3
+      }
+    },
+    "repo-water_collection": {
+      "head": "6b4bd3748962706cc672290cefb35fd70ee21019",
+      "providers": [
+        "cross_mod_fixes",
+        "heat_pipes",
+        "nutrition_and_metabolism"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 52
+      }
+    },
+    "repo-weathering_chunk_catchup": {
+      "head": "2fd6b94d9c833724bbf8fa71b87d5587b6b89ea6",
+      "providers": [
+        "dthexerei"
+      ],
+      "native": {
+        "task": "headlessGameTest",
+        "minimum": 5
+      }
+    },
+    "repo-wild_fruit_trees": {
+      "head": "0d055c444e454c3a2d209f97fbbed85b42472366",
+      "providers": [],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 25
+      }
+    },
+    "repo-yield_tnt": {
+      "head": "ec039f4fd428cae9e1fe814a4cee39e82189abea",
+      "providers": [],
+      "native": {
+        "task": "runGameTestServer",
+        "minimum": 1
+      }
+    }
   },
   "reviewed_language_only": false,
   "resolutions": {},

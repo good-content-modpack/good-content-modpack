@@ -1,4 +1,5 @@
 """Publish only exact, reviewed PT assets. No visibility changes, force pushes or asset replacement."""
+import io
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -22,19 +23,39 @@ FORBIDDEN = {'world', 'saves', 'playerdata', 'level.dat', 'session.lock', 'logs'
              'launcher_accounts.json', 'bc-playtest-support.json'}
 
 
-def scan(file):
+def scan(file, depth=0):
+    if depth > 5:
+        raise ValueError('excessive archive nesting')
     with zipfile.ZipFile(file) as archive:
+        seen = set()
         for entry in archive.infolist():
             path = PurePosixPath(entry.filename.lower().replace('\\', '/'))
-            if (path.is_absolute() or '..' in path.parts or FORBIDDEN.intersection(path.parts)
+            denied = FORBIDDEN.intersection(path.parts)
+            # Village Walls and Lineage have a Java package named world. Never
+            # extend this exception to save data or to arbitrary resources.
+            java = path.parts[:2] == ('com', 'goodcontent') and path.suffix == '.class'
+            if path.parts[:2] == ('com', 'goodcontent') and (entry.is_dir() or java):
+                denied.discard('world')
+            if (path.is_absolute() or '..' in path.parts or denied or path in seen
                     or (entry.external_attr >> 16) & 0o170000 == 0o120000):
                 raise ValueError(f'prohibited release entry: {path}')
+            seen.add(path)
+            nested = path.suffix in ('.jar', '.zip')
+            if nested and entry.file_size > 256 * 1024 * 1024:
+                raise ValueError(f'oversized nested archive: {path}')
             with archive.open(entry) as stream:
                 previous = b''
+                payload = io.BytesIO() if nested else None
                 while data := stream.read(1024 * 1024):
+                    if java and not previous and not data.startswith(b'\xca\xfe\xba\xbe'):
+                        raise ValueError(f'invalid class: {path}')
                     if SECRET.search(previous + data):
                         raise ValueError(f'possible secret in {path}')
+                    if nested:
+                        payload.write(data)
                     previous = data[-256:]
+                if nested:
+                    scan(payload, depth + 1)
 
 
 def gate(records, item, summary, policy):
@@ -44,7 +65,7 @@ def gate(records, item, summary, policy):
             or summary['policy'] != key(policy) or summary != records.get(f"attempts/{summary['attempt']}/summary.json")):
         raise ValueError('missing authenticated qualification')
     validate_files(item)
-    expected = suites(manifest(Path(item['work']) / PACK))
+    expected = suites(manifest(Path(item['work']) / PACK), policy)
     if set(summary['results']) != set(expected):
         raise ValueError('incomplete qualification')
     for name, result in summary['results'].items():
@@ -61,6 +82,8 @@ def send(repo, head, tag, title, notes, assets):
     # Listing by tag through the authenticated releases API includes draft retries.
     releases = gh('api', '--paginate', f'repos/{repo}/releases?per_page=100', '--jq',
                   f'.[] | select(.tag_name=="{tag}") | .id').splitlines()
+    if len(releases) > 1:
+        raise ValueError('ambiguous matching GitHub releases')
     if not releases:
         gh('release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--prerelease',
            '--title', title, '--notes-file', str(notes))
@@ -70,7 +93,7 @@ def send(repo, head, tag, title, notes, assets):
             raise ValueError('existing release metadata differs')
         remote = {asset['name']: asset['digest'] for asset in data['assets']}
         local = {file.name: 'sha256:' + jar_hash(file) for file in assets}
-        if not remote.items() <= local.items():
+        if len(remote) != len(data['assets']) or len(local) != len(assets) or not remote.items() <= local.items():
             raise ValueError('unexpected or mismatched remote asset')
         return data['isDraft'], set(local) - set(remote)
     draft, missing = view()

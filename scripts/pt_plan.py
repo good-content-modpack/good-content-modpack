@@ -92,6 +92,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path, help='last packaged component versions, including failed RCs')
     parser.add_argument('--freeze', action='store_true', help='isolate clean Git sources and verified bundled JARs under ~/.tmp')
+    parser.add_argument('--explain', action='store_true', help='include verification dependencies, phase order and proposed build decisions')
     opts = parser.parse_args()
     pack = Path(__file__).resolve().parents[1]
     baseline = json.loads(opts.baseline.read_text()) if opts.baseline else None
@@ -108,7 +109,20 @@ def main():
             report['updates'] = [n for n, version in planned.items()
                                  if not baseline or version != baseline['components'][n]['version']]
             report['same_distribution'] = not report['updates']
-        except ValueError as problem:
+            if opts.explain:
+                from pt_candidate import manifest
+                from pt_checks import suites
+                from pt_graph import dependencies, verification_graph
+                policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
+                commits = {n: row['commit'] for n, row in report['components'].items()}
+                graph = verification_graph(pack, manifest(pack), commits, policy)
+                report['verification'] = {'mode': policy['mode'], 'order': suites(graph, policy), 'components': {
+                    n: {'review_matches': row['review_matches'], 'build_dependencies': row.get('dependsOn', []),
+                        'verification_dependencies': sorted(dependencies(n, graph, commits, policy)),
+                        'build': 'initial' if not baseline else 'unchanged' if n not in report['updates'] else
+                        'source' if planned[n] == report['components'][n]['proposed'] else 'provider'}
+                    for n, row in graph.items()}}
+        except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as problem:
             report['blockers']['classification'] = str(problem)
     if (state / 'pending.json').exists():
         report['blockers']['pending'] = 'Recover the pending package before building'
