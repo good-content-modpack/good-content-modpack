@@ -23,8 +23,19 @@ class GroutRecipeContractTest {
                 if (recipes.has(id)) throw Error('duplicate recipe ' + id);
                 recipes.set(id, data);
             }});
+            const palette = JSON.parse(fs.readFileSync('kubejs/data/kubejs/tags/items/grout_linings.json', 'utf8')).values;
+            const byItem = new Map(), registered = new Map(), global = {};
+            const io = {readString: path => fs.readFileSync(path, 'utf8')};
+            const Item = {exists: id => palette.includes(id) || (id.startsWith('kubejs:') && registered.has(id.slice(7)))};
+            vm.runInNewContext(fs.readFileSync('kubejs/startup_scripts/progression/grout_aggregate.js','utf8'), {
+                global, Item, JsonIO:io, StartupEvents:{registry:(type,fn)=>fn({create:id=>{
+                    if(type!=='item' || registered.has(id)) throw Error('duplicate aggregate '+id);
+                    const attrs={}; registered.set(id,attrs);
+                    return {displayName(){return this},texture(v){attrs.sprite=v;return this},color(layer,v){attrs.tint=v;return this}};
+                }})}
+            });
             vm.runInNewContext(fs.readFileSync('kubejs/server_scripts/progression/10_hand_workshop.js', 'utf8'), {
-                JsonIO: {read: path => {
+                global, Item, JsonIO: {...io, read: path => {
                     const data = JSON.parse(fs.readFileSync(path, 'utf8'));
                     // Rhino exposes Java List.forEach(Consumer), without a JS array index.
                     data.values.forEach = consumer => { for (const id of data.values) consumer(id); };
@@ -42,7 +53,6 @@ class GroutRecipeContractTest {
                     })
                 }
             });
-            const palette = JSON.parse(fs.readFileSync('kubejs/data/kubejs/tags/items/grout_linings.json', 'utf8')).values;
             if (palette.length !== 101 || new Set(palette).size !== 101 ||
                 palette.some(id => typeof id !== 'string' || !/^(minecraft|unearthed|subwild|midgard):[a-z_]+$/.test(id)))
                 throw Error('expected 101 unique exact item IDs in the approved palette');
@@ -65,17 +75,8 @@ class GroutRecipeContractTest {
             if (routes.length !== 42 ||
                 [...recipes.keys()].filter(id => id.startsWith('kubejs:hand_workshop/grout/')).length !== routes.length + 2)
                 throw Error('unexpected grout recipe count (including obsolete routes)');
-            const byItem = new Map(), registered = new Map();
-            const io = {read:p=>JSON.parse(fs.readFileSync(p,'utf8'))};
-            vm.runInNewContext(fs.readFileSync('kubejs/startup_scripts/progression/grout_aggregate.js','utf8'), {
-                JsonIO:io, StartupEvents:{registry:(type,fn)=>fn({create:id=>{
-                    if(type!=='item' || registered.has(id)) throw Error('duplicate aggregate '+id);
-                    const attrs={}; registered.set(id,attrs);
-                    return {displayName(){return this},texture(v){attrs.sprite=v;return this},color(layer,v){attrs.tint=v;return this}};
-                }})}
-            });
             vm.runInNewContext(fs.readFileSync('kubejs/server_scripts/processing/grout_aggregate.js','utf8'), {
-                JsonIO:io, ServerEvents:{recipes:fn=>fn({custom:record,remove:f=>removals.push(f)})}
+                global, Item, JsonIO:io, ServerEvents:{recipes:fn=>fn({custom:record,remove:f=>removals.push(f)})}
             });
             // No native polish/smooth recipe may compete for the same mill input.
             const prefix='kaleidoscope_cookery:millstone/';
