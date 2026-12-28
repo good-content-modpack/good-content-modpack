@@ -7,7 +7,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from pt_candidate import manifest, contingent_versions, recover
 from pt_checks import (ArtifactDrift, PrerequisiteError, UnsupportedProfile, bind_metadata,
-                       celestial_providers, city_proofs, inputs_for, results, suites, RUNTIME)
+                       can_share_unit, celestial_providers, city_proofs, inputs_for, results, suites, RUNTIME)
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
@@ -241,6 +241,13 @@ class ProfileChecks(unittest.TestCase):
         logs[1].write_text('drift')
         with self.assertRaisesRegex(ValueError, 'restart-read'):
             city_proofs(self.root, 'restart', 'authored_modded')
+
+    def test_native_coverage_requires_same_invocation_test(self):
+        self.assertTrue(can_share_unit(True, ['verifyFull'], ''))
+        self.assertFalse(can_share_unit(False, ['verifyFull'], ''))
+        self.assertFalse(can_share_unit(True, ['test'], ''))
+        for guard in ('val verifyCoverageInputs by tasks.registering', "tasks.register('verifyCoverageInputs')"):
+            self.assertFalse(can_share_unit(True, ['verifyFull'], guard))
 
     def test_native_lane_keeps_the_unit_proof_and_goety_rejects_new_sources(self):
         directory = self.root / 'src/test/java'

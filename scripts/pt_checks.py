@@ -107,6 +107,12 @@ def city_programs(repo, text):
             raise ValueError(f'missing executed Underwater City contract: {task}')
 
 
+def can_share_unit(native, expected, definition):
+    # Coverage guards inspect this invocation's :test outcome and JaCoCo data.
+    # Prior XML cannot supply either, even for identical sources.
+    return bool(native) and 'test' not in expected and 'verifyCoverageInputs' not in definition
+
+
 def results(repo, log, native, expected, *, compile_only=False, unit_proofs=None):
     text = log.read_text(errors='replace')
     if 'BUILD SUCCESSFUL' not in text or 'Failed to start the minecraft server' in text:
@@ -311,7 +317,7 @@ class Checks:
             raise UnsupportedProfile(f'unmapped native task: {mid}; review the suite before qualification')
         # Exclude only the exact root task already executed in this workspace.
         # Failed, inherited, compile-only or missing unit evidence cannot grant this.
-        proofs = self.completed_units.get(mid) if native and 'test' not in expected else None
+        proofs = self.completed_units.get(mid) if can_share_unit(native, expected, definition) else None
         tasks = [] if unit else ['test', 'check']
         if proofs:
             env['GC_PT_COMPLETED_UNIT'] = str(repo.resolve())
