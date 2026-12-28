@@ -68,7 +68,12 @@ def versions(pack, report, prior):
                     or ('/' not in path and path.endswith('.md'))):
                 continue
             raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
-    changed = closure(graph, [n for n in graph if planned[n] != last[n]['version']])
+    direct = {n for n in graph if planned[n] != last[n]['version']}
+    if direct or planned[PACK] != last[PACK]['version'] or prior.get('rejected'):
+        # A forced build embeds the current commit, even for test-only edits.
+        # Reserve a contingent version only when making a new distribution.
+        direct.update(n for n in graph if last[n].get('compiled_commit') != components[n].get('commit'))
+    changed = closure(graph, direct)
     # Changed compile inputs are a new component revision even when its own Git HEAD stayed put.
     for name in changed | ({PACK} if changed else set()):
         if planned[name] == last[name]['version']:
@@ -85,13 +90,27 @@ def contingent_versions(graph, report, planned, prior):
             and report['components'][n]['proposed'] == prior['components'][n]['version'] != planned[n]}
 
 
-def validate_files(item):
+def validate_files(item, *, ledger_only=False):
+    if item.get('rejected') and not ledger_only:
+        raise ValueError('rejected package: immutable version produced different bytes; rebuild required')
     for path, digest in item['proofs'].items():
         if jar_hash(Path(path)) != digest:
             raise ValueError(f'packaged input changed: {path}')
 
 
-def packaged(pack, report, planned, prior, work, marker):
+def stamp_only(old, new, old_commit, new_commit):
+    stamp = 'META-INF/better-content-source.properties'
+    with zipfile.ZipFile(old) as a, zipfile.ZipFile(new) as b:
+        names = a.namelist()
+        if names != b.namelist() or len(set(names)) != len(names) or old_commit == new_commit:
+            return False
+        before = a.read(stamp)
+        line = f'commit={old_commit}\n'.encode()
+        return (before.count(line) == 1 and before.replace(line, f'commit={new_commit}\n'.encode()) == b.read(stamp)
+                and all(a.read(n) == b.read(n) for n in names if n != stamp))
+
+
+def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
     receipt = json.loads(marker.read_text())
     if receipt['schema'] != 'bc.package_ready.v1' or receipt['status'] != 'packaged':
         raise ValueError('no verified package')
@@ -118,7 +137,7 @@ def packaged(pack, report, planned, prior, work, marker):
     for name in contingent_versions(graph, report, planned, prior):
         if mods[name]['sha256'] == prior['components'][name]['sha256']:
             planned[name] = prior['components'][name]['version']
-    components = {}
+    components, rejected = {}, {}
     for name, row in report['components'].items():
         component = {'version': planned[name], 'commit': row['commit'], 'origin': row['origin'],
                      'changes': row['changes'], 'upstream': UPSTREAM.get(name)}
@@ -152,13 +171,21 @@ def packaged(pack, report, planned, prior, work, marker):
                   or planned[name] != prior['components'][name]['version']):
                 raise ValueError(f'{name}: no trusted build for reused artifact')
             if prior and planned[name] == prior['components'][name]['version'] and mod['sha256'] != prior['components'][name]['sha256']:
-                raise ValueError(f'{name}: immutable version produced different bytes')
+                old = prior['components'][name]
+                if not (quarantine and planned[PACK] != prior['components'][PACK]['version']
+                        and mod['mode'] == 'rebuilt' and jar_hash(Path(old['artifact'])) == old['sha256']
+                        and stamp_only(old['artifact'], file, old['compiled_commit'], fields['commit'])):
+                    raise ValueError(f'{name}: immutable version produced different bytes')
+                # Consume the failed build, not a second identity for an old version.
+                rejected[name] = dict(artifact=str(file), sha256=mod['sha256'], commit=fields['commit'])
+                artifacts.append(Path(old['artifact']))
             component.update(artifact=str(file), sha256=mod['sha256'], compiled_commit=fields['commit'])
             artifacts.append(file)
-        components[name] = component
+        components[name] = prior['components'][name] if name in rejected else component
     typed = {name: tree(work / 'mod_source' / name / 'build/classes/java/main') for name, m in graph.items()
              if m['modId'] in MOD_INPUTS['typedProviders']}
     return {'schema': 'gc.pt.packaged.v1', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
+            **({'rejected': rejected} if rejected else {}),
             'serial': prior['serial'] + 1 if prior else 1, 'previous': key(prior) if prior else None,
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}
 
@@ -169,7 +196,9 @@ def build(records, pack, report, cache, force=False, offline=False):
     planned = versions(pack, report, prior)
     identical = prior and prior['components'][PACK]['version'] == planned[PACK]
     if prior:
-        validate_files(prior)
+        validate_files(prior, ledger_only=True)
+        if prior.get('rejected') and (identical or not force):
+            raise ValueError('rejected package requires a fresh --force-build candidate')
     pending = records.root / 'pending.json'
     if pending.exists():
         raise ValueError(f'interrupted package; inspect and recover {pending} before another build')
@@ -221,16 +250,16 @@ def build(records, pack, report, cache, force=False, offline=False):
         if not list((frozen / 'dist').glob('*/package-ready.json')):
             pending.rename(work / 'failed-request.json')
         raise ValueError(f'build failed; retained {work}')
-    return recover(records, pack)
+    return recover(records, pack, quarantine=False)
 
 
-def recover(records, pack):
+def recover(records, pack, *, quarantine=True):
     pending = records.get('pending.json')
     work = Path(pending['work'])
     history = list(records.history())
     prior = history[-1] if history else None
     if prior and prior['work'] == str(work):
-        validate_files(prior)
+        validate_files(prior, ledger_only=quarantine)
         records.seal(prior)
         (records.root / 'pending.json').unlink()
         return prior
@@ -241,7 +270,9 @@ def recover(records, pack):
     version = pending['planned'][PACK]
     if marker.parent.name != f"pt-{version}-build-{pending['build']}":
         raise ValueError('package marker does not match requested PT and build number')
-    item = packaged(work / PACK, pending['report'], pending['planned'], prior, work, marker)
+    if prior:
+        validate_files(prior, ledger_only=True)
+    item = packaged(work / PACK, pending['report'], pending['planned'], prior, work, marker, quarantine=quarantine)
     item['build'] = pending['build']
     if prior and prior['components'][PACK]['version'] == item['components'][PACK]['version']:
         if any(item['pair'][s] != prior['pair'][s] for s in ('client_sha256', 'server_sha256')):

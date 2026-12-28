@@ -133,7 +133,10 @@ def qualify(records, pack, report, item, cache, options, policy):
 
 def dispatch(opts, pack, records):
     if opts.action == 'recover':
-        print('Recovered packaged candidate', recover(records, pack)['serial'])
+        item = recover(records, pack)
+        if item.get('rejected'):
+            raise ValueError(f"consumed rejected serial {item['serial']}; rebuild required: {sorted(item['rejected'])}")
+        print('Recovered packaged candidate', item['serial'])
         return
     history = list(records.history())
     if opts.action == 'review':

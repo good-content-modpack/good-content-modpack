@@ -6,7 +6,7 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 from pt_archive import normalize
-from pt_candidate import closure, versions, validate_files, recover
+from pt_candidate import closure, versions, validate_files, recover, stamp_only
 from pt_checks import inputs_for, RUNTIME, results, suites
 from pt_inputs import key, preflight
 from pt_incidents import blockers, incident
@@ -148,6 +148,38 @@ class Qualification(unittest.TestCase):
         report['blockers'] = {'a': 'dirty'}
         with self.assertRaises(ValueError):
             versions(None, report, prior)
+
+    @patch('pt_candidate.manifest')
+    def test_forced_stamp_changes_only_reserve_versions_for_new_distributions(self, manifest):
+        manifest.return_value = self.graph
+        names = [PACK, *self.graph]
+        prior = {'components': {n: {'version': '0.0.0', 'compiled_commit': 'old'} for n in names}}
+        report = {'iteration': 0, 'blockers': {}, 'components': {
+            n: {'proposed': '0.0.0', 'changes': [], 'commit': 'new' if n == 'b' else 'old'} for n in names}}
+        self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.0'))
+        expected = {PACK: '0.0.1', 'a': '0.0.0', 'b': '0.0.1', 'c': '0.0.1', 'd': '0.0.0'}
+        self.assertEqual(versions(None, report, dict(prior, rejected={'b': {}})), expected)
+        report['components'][PACK]['proposed'] = '0.0.1'
+        self.assertEqual(versions(None, report, prior), expected)
+
+    def test_stamp_conflict_never_authorizes_use_or_masks_a_payload_change(self):
+        def jar(name, commit, payload=b'original', version='0.0.0'):
+            path = self.root / name
+            with ZipFile(path, 'x') as z:
+                z.writestr('META-INF/better-content-source.properties', f'commit={commit}\npt_version={version}\n')
+                z.writestr('Example.class', payload)
+            return path
+        old, new = jar('old', 'a'), jar('new', 'b')
+        self.assertTrue(stamp_only(old, new, 'a', 'b'))
+        for bad in (jar('payload', 'b', b'changed'), jar('version', 'b', version='0.0.1'), jar('other', 'c')):
+            self.assertFalse(stamp_only(old, bad, 'a', 'b'))
+        item = {'rejected': {'mod': {}}, 'proofs': {str(p): jar_hash(p) for p in (old, new)}}
+        with self.assertRaisesRegex(ValueError, 'rejected package'):
+            validate_files(item)
+        validate_files(item, ledger_only=True)
+        new.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'packaged input changed'):
+            validate_files(item, ledger_only=True)
 
     def test_missing_dependencies_aggregated(self):
         pack = Path(__file__).resolve().parents[1]

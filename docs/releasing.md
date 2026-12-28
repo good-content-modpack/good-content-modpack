@@ -59,7 +59,13 @@ sources. The approved iteration is 0. Increment once per component on successful
 qualification. `plan` reports an upper bound for provider changes through `dependsOn`. A dependent
 with no direct bump retains its version when recompilation under its existing label produces
 **exactly** the previous JAR digest. That edge stops propagating. Providers with additional
-class-tree outputs stay conservative. The packaged ledger, not the preview, records actual versions.
+class-tree outputs stay conservative. The packaged ledger, not the preview, records actual versions. On a new distribution a changed compiled commit also
+reserves a contingent version because the embedded source stamp can change even for test edits.
+A test-only retry still uses the existing distribution. If a prior launcher packaged a new build
+with only a commit-stamp collision under an immutable mod version, `recover` can seal that build
+as **rejected**. It reports an error, preserves both proofs and the previous canonical mod bytes,
+and requires `build --force-build` for the next serial. Never test, publish or reuse the rejected
+pair. Other immutable-byte conflicts still stop recovery for investigation.
 `src/main/resources/pt-mod-inputs.json` supplies the shared mod test-tree and verification-only
 exclusions, typed providers and Lineage fixture list to the planner and Kotlin build. Keep
 Forge ranges intact: `pt_version` and `pt_display` in `META-INF/better-content-source.properties`
