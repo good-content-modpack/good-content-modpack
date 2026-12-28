@@ -1,8 +1,10 @@
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
 
 from pt_plan import PACK, git, plan, proposal
+from pt_snapshot import freeze
 
 
 class Planning(unittest.TestCase):
@@ -26,6 +28,30 @@ class Planning(unittest.TestCase):
     def commit(self, repo, trailer):
         git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
             'commit', '--allow-empty', '-qm', 'change', '-m', trailer)
+
+    def test_freeze_preserves_selected_commit_and_rejects_corrupt_ignored_jar(self):
+        (self.pack / 'gradle/active-custom-mods.json').write_text(
+            '{"mods":[{"repository":"example","artifact":"example.jar"}]}')
+        (self.pack / '.gitignore').write_text('/mods/*.jar\n')
+        (self.pack / 'mods').mkdir()
+        artifact = self.pack / 'mods/example.jar'
+        artifact.write_bytes(b'pin')
+        digest = hashlib.sha256(b'pin').hexdigest()
+        (self.pack / 'index.toml').write_text(
+            f'hash-format="sha256"\n[[files]]\nfile="mods/example.jar"\nhash="{digest}"\n')
+        git(self.pack, 'add', '.')
+        self.commit(self.pack, 'PT-Change: marginal')
+        selected = plan(self.pack)
+        self.commit(self.mod, 'PT-Change: breaking')
+        snapshot = freeze(self.pack, selected, self.pack.parent)
+        self.assertEqual(git(snapshot / 'mod_source/example', 'rev-parse', 'HEAD'),
+                         selected['components']['example']['commit'])
+        self.assertTrue((snapshot / 'sources.json').exists())
+        artifact.write_bytes(b'changed')
+        self.assertEqual((snapshot / PACK / 'mods/example.jar').read_bytes(), b'pin')
+        with self.assertRaisesRegex(ValueError, 'differs from frozen index'):
+            freeze(self.pack, plan(self.pack), self.pack.parent)
+        self.assertEqual(len(list(self.pack.parent.glob('pt-sources-*/sources.json'))), 1)
 
     def test_aggregate_once(self):
         self.assertEqual(proposal('0.2.5', 0, ['marginal'] * 5), '0.2.6')

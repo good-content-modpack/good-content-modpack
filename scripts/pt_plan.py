@@ -91,8 +91,16 @@ def plan(pack, baseline=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path, help='last packaged component versions, including failed RCs')
+    parser.add_argument('--freeze', action='store_true', help='isolate clean Git sources and verified bundled JARs under ~/.tmp')
     opts = parser.parse_args()
-    report = plan(Path(__file__).resolve().parents[1], json.loads(opts.baseline.read_text()) if opts.baseline else None)
+    pack = Path(__file__).resolve().parents[1]
+    report = plan(pack, json.loads(opts.baseline.read_text()) if opts.baseline else None)
+    if opts.freeze and not report['blockers']:
+        from pt_snapshot import freeze
+        try:
+            report['snapshot'] = str(freeze(pack, report))
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            report['blockers']['snapshot'] = str(error)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 2 if report['blockers'] else 0
 
