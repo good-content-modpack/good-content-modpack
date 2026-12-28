@@ -41,7 +41,8 @@ def suites(graph, policy=None):
     native = [n for n in repositories if reviews.get(n, {}).get('native')]
     # Native aggregate tasks can depend on the JVM tests. Run an independent unit
     # lane first so a failed fixture never erases the completed deterministic evidence.
-    return (['pack-unit', 'recipes'] + ['unit-' + n[5:] for n in native] +
+    early = [('compile-' if reviews[n].get('pre_native') == 'compileJava' else 'unit-') + n[5:] for n in native]
+    return (['pack-unit', 'recipes'] + early +
             [n for n in repositories if n not in native] + native + list(CITY) + ['server-kit'] + list(RUNTIME))
 
 
@@ -50,8 +51,8 @@ def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
     # can narrow repository suites, never runtime distribution identity by default.
     by_id = {m['modId']: n for n, m in graph.items()}
     selected = set(graph)
-    if name.startswith(('unit-', 'repo-')):
-        selected = dependencies(by_id[name[5:]], graph, commits, policy)
+    if name.startswith(('unit-', 'compile-', 'repo-')):
+        selected = dependencies(by_id[name.split('-', 1)[1]], graph, commits, policy)
     inputs = {'suite': name, 'policy': key(policy), 'environment': environment_key,
               'harness': commits[PACK], 'dependencies': {n: [commits[n], hashes[n]] for n in sorted(selected)}}
     if name in RUNTIME or name == 'server-kit':
@@ -94,9 +95,27 @@ def results(repo, log, native, expected):
         raise ValueError('invalid JUnit evidence') from error
     if any(case.find('failure') is not None or case.find('error') is not None for case in cases):
         raise ValueError('JUnit failure in retained test evidence')
-    if (repo / 'src/test').is_dir() and not any(case.find('skipped') is None for case in cases):
+    if (repo / 'src/test').is_dir() and (not re.search(r'^> Task :test\s*$', text, re.M)
+            or not any(case.find('skipped') is None for case in cases)):
         raise ValueError('test sources present without executed JUnit evidence')
     return xml
+
+
+def celestial_providers(work, stage):
+    # Two owners resolve the retired API from the same flatDir as their runtime
+    # providers. Never put the fixture into the common stage, pack or client ZIP.
+    name = 'better-celestial-events-0.1.0.jar'
+    expected = json.loads((work / PACK / 'gradle/pt-inputs.json').read_text())['fixtures'][name]
+    target = work / 'celestial-compile-only'
+    if not target.exists():
+        shutil.copytree(stage, target)
+        if (target / name).exists():
+            raise ArtifactDrift('compile fixture would override a runtime provider')
+        shutil.copy2(work / 'inputs/fixtures' / name, target / name)
+    members = {p.name: jar_hash(p) for p in stage.iterdir()}
+    if {p.name: jar_hash(p) for p in target.iterdir()} != {**members, name: expected}:
+        raise ArtifactDrift('Celestial compile-only provider set changed')
+    return target
 
 
 def bind_metadata(pack, item):
@@ -186,6 +205,10 @@ class Checks:
         if mid == 'visible_foraging':
             (repo / 'run-gametest').mkdir(exist_ok=True)
             (repo / 'run-gametest/eula.txt').write_text('eula=true\n')
+        if mid in ('timed_expeditions', 'spirit_shard_trading'):
+            env['BC_CUSTOM_MOD_JAR_DIR'] = str(celestial_providers(self.work, self.stage))
+            prop = 'celestialRuntime' if mid == 'spirit_shard_trading' else 'dimensionDrinkIncludeCelestialRuntime'
+            props[prop] = 'false'
         if mid == 'timed_expeditions':
             props['dimensionDrinkGameTestSelection'] = 'all'
         if mid == 'spices_and_seasoning':
@@ -200,7 +223,10 @@ class Checks:
                 raise ArtifactDrift('native solver changed after preflight')
             env['LD_LIBRARY_PATH'] = str(self.solver)
         definition = next(repo.glob('build.gradle*')).read_text()
-        expected = [] if unit else [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
+        if unit:
+            expected = [self.reviews['repo-' + mid].get('pre_native', 'test')]
+        else:
+            expected = [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
         native = None if unit else self.reviews.get('repo-' + mid, {}).get('native')
         if native:
             # verifyFull is not guaranteed to run native tests (e.g. Ore Deposits).
@@ -225,8 +251,8 @@ class Checks:
         env = self.env.copy()
         if tree(self.stage) != self.provider_key:
             raise ArtifactDrift('provider directory changed')
-        if name.startswith(('repo-', 'unit-')):
-            return self.repository(name[5:], log, name.startswith('unit-'))
+        if name.startswith(('repo-', 'unit-', 'compile-')):
+            return self.repository(name.split('-', 1)[1], log, not name.startswith('repo-'))
         if name == 'pack-unit':
             args = gradle(env, self.offline)[:-2]
             # The mod-only Gradle init is not an implicit input to the pack's

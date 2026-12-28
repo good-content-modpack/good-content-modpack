@@ -25,6 +25,8 @@ def verification_graph(pack, graph, commits, policy):
         review = reviews.get('repo-' + row['modId'], {})
         providers = {by_id[mid] for mid in review.get('providers', [])}
         native = review.get('native')
+        if 'pre_native' in review and (not native or review['pre_native'] != 'compileJava'):
+            raise ValueError(f'invalid pre-native profile: {name}')
         if native and (native['task'] not in ('headlessGameTest', 'runGameTestServer') or
                        native['minimum'] < 1 or native.get('profiles', 1) < 1):
             raise ValueError(f'invalid native profile: {name}')

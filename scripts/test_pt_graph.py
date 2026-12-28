@@ -7,7 +7,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from pt_candidate import manifest
 from pt_checks import (ArtifactDrift, PrerequisiteError, UnsupportedProfile, bind_metadata,
-                       results, suites, RUNTIME)
+                       celestial_providers, results, suites, RUNTIME)
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
@@ -37,8 +37,9 @@ class ProfileChecks(unittest.TestCase):
         self.assertGreaterEqual(len(native), 39)
         schedule = suites(graph, policy)
         self.assertEqual(len(schedule), len(set(schedule)))
-        self.assertLess(max(schedule.index('unit-' + mid[5:]) for mid in native),
-                        min(schedule.index(mid) for mid in native))
+        early = {'compile-dtgoety' if n == 'repo-dtgoety' else 'unit-' + n[5:] for n in native}
+        self.assertEqual(early, {n for n in schedule if n.startswith(('unit-', 'compile-'))})
+        self.assertLess(max(schedule.index(mid) for mid in early), min(schedule.index(mid) for mid in native))
         self.assertEqual(tuple(schedule[-len(RUNTIME):]), RUNTIME)
         self.assertIn('repo-ore_deposits', native)
         self.assertNotIn('repo-auto_fading_survival_hud', native)
@@ -118,6 +119,35 @@ class ProfileChecks(unittest.TestCase):
         self.assertEqual(calls, order[:-1])
         self.assertEqual([records.get(f'attempts/1/{n}/result.json')['status'] for n in calls],
                          ['blocked', 'unsupported', 'interrupted'])
+
+    def test_no_source_is_not_a_unit_pass_even_with_old_xml(self):
+        (self.root / 'src/test').mkdir(parents=True)
+        xml = self.root / 'build/test-results/test/TEST-old.xml'
+        xml.parent.mkdir(parents=True)
+        xml.write_text('<testsuite><testcase name="old"/></testsuite>')
+        log = self.root / 'test.log'
+        log.write_text('> Task :compileJava\n> Task :test NO-SOURCE\nBUILD SUCCESSFUL\n')
+        with self.assertRaisesRegex(ValueError, 'executed JUnit'):
+            results(self.root, log, False, ['compileJava'])
+
+    def test_celestial_compile_fixture_never_enters_runtime_stage(self):
+        name = 'better-celestial-events-0.1.0.jar'
+        stage = self.root / 'providers'
+        stage.mkdir()
+        (stage / 'owner.jar').write_bytes(b'provider')
+        fixture = self.root / 'inputs/fixtures' / name
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b'compile-only')
+        inputs = self.root / PACK / 'gradle/pt-inputs.json'
+        inputs.parent.mkdir(parents=True)
+        inputs.write_text(json.dumps({'fixtures': {name: jar_hash(fixture)}}))
+        isolated = celestial_providers(self.root, stage)
+        self.assertEqual({p.name for p in stage.iterdir()}, {'owner.jar'})
+        self.assertEqual({p.name for p in isolated.iterdir()}, {'owner.jar', name})
+        self.assertEqual(isolated, celestial_providers(self.root, stage))
+        (isolated / name).write_bytes(b'untrusted')
+        with self.assertRaises(ArtifactDrift):
+            celestial_providers(self.root, stage)
 
     def test_frozen_baseline_is_replaced_only_by_authenticated_candidate_metadata(self):
         source, target = self.root / PACK, self.root / 'verify'

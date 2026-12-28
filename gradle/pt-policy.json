@@ -72,6 +72,7 @@
     },
     "repo-dtgoety": {
       "head": "e277796ee8a4abc06236b2438c3082a83c33d862",
+      "pre_native": "compileJava",
       "providers": [],
       "native": {
         "task": "headlessGameTest",
@@ -356,7 +357,7 @@
       }
     },
     "repo-timed_expeditions": {
-      "head": "6d513efd7a9900707c8917c9bb13daa24e14cde5",
+      "head": "55903f7081c8b17814849584a3a1ffb66e063308",
       "providers": [],
       "native": {
         "task": "headlessGameTest",

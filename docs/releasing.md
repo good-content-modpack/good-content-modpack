@@ -105,11 +105,19 @@ for all repository suites: an unreviewed owner might have introduced a new integ
 `all_artifacts` mapping also expands its consumers. Unknown IDs fail planning. `plan --explain` shows these sets, not permission to skip a suite.
 The attempt's signed `plan.json` records its actual graph, order and fingerprint inputs.
 
-Repositories with native profiles first get a separate JVM `test check` lane. Its XML is copied
+Repositories with native profiles first get a separate `test check` lane. Dynamic Trees for
+Goety has no JVM tests at the reviewed revision, so its early lane verifies actual `compileJava`
+execution rather than crediting `:test NO-SOURCE`. Both native cases remain mandatory. For other
+owners an executed `:test` and non-skipped JUnit evidence are required. Unit XML is copied
 before the aggregate lane can overwrite it. The latter runs the manifest's verification tasks and
 explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
 minimums are lower bounds from actual required GameTest summaries, not claimed passes. Heat requires
 two profile summaries; Metropolis scenarios have separate receipts. Zero-case fixtures do not count.
+Malum and Timed Expeditions share an isolated flat directory containing the pinned Celestial
+compile API plus candidate providers. Their optional Celestial runtime flags are explicitly off;
+the fixture must never enter the active runtime stage. Both release routes collect independent
+tier failures and stop on unsafe drift; the strict route still requires its own qualified raw bytes.
+
 Runtime
 receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
 `reviewed_language_only` projection is for the two soaks only and is off by default. It ignores
