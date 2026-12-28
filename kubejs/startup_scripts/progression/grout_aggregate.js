@@ -5,19 +5,20 @@ global.bcReadGroutPalette = function () {
     if (!data || !Array.isArray(data.values) || data.values.length < 3) {
         throw new Error(path + ': expected at least three concrete host IDs')
     }
-    const ids = new Set(['minecraft_moss_block','natures_spirit_red_moss_block'])
+    const seen = new Set(['minecraft_moss_block','natures_spirit_red_moss_block'])
     data.values.forEach(id => {
-        if (typeof id !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_.-]+$/.test(id) || ids.has(id.replace(':','_'))) {
+        if (typeof id !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_.-]+$/.test(id) || seen.has(id.replace(':','_'))) {
             throw new Error(path + ': invalid or duplicate aggregate id from ' + id)
         }
-        ids.add(id.replace(':','_'))
+        seen.add(id.replace(':','_'))
     })
     return data.values
 }
 
 global.bcGroutRecipePalette = function () {
     try {
-        const ids = global.bcReadGroutPalette()
+        // Rhino re-enters this try block from several independent recipe callbacks.
+        var ids = global.bcReadGroutPalette()
         if (ids.join(',') !== global.BC_STARTUP_GROUT_PALETTE) throw new Error('palette differs from startup registry')
         ids.forEach(id => {
             const crushed = 'kubejs:crushed_lining_' + id.replace(':','_')
