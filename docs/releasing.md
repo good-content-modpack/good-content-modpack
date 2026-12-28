@@ -60,7 +60,7 @@ qualification. `plan` reports an upper bound for provider changes through `depen
 with no direct bump retains its version when recompilation under its existing label produces
 **exactly** the previous JAR digest. That edge stops propagating. Providers with additional
 class-tree outputs stay conservative. The packaged ledger, not the preview, records actual versions. On a new distribution a changed compiled commit also
-reserves a contingent version because the embedded source stamp can change even for test edits.
+requires a direct version because the embedded source stamp changes even for test edits.
 A test-only retry still uses the existing distribution. If a prior launcher packaged a new build
 with only a commit-stamp collision under an immutable mod version, `recover` can seal that build
 as **rejected**. It reports an error, preserves both proofs and the previous canonical mod bytes,

@@ -71,7 +71,7 @@ def versions(pack, report, prior):
     direct = {n for n in graph if planned[n] != last[n]['version']}
     if direct or planned[PACK] != last[PACK]['version'] or prior.get('rejected'):
         # A forced build embeds the current commit, even for test-only edits.
-        # Reserve a contingent version only when making a new distribution.
+        # Reserve a direct version only when making a new distribution.
         direct.update(n for n in graph if last[n].get('compiled_commit') != components[n].get('commit'))
     changed = closure(graph, direct)
     # Changed compile inputs are a new component revision even when its own Git HEAD stayed put.
@@ -87,6 +87,7 @@ def contingent_versions(graph, report, planned, prior):
     if not prior:
         return set()
     return {n for n, mod in graph.items() if mod['modId'] not in MOD_INPUTS['typedProviders']
+            and report['components'][n].get('commit') == prior['components'][n].get('compiled_commit')
             and report['components'][n]['proposed'] == prior['components'][n]['version'] != planned[n]}
 
 

@@ -112,6 +112,9 @@ class ProfileChecks(unittest.TestCase):
         report['components']['root']['proposed'] = '0.0.1'
         self.assertEqual(contingent_versions(graph, report, planned, prior), {'leaf'})
         self.assertFalse(contingent_versions(graph, report, planned, None))
+        prior['components']['leaf']['compiled_commit'] = 'old'
+        report['components']['leaf']['commit'] = 'new'
+        self.assertFalse(contingent_versions(graph, report, planned, prior))
 
     def test_gameplay_projection_keeps_forge_and_secondary_metadata(self):
         source = (b'[[mods]]\r\nmodId="owner"\r\ndisplayName = "Owned [PT 0.2.3]"\r\nversion="1.2.3"\r\n'
