@@ -152,6 +152,15 @@ def status(records, attempt=None, *, diagnostics=False):
     result = {'active': live, 'free_gib': round(shutil.disk_usage(root).free / 2**30, 1)}
     if live:
         result.update(resources(live['pid']), run_elapsed_s=int(time.time() - live['started']))
+        if live['phase'] == 'packaging' and (root / 'pending.json').exists():
+            request = records.get('pending.json')
+            work = Path(request['work'])
+            logs = list((work / 'good-content-modpack/generated/test-evidence').glob('*/release/*.log'))
+            result.update(build=request['build'], package_workspace=str(work),
+                          mod_logs_started=sum(p.name.startswith('mod-') for p in logs))
+            if logs:
+                latest = max(logs, key=lambda p: p.stat().st_mtime)
+                result.update(last_log=str(latest), log_idle_s=int(time.time()-latest.stat().st_mtime))
     if not attempt:
         return result
     base = area / str(int(attempt))
@@ -196,7 +205,7 @@ def status(records, attempt=None, *, diagnostics=False):
                 unknown.remove(name)
     current = live and live.get('attempt') == str(attempt)
     terminal = stopped.get('reason') or summary.get('status') or (None if current else 'incomplete')
-    last = max(p.stat().st_mtime for p in (root/base).glob('**/*.json'))
+    last = max(p.stat().st_mtime for pattern in ('*.json', '*/*.json') for p in (root/base).glob(pattern))
     stamp = now if current else last
     if not current and running:
         counts['interrupted'] += len(running)

@@ -12,7 +12,7 @@ from pt_control import Control, StopRun, active, capacity, signal_run, status
 from pt_inputs import key
 from pt_plan import PACK
 from pt_records import Records
-from pt_release import execute_all
+from pt_release import environment_key, execute_all
 from pt_snapshot import jar_hash
 
 
@@ -103,6 +103,46 @@ class Workflow(unittest.TestCase):
         self.assertTrue(pt_retry.relevant('unit-a', old, dict(old, harness='new'), {PACK}))
         self.assertFalse(pt_retry.relevant('smoke', old, old, {'a'}))
 
+    def test_checkout_edits_do_not_change_frozen_pins_but_real_tool_drift_does(self):
+        live, frozen = self.root / 'live', self.root / 'snapshot'
+        for folder in (live, frozen):
+            (folder / 'gradle').mkdir(parents=True)
+            (folder / 'gradle/pt-inputs.json').write_text('{"powergrid":{},"pin":1}')
+        with patch('pt_release.art_profile', return_value='fixture'), patch('pt_release.shutil.which', return_value=None), \
+                patch('pt_release.subprocess.check_output', return_value='jdk') as java:
+            initial = environment_key(frozen, True)
+            (live / 'gradle/pt-inputs.json').write_text('{"powergrid":{},"pin":2}')
+            self.assertEqual(initial, environment_key(frozen, True))
+            self.assertNotEqual(initial, environment_key(live, True))
+            java.return_value = 'other jdk'
+            self.assertNotEqual(initial, environment_key(frozen, True))
+
+    def test_promotion_rechecks_proofs_before_atomic_commit(self):
+        self.records.put('attempts/1/plan.json', self.plan)
+        item = {'serial': 1, 'pair': {'client': 'c', 'server': 's'}, 'components': {'a': {}}}
+        def run(name, log):
+            self.run_check(name, log)
+            if name != 'smoke':
+                return []
+            receipt = log.parent / 'run.json'
+            receipt.write_text(json.dumps(dict(status='passed', candidates=item['pair'], tier=name, run_id='run')))
+            files = [log.parent / f'pt-{side}.json' for side in ('client', 'server')]
+            for path in files:
+                path.write_text('inventory')
+            return [receipt, *files]
+        results = execute_all(self.records, self.order, self.inputs, run, {'mode': 'shadow'}, True, '1', 1, gate=True)
+        summary = dict(status='shadow', serial=1, attempt='1', identity=key(item), results=results, failures=[])
+        with Control(self.records.root, 'full').own() as control, patch('pt_baseline.validate_inventory'), \
+                patch('pt_baseline.configuration', return_value={'client': {}, 'server': {}}):
+            proof = self.records.root / 'attempts/1/pack-unit/execution.log'
+            proof.write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'changed qualification proof'):
+                pt_baseline.promote(self.records, item, summary, self.plan, control)
+            self.assertIsNone(pt_baseline.latest(self.records, [item]))
+            proof.write_text('pack-unit')
+            pt_baseline.promote(self.records, item, summary, self.plan, control)
+            self.assertEqual(pt_baseline.latest(self.records, [item])['attempt'], '1')
+
     def test_failed_intermediate_package_does_not_replace_canonical(self):
         history = [{'serial': 1}, {'serial': 2}]
         self.assertIsNone(pt_baseline.latest(self.records, history))
@@ -120,7 +160,7 @@ class Workflow(unittest.TestCase):
         self.records.put('attempts/2/summary.json', {'status': 'failed'})
         self.assertEqual(pt_baseline.latest(self.records, history), manifest)
         with self.assertRaises(ValueError):
-            pt_baseline.promote(self.records, history[1], {'attempt': '2', 'status': 'failed'}, {})
+            pt_baseline.promote(self.records, history[1], {'attempt': '2', 'status': 'failed'}, {}, None)
         self.assertEqual(pt_baseline.latest(self.records, history), manifest)
         path.unlink()
         with self.assertRaises(ValueError):
@@ -128,7 +168,7 @@ class Workflow(unittest.TestCase):
 
     def test_incomplete_inventory_refused(self):
         path = self.root / 'server.json'
-        row = {'keys': ['one'], 'tags': {'t': ['one']}}
+        row = {'keys': ['one'], 'tags': {'t': ['one']}, 'network_ids': {'one': 0}}
         data = {'schema': 'gc.pt.inventory.v1', 'side': 'server', 'run': 'one',
                 'mods': dict.fromkeys(['minecraft', 'forge', 'recipe_exports'], 'version'), 'forge': {'f': row},
                 'registries': {'minecraft:'+n: row for n in ('item', 'block', 'fluid')},
@@ -138,6 +178,22 @@ class Workflow(unittest.TestCase):
             pt_baseline.validate_inventory(path, 'server', 'one')
         with self.assertRaisesRegex(ValueError, 'identity'):
             pt_baseline.validate_inventory(path, 'server', 'two')
+
+    def test_immutable_cache_reclamation_requires_second_copy_and_excludes_proofs(self):
+        work = self.records.root / 'candidates/pt-sources-test'
+        cache = self.root / 'cache'
+        inputs = work / 'inputs'
+        inputs.mkdir(parents=True)
+        cache.mkdir()
+        for name in ('kept.jar', 'proof.jar', 'duplicate.jar', 'missing.jar'):
+            (inputs/name).write_text('bytes')
+            if name != 'missing.jar':
+                (cache/name).write_text('changed' if name == 'kept.jar' else 'bytes')
+        item = dict(work=str(work), serial=1, previous=None, proofs={str(inputs/'proof.jar'): 'hash'})
+        self.records.put('packages/00000001.json', item)
+        self.assertEqual(pt_storage.discard_duplicate_inputs(self.records, item, cache), 5)
+        self.assertEqual({f.name for f in inputs.iterdir()}, {'proof.jar', 'kept.jar', 'missing.jar'})
+        self.assertEqual((cache/'duplicate.jar').read_text(), 'bytes')
 
     def test_only_successful_owned_fixture_payloads_reclaimed(self):
         base = Path('attempts/1')

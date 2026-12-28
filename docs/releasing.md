@@ -119,7 +119,9 @@ shadow run and an ordinary `package-ready.json` confer **no** PT publication rig
 
 Free-space admission reserves 48 GiB for packaging or 32 GiB for verification, then rechecks
 18 GiB before runtime and 12 GiB before other checks. These are operating floors, not quotas.
-After a completed attempt the runner removes allowlisted payloads and generated worlds only from
+After a new package is sealed the runner discards only private dependency-cache JARs that still
+match an independent cache copy by SHA-256, never staged/proof JARs. After a completed attempt
+the runner removes allowlisted payloads and generated worlds only from
 successful owned PT sessions. Shared verification caches and build intermediates require overall
 success. Failed fixtures, legacy trees, candidate distributions, logs, proofs and receipts remain.
 Never manually prune a referenced checkout or share writable live fixtures via hardlinks.

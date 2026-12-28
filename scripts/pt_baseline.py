@@ -22,6 +22,9 @@ def validate_inventory(path, side, run):
     for row in [*data['registries'].values(), *data['forge'].values()]:
         if not isinstance(row['keys'], list) or not isinstance(row['tags'], dict):
             raise ValueError('missing registry keys or tags')
+    for row in data['registries'].values():
+        if set(row['keys']) != row.get('network_ids', {}).keys():
+            raise ValueError('missing network IDs for recipe decoding')
     for registry in ('minecraft:item', 'minecraft:block', 'minecraft:fluid'):
         row = data['registries'][registry]
         if not row['keys'] or not row['tags']:
@@ -61,7 +64,7 @@ def configuration(pair):
     return result
 
 
-def promote(records, item, summary, plan):
+def promote(records, item, summary, plan, control):
     attempt = summary['attempt']
     if (summary['status'] not in ('shadow', 'qualified') or summary['failures'] or summary['identity'] != key(item)
             or summary['serial'] != item['serial'] or plan['serial'] != item['serial']
@@ -97,6 +100,7 @@ def promote(records, item, summary, plan):
     manifest = {'serial': item['serial'], 'attempt': attempt, 'pair': item['pair'], 'identity': key(item),
                 'commits': plan['commits'], 'components': item['components'], 'files': files,
                 'configuration': configuration(item['pair']), 'summary': key(summary)}
+    control.boundary('finalizing')
     records.put(base / 'manifest.json', manifest)
     records.put(f'attempts/{attempt}/summary.json', summary)
     # store() links a fully written, fsynced signed record into place. No mutable latest pointer.

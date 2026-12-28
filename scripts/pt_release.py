@@ -160,10 +160,10 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
                    'attempt': attempt, 'serial': item['serial'], 'reproduced': reproduced, 'unrun': unrun,
                    'identity': key(item), 'policy': key(policy), 'results': outcomes, 'failures': failed,
                    'status': 'failed' if failed or unrun else success}
-        control.boundary('finalizing')
         if summary['status'] in ('shadow', 'qualified'):
-            pt_baseline.promote(records, item, summary, reference)
+            pt_baseline.promote(records, item, summary, reference, control)
         else:
+            control.boundary('finalizing')
             records.put(base / 'summary.json', summary)
     except (Exception, KeyboardInterrupt) as exc:
         records.put(base / 'end.json', {'reason': str(exc) or 'interrupted', 'attempt': attempt})
@@ -224,8 +224,12 @@ def dispatch(opts, pack, records, control):
             print(f"Diff from passing serial {baseline['serial']}; rebuild closure: {sorted(rebuild)}", flush=True)
         control.boundary('packaging', work=str(pack.parent), proposed=planned[PACK])
         item = build(records, pack, report, cache, opts.force_build, opts.offline, rebuild)
+        if not prior or prior['serial'] != item['serial']:
+            removed = pt_storage.discard_duplicate_inputs(records, item, cache)
+            print(f'Reclaimed {removed / 2**30:.2f} GiB of verified duplicate package dependencies', flush=True)
     print('Packaged serial:', item['serial'], 'workspace:', item['work'], flush=True)
     if opts.action == 'build':
+        control.boundary('finalizing', serial=item['serial'])
         return
     summary = qualify(records, pack, report, item, cache, opts, policy, control, baseline)
     if opts.action == 'release' or (opts.action == 'resume' and policy['publication']):

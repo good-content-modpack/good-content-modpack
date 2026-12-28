@@ -5,11 +5,35 @@ import re
 import stat
 
 from pt_plan import PACK
+from pt_snapshot import jar_hash
 
 
 def identity(work):
     info = work.stat()
     return [info.st_dev, info.st_ino]
+
+
+def discard_duplicate_inputs(records, item, cache):
+    """Drop only private package downloads still reproducible byte-for-byte in the original cache."""
+    work = Path(item['work'])
+    if (work.parent != records.root / 'candidates' or work.resolve() != work or item.get('rejected')
+            or item != records.get(f"packages/{item['serial']:08}.json")):
+        raise ValueError('not a sealed candidate')
+    downloads = Path(os.getenv('BC_PACKAGE_ARTIFACT_CACHE', Path.home() / '.cache/bc/packwiz-downloads'))
+    removed = 0
+    for local, original in ((work / '.cache/bc/packwiz-downloads', downloads), (work / 'inputs', cache)):
+        if local.resolve() != local:
+            raise ValueError('linked package cache')
+        for path in local.rglob('*'):
+            if (path.suffix != '.jar' or path.is_symlink() or not path.is_file()
+                    or str(path) in item['proofs'] or path.resolve() != path):
+                continue
+            source = original / path.relative_to(local)
+            if (source.is_file() and not source.is_symlink() and not source.resolve().is_relative_to(work)
+                    and jar_hash(source) == jar_hash(path)):
+                removed += path.stat().st_size
+                path.unlink()
+    return removed
 
 
 def reclaimable(records, base):
