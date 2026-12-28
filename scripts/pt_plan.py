@@ -97,9 +97,10 @@ def main():
     pack = Path(__file__).resolve().parents[1]
     baseline = json.loads(opts.baseline.read_text()) if opts.baseline else None
     state = Path.home() / '.local/state/good-content/pt'
-    if baseline is None and (state / 'packages').exists():
+    if baseline is None and any((state / name).exists() for name in ('packages', 'consumed')):
         from pt_records import Records
-        baseline = list(Records(state).history())[-1]
+        history = list(Records(state).history())
+        baseline = history[-1] if history else None
     report = plan(pack, baseline)
     if not report['blockers']:
         from pt_candidate import versions

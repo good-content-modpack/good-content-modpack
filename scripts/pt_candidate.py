@@ -231,6 +231,7 @@ def recover(records, pack):
     prior = history[-1] if history else None
     if prior and prior['work'] == str(work):
         validate_files(prior)
+        records.seal(prior)
         (records.root / 'pending.json').unlink()
         return prior
     markers = list((work / PACK / 'dist').glob('*/package-ready.json'))

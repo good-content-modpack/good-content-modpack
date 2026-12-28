@@ -73,7 +73,11 @@ The PT local state is `~/.local/state/good-content/pt/`. Preserve the entire dir
 its private receipt key, absolute paths, candidate trees and attempt history. Never commit it or
 copy the key into a distribution. There is one packaging lock. An interrupted pending request
 blocks another build. `recover` requires an intact package marker and checks the source-aware
-inventory and exact digests. If no marker exists, investigate the failed attempt and preserve the
+inventory and exact digests. Each package also has a signed digest in `consumed/` so losing even
+just the last package record cannot silently reopen a version. Only the matching pending request
+can finish an interrupted digest write. Restore a missing ledger or digest from backup; these local
+checks cannot detect rolling the entire state directory back together. Keep an independent backup.
+If no marker exists, investigate the failed attempt and preserve the
 request; do not fabricate a package or a passing result. Each verification attempt creates new
 fixtures under `~/.tmp/`. Removing evidence there invalidates reuse. A development snapshot, a
 shadow run and an ordinary `package-ready.json` confer **no** PT publication rights.

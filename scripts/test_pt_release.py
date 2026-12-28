@@ -6,7 +6,7 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 from pt_archive import normalize
-from pt_candidate import closure, versions, validate_files
+from pt_candidate import closure, versions, validate_files, recover
 from pt_checks import inputs_for, RUNTIME, results, suites
 from pt_inputs import key, preflight
 from pt_incidents import blockers, incident
@@ -91,6 +91,34 @@ class Qualification(unittest.TestCase):
             list(self.records.history())
         file.unlink()
         with self.assertRaises(ValueError):
+            list(self.records.history())
+
+    def test_lost_latest_package_or_consumption_record_never_reopens_serial(self):
+        first = {'serial': 1, 'previous': None}
+        self.records.put('packages/00000001.json', first)
+        self.records.put('packages/00000002.json', {'serial': 2, 'previous': key(first)})
+        for directory in ('packages', 'consumed'):
+            path = self.root / directory / '00000002.json'
+            saved = path.rename(self.root / 'quarantine')
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                list(self.records.history())
+            saved.rename(path)
+        (self.root / 'packages').rename(self.root / 'packages-offline')
+        with self.assertRaisesRegex(ValueError, 'missing consumed package'):
+            list(self.records.history())
+
+    def test_crash_before_consumption_record_requires_matching_pending_and_recovery(self):
+        item = {'serial': 1, 'previous': None, 'work': str(self.root), 'proofs': {}}
+        self.records.put('pending.json', {'work': item['work']})
+        with patch.object(self.records, 'seal', side_effect=OSError('interrupted')):
+            with self.assertRaisesRegex(OSError, 'interrupted'):
+                self.records.put('packages/00000001.json', item)
+        self.assertEqual(recover(self.records, self.root), item)
+        self.assertEqual(self.records.get('consumed/00000001.json'), key(item))
+        self.assertFalse((self.root / 'pending.json').exists())
+        (self.root / 'consumed/00000001.json').unlink()
+        self.records.put('pending.json', {'work': 'different build'})
+        with self.assertRaisesRegex(ValueError, 'missing consumption record'):
             list(self.records.history())
 
     def test_unknown_dependencies_and_transitive_provider(self):

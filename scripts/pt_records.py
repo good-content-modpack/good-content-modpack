@@ -46,6 +46,16 @@ class Records:
 
     def put(self, relative, value):
         store(self.root / relative, {'data': value, 'mac': self.sign(relative, value)})
+        if Path(relative).parent == Path('packages'):
+            self.seal(value)
+
+    def seal(self, item):
+        # A chain alone cannot distinguish loss of its tail from a shorter history.
+        name = f"consumed/{item['serial']:08}.json"
+        if not (self.root / name).exists():
+            self.put(name, key(item))
+        elif self.get(name) != key(item):
+            raise ValueError('packaged serial conflicts with consumption record')
 
     def get(self, relative):
         doc = json.loads((self.root / relative).read_text())
@@ -55,11 +65,21 @@ class Records:
 
     def history(self):
         prior = None
-        for i, file in enumerate(sorted((self.root / 'packages').glob('*.json')), 1):
+        files = sorted((self.root / 'packages').glob('*.json'))
+        seals = {p.name for p in (self.root / 'consumed').glob('*.json')}
+        if seals.difference(p.name for p in files):
+            raise ValueError('missing consumed package; restore the ledger from backup')
+        for i, file in enumerate(files, 1):
             item = self.get(file.relative_to(self.root))
-            if item['serial'] != i or item['previous'] != prior:
+            if file.name != f'{i:08}.json' or item['serial'] != i or item['previous'] != prior:
                 raise ValueError('incomplete package ledger; restore missing records')
             prior = key(item)
+            if file.name in seals:
+                if self.get(Path('consumed') / file.name) != prior:
+                    raise ValueError('packaged serial conflicts with consumption record')
+            elif not (i == len(files) and (self.root / 'pending.json').is_file()
+                      and self.get('pending.json')['work'] == item['work']):
+                raise ValueError('missing consumption record; restore the ledger from backup')
             yield item
 
     def receipt(self, name, fingerprint):
