@@ -42,7 +42,8 @@ if (("--client" in options) != ("--server" in options)) usage()
 if (tier !in setOf("smoke", "tele-soak") && "--diagnose-from" in options) usage()
 if (options.values.any { it.isBlank() }) usage()
 // Standing full-pack EULA/world approval is recorded in AGENTS.md; no per-run grant is needed.
-val command = mutableListOf(root.resolve("gradlew").absolutePath, "--no-daemon", "--max-workers=2", "packSession",
+val command = mutableListOf(root.resolve("gradlew").absolutePath, "--no-daemon", "--max-workers=2",
+    "-Pkotlin.compiler.execution.strategy=in-process", "packSession",
     "-PsessionTier=$tier", "-PsessionMinutes=0")
 options["--client"]?.let { command += "-PsessionClient=${java.io.File(it).canonicalPath}" }
 options["--server"]?.let { command += "-PsessionServer=${java.io.File(it).canonicalPath}" }

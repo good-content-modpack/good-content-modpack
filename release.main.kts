@@ -123,7 +123,9 @@ check(evidence.parentFile.mkdirs() || evidence.parentFile.isDirectory) { "cannot
 check(evidence.mkdir()) { "release evidence already exists or cannot be created: $evidence" }
 evidence.resolve("release-request.txt").writeText(
     "run_id=$runId\njobs=$jobs\nruntime_tiers=$runtimeTiers\nuse_bundled_mods=$useBundledMods\nfresh_source_plan=${freshSourcePlan ?: ""}\nstarted_at=${Instant.now()}\n")
-val command = mutableListOf(root.resolve("gradlew").absolutePath, "--no-daemon", "prepareFreshDist",
+// Keep the pack compiler inside the process tree owned by the release lock.
+val command = mutableListOf(root.resolve("gradlew").absolutePath, "--no-daemon",
+    "-Pkotlin.compiler.execution.strategy=in-process", "prepareFreshDist",
     "-PreleaseJobs=$jobs", "-PreleaseSoakMinutes=0", "-PreleaseRuntimeTiers=$runtimeTiers", "-PreleaseUseBundledMods=$useBundledMods")
 freshSourcePlan?.let { command += "-PreleaseFreshSourcePlan=$it" }
 val status = ProcessBuilder(command)
