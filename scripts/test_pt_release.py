@@ -1,0 +1,201 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
+
+from pt_archive import normalize
+from pt_candidate import closure, versions, validate_files
+from pt_checks import inputs_for, RUNTIME, results, suites
+from pt_inputs import key, preflight
+from pt_plan import PACK
+from pt_publish import gate, scan, send
+from pt_records import Records
+from pt_impact import jar_domains, runtime_inputs
+from pt_release import execute_all
+from pt_snapshot import jar_hash
+
+
+class Qualification(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.records = Records(self.root)
+        self.graph = {'a': {'modId': 'one'}, 'b': {'modId': 'two', 'dependsOn': ['a']},
+                      'c': {'modId': 'three', 'dependsOn': ['b']}, 'd': {'modId': 'four'}}
+        self.policy = {'mode': 'validated', 'reviewed': {}, 'publication': False}
+        self.names = list(RUNTIME)
+        self.inputs = {n: {'suite': n, 'revision': 1} for n in self.names}
+        self.runs = []
+        self.failures = set()
+
+    def run_suite(self, name, log):
+        self.runs.append(name)
+        log.write_text('result')
+        if name in self.failures:
+            raise ValueError('failed')
+        return []
+
+    def attempt(self, attempt, force=False):
+        self.runs.clear()
+        return execute_all(self.records, self.names, self.inputs, self.run_suite, self.policy, force, str(attempt))
+
+    def test_continue_and_resume_on_verified_passes_only(self):
+        self.failures = {'smoke', 'overworld-tele-soak'}
+        first = self.attempt(1)
+        self.assertEqual(self.runs, self.names)
+        self.assertEqual(first['tele-soak']['status'], 'passed')
+        self.failures.clear()
+        second = self.attempt(2)
+        self.assertEqual(self.runs, ['smoke', 'overworld-tele-soak'])
+        self.assertEqual(second['industrial-heat']['attempt'], '1')
+        self.assertEqual(second['industrial-heat']['status'], 'inherited')
+        self.inputs['industrial-heat']['revision'] = 2
+        self.attempt(3)
+        self.assertEqual(self.runs, ['industrial-heat'])
+        self.attempt(4, True)
+        self.assertEqual(self.runs, self.names)
+
+    def test_interruption_changed_proof_and_failure_supersede_old_green(self):
+        self.attempt(1)
+        self.records.put('attempts/2/smoke/start.json', {})
+        (self.root / 'attempts/1/industrial-heat/execution.log').write_text('edited')
+        self.failures = {'smoke'}
+        self.attempt(3)
+        self.assertEqual(self.runs, ['smoke', 'industrial-heat'])
+        self.attempt(4)
+        self.assertEqual(self.runs, ['smoke'])
+
+    def test_shadow_never_skips(self):
+        self.policy['mode'] = 'shadow'
+        self.attempt(1)
+        self.failures = {'tele-soak'}
+        second = self.attempt(2)
+        self.assertEqual(self.runs, self.names)
+        self.assertEqual(second['tele-soak']['shadow_disagreement'], '1')
+
+    def test_immutable_signed_chain(self):
+        first = {'serial': 1, 'previous': None}
+        self.records.put('packages/00000001.json', first)
+        with self.assertRaises(FileExistsError):
+            self.records.put('packages/00000001.json', first)
+        self.records.put('packages/00000002.json', {'serial': 2, 'previous': key(first)})
+        self.assertEqual(len(list(self.records.history())), 2)
+        file = self.root / 'packages/00000001.json'
+        file.write_text(file.read_text().replace('null', '1'))
+        with self.assertRaises(ValueError):
+            list(self.records.history())
+        file.unlink()
+        with self.assertRaises(ValueError):
+            list(self.records.history())
+
+    def test_unknown_dependencies_and_transitive_provider(self):
+        self.assertEqual(closure(self.graph, ['a']), {'a', 'b', 'c'})
+        self.assertEqual(suites(self.graph)[-2:], ['overworld-tele-soak', 'tele-soak'])
+        commits = dict.fromkeys([PACK, *self.graph], 'sha')
+        def deps():
+            return inputs_for('repo-three', self.graph, commits, commits, {}, 'java', self.policy)['dependencies']
+        self.assertEqual(set(deps()), set(self.graph))
+        self.policy['reviewed']['repo-three'] = []
+        self.assertEqual(set(deps()), {'a', 'b', 'c'})
+        self.policy['reviewed']['repo-three'] = ['unknown']
+        with self.assertRaises(KeyError):
+            deps()
+
+    @patch('pt_candidate.manifest')
+    def test_version_closure_independent_pack_and_retry(self, manifest):
+        manifest.return_value = self.graph
+        names = [PACK, *self.graph]
+        prior = {'components': {n: {'version': '0.0.0'} for n in names}}
+        report = {'iteration': 0, 'blockers': {}, 'components': {n: {'proposed': '0.0.0', 'changes': []} for n in names}}
+        self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.0'))
+        report['components']['a']['proposed'] = '0.1.0'
+        self.assertEqual(versions(None, report, prior), {PACK: '0.0.1', 'a': '0.1.0', 'b': '0.0.1', 'c': '0.0.1', 'd': '0.0.0'})
+        report['blockers'] = {'a': 'dirty'}
+        with self.assertRaises(ValueError):
+            versions(None, report, prior)
+
+    def test_missing_dependencies_aggregated(self):
+        pack = Path(__file__).resolve().parents[1]
+        with self.assertRaises(ValueError) as error:
+            preflight(pack, self.root)
+        for term in ('libraries', 'maven', 'installer', 'diet_bootstrap', 'hazards', 'celestial'):
+            self.assertIn(term, str(error.exception))
+
+    def test_archives_reproducible_and_payload_bound(self):
+        hashes = []
+        for index in range(3):
+            path = self.root / f'{index}.zip'
+            with ZipFile(path, 'w') as jar:
+                for name in (['b', 'a'] if index == 0 else ['a', 'b']):
+                    info = ZipInfo(name, (2001 + index, 1, 1, 0, 0, 0))
+                    info.external_attr = 0o100755 << 16
+                    jar.writestr(info, name if index < 2 else 'changed')
+            normalize(path)
+            hashes.append(jar_hash(path))
+            with ZipFile(path) as jar:
+                self.assertEqual(jar.getinfo('a').external_attr >> 16, 0o100755)
+        self.assertEqual(hashes[0], hashes[1])
+        self.assertNotEqual(hashes[1], hashes[2])
+        with self.assertRaises(ValueError):
+            validate_files({'proofs': {str(path): hashes[0]}})
+
+    def test_language_projection_only_ignores_valid_translations(self):
+        def project(language, code):
+            file = self.root / 'example.jar'
+            with ZipFile(file, 'w') as jar:
+                jar.writestr('assets/example/lang/en_us.json', language)
+                jar.writestr('example.class', code)
+            return jar_domains(file)
+        expected = project('{"tooltip":"one"}', 'a')
+        self.assertEqual(expected, project('{"tooltip":"two"}', 'a'))
+        self.assertNotEqual(expected, project('bad', 'a'))
+        self.assertNotEqual(expected, project('{}', 'b'))
+        harness = {'common': 'shared', 'industrial-heat': 'old'}
+        def fingerprint(name, pair):
+            return runtime_inputs(name, {'dependencies': {}, 'distribution': pair}, {}, harness,
+                                  expected, {'reviewed_language_only': True})
+        self.assertNotEqual(fingerprint('smoke', 'a'), fingerprint('smoke', 'b'))
+        self.assertEqual(fingerprint('tele-soak', 'a'), fingerprint('tele-soak', 'b'))
+        heat, emi = fingerprint('industrial-heat', 'a'), fingerprint('emi-pages', 'a')
+        harness['industrial-heat'] = 'changed'
+        self.assertNotEqual(heat, fingerprint('industrial-heat', 'a'))
+        self.assertEqual(emi, fingerprint('emi-pages', 'a'))
+
+    def test_no_false_native_pass(self):
+        log = self.root / 'run.log'
+        for text in ('', 'All 0 required tests passed', 'All 2 required tests passed\nFailed to start the minecraft server'):
+            log.write_text(f'> Task :verifyFull\n{text}\nBUILD SUCCESSFUL')
+            with self.assertRaises(ValueError):
+                results(self.root, log, True, ['verifyFull'])
+
+    def test_no_publication_on_shadow_or_unreviewed_content(self):
+        with self.assertRaises(ValueError):
+            gate(self.records, {}, {}, self.policy)
+        for name, payload in [('overrides/saves/f.dat', b'x'), ('../unexpected', b'x'),
+                              ('config/x', b'ghp_' + b'X' * 40)]:
+            with ZipFile(self.root / 'fixture.jar', 'w') as archive:
+                archive.writestr(name, payload)
+            with self.assertRaises(ValueError):
+                scan(self.root / 'fixture.jar')
+
+    @patch('pt_publish.gh')
+    def test_draft_retries_verify_without_overwrite(self, gh):
+        notes = self.root / 'notes'
+        notes.write_text('notes')
+        sha = jar_hash(notes)
+        draft = {'name': 'version', 'isDraft': True, 'isPrerelease': True, 'body': 'notes',
+                 'assets': [{'name': 'notes', 'digest': 'sha256:' + sha}]}
+        gh.side_effect = ['1', json.dumps(draft), json.dumps(draft), '', json.dumps(dict(draft, isDraft=False)), 'head']
+        send('test/repo', 'head', 'pt-0.0.0', 'version', notes, [notes])
+        self.assertFalse(any('upload' in call.args for call in gh.call_args_list))
+        notes.write_text('unexpected')
+        gh.side_effect = ['1', json.dumps(dict(draft, body='unexpected'))]
+        with self.assertRaises(ValueError):
+            send('test/repo', 'head', 'pt-0.0.0', 'version', notes, [notes])
+
+
+if __name__ == '__main__':
+    unittest.main()

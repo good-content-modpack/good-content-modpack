@@ -1,0 +1,29 @@
+// Applied only via -I to frozen mod builds. No global Gradle init script.
+def local = System.getenv('GC_PT_MAVEN')
+if (!local || !new File(local).isDirectory()) throw new GradleException('Missing pinned PT Maven inputs')
+gradle.beforeProject { p ->
+    if (p.rootProject.name == 'underwater-city-dimension') return
+    p.repositories.maven {
+        name = 'gcExactPins'
+        url = new File(local).toURI()
+        metadataSources { artifact() }
+        content { includeGroup('curse.maven'); includeModule('com.ferreusveritas.dynamictrees','DynamicTrees-1.20.1') }
+    }
+    p.repositories.mavenCentral { content { excludeGroup('curse.maven'); excludeGroup('maven.modrinth') } }
+    p.repositories.maven { url = 'https://libraries.minecraft.net'; content { includeGroup('com.mojang') } }
+    p.repositories.maven { url = 'https://maven.minecraftforge.net'; content { includeGroupByRegex('net[.]minecraftforge.*'); includeGroup('cpw.mods'); includeGroup('org.spongepowered'); includeGroup('net.jodah') } }
+    p.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).all { repo ->
+        if (repo.name != 'gcExactPins' && repo.url?.scheme == 'https') {
+            repo.content {
+                excludeModule('com.ferreusveritas.dynamictrees', 'DynamicTrees-1.20.1')
+                excludeVersionByRegex('.*','.*','.*_mapped_(official|parchment)_.*')
+                excludeModule('net.minecraft', 'client'); excludeModule('net.minecraft', 'server')
+                if (repo.url.host in ['maven.ithundxr.dev','harleyoconnor.com']) includeGroup('com.tterrag.registrate')
+                if (repo.url.host in ['cursemaven.com','www.cursemaven.com']) includeGroup('curse.maven')
+                if (repo.url.host == 'maven.parchmentmc.org') includeGroup('org.parchmentmc.data')
+                if (repo.url.host == 'maven.createmod.net') { includeGroup('com.simibubi.create'); includeGroup('dev.engine-room.flywheel'); includeGroup('net.createmod.ponder') }
+                if (repo.url.host == 'maven.tterrag.com') includeGroup('com.tterrag.registrate')
+            }
+        }
+    }
+}

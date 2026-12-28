@@ -1,0 +1,199 @@
+"""One frozen verification workspace per attempt. Never copy worlds or resume a running test."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+from xml.etree import ElementTree
+
+from pt_candidate import manifest
+from pt_inputs import environment, key, tree
+from pt_plan import PACK
+from pt_snapshot import jar_hash
+
+RUNTIME = ('smoke', 'dimension-fonts', 'emi-pages', 'industrial-heat', 'overworld-tele-soak', 'tele-soak')
+CITY = {'city-bootstrap': ('bootstrap', 'authored_modded'), 'city-vanilla': ('structure', 'vanilla_core'),
+        'city-authored': ('structure', 'authored_modded'), 'city-collision': ('collision', 'authored_modded'),
+        'city-restart': ('restart', 'authored_modded')}
+PROVIDERS = ('spices_and_seasoning', 'water_collection', 'nutrition_and_metabolism')
+
+
+def suites(graph):
+    return ['pack-unit', 'recipes'] + ['repo-' + m['modId'] for m in graph.values()] + list(CITY) + list(RUNTIME)
+
+
+def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
+    # All unresolved dependencies expand to the entire cohort. A reviewed mapping
+    # can narrow repository suites, never runtime distribution identity by default.
+    by_id = {m['modId']: n for n, m in graph.items()}
+    dependencies = set(graph)
+    if name.startswith('repo-') and name in policy['reviewed']:
+        dependencies = {by_id[name[5:]], *(by_id[n] for n in policy['reviewed'][name])}
+        pending = list(dependencies)
+        while pending:
+            for provider in graph[pending.pop()].get('dependsOn', []):
+                if provider not in dependencies:
+                    dependencies.add(provider)
+                    pending.append(provider)
+    inputs = {'suite': name, 'policy': key(policy), 'environment': environment_key,
+              'harness': commits[PACK], 'dependencies': {n: [commits[n], hashes[n]] for n in sorted(dependencies)}}
+    if name in RUNTIME:
+        inputs['distribution'] = [pair['client_sha256'], pair['server_sha256']]
+    return inputs
+
+
+def run(command, cwd, env, log):
+    with log.open('xb') as stream:
+        rc = subprocess.run(command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT).returncode
+    if rc < 0 or rc in (130, 143):
+        raise KeyboardInterrupt
+    if rc:
+        raise ValueError(f'command failed ({rc}): {log}')
+
+
+def gradle(env, offline):
+    return ['flock', '--wait', '1800', str(Path.home() / '.tmp/better-content-gradle.lock'), './gradlew',
+            '--no-daemon', '--max-workers=2', '--continue', '--no-build-cache', '--rerun-tasks',
+            *(['--offline'] if offline else []), '-I', env['GC_PT_GRADLE_INIT']]
+
+
+def results(repo, log, native, expected):
+    text = log.read_text(errors='replace')
+    if 'BUILD SUCCESSFUL' not in text or 'Failed to start the minecraft server' in text:
+        raise ValueError('missing completed build or server failed to start')
+    for task in expected:
+        if not re.search(rf'^> Task :{re.escape(task)}\s*$', text, re.M):
+            raise ValueError(f'no executed {task} task in fresh log')
+    if native:
+        counts = re.findall(r'All (\d+) required tests passed', text)
+        if not counts or min(map(int, counts)) < 1 or re.search(r'\d+ required tests failed', text):
+            raise ValueError('missing or failed nonzero required native test summary')
+    xml = list((repo / 'build/test-results').glob('*/TEST-*.xml'))
+    try:
+        cases = [case for path in xml for case in ElementTree.parse(path).iter('testcase')]
+    except ElementTree.ParseError as error:
+        raise ValueError('invalid JUnit evidence') from error
+    if any(case.find('failure') is not None or case.find('error') is not None for case in cases):
+        raise ValueError('JUnit failure in retained test evidence')
+    if (repo / 'src/test').is_dir() and not any(case.find('skipped') is None for case in cases):
+        raise ValueError('test sources present without executed JUnit evidence')
+    return xml
+
+
+class Checks:
+    def __init__(self, work, item, offline):
+        self.work, self.item, self.offline = work, item, offline
+        self.pack = work / PACK
+        self.graph = manifest(self.pack)
+        self.by_id = {m['modId']: work / 'mod_source' / n for n, m in self.graph.items()}
+        self.env = environment(work)
+        self.stage = work / 'providers'
+        self.stage.mkdir()
+        for n, row in self.graph.items():
+            component = item['components'][n]
+            file = self.stage / row['artifact']
+            shutil.copy2(component['artifact'], file)
+            if jar_hash(file) != component['sha256']:
+                raise ValueError(f'provider drift: {n}')
+            shutil.copy2(file, self.pack / 'mods' / file.name)
+        self.env.update(BC_CUSTOM_MOD_JAR_DIR=str(self.stage), BC_CANONICAL_PACK_ROOT=str(self.pack))
+        self.provider_key = tree(self.stage)
+        for mod_id in PROVIDERS:
+            repo = self.by_id[mod_id]
+            target = repo / 'build/classes/java/main'
+            source = Path(item['work']) / 'mod_source' / repo.name / 'build/classes/java/main'
+            if tree(source) != item['typed'][repo.name]:
+                raise ValueError(f'typed provider changed: {mod_id}')
+            dest = work / 'typed' / mod_id
+            shutil.copytree(source, dest)
+            if not target.exists():
+                shutil.copytree(dest, target)
+
+    def repository(self, mid, log):
+        repo = self.by_id[mid]
+        env = self.env.copy()
+        args = gradle(env, self.offline)
+        providers = self.work / 'typed'
+        props = {}
+        if mid in ('water_collection', 'auto_fading_survival_hud'):
+            props['physiologyCompileClasses'] = providers / 'nutrition_and_metabolism'
+        if mid in ('spices_and_seasoning', 'water_collection'):
+            props['kaleidoscopeJar'] = self.work / '.cache/bc/packwiz-downloads/mods/kaleidoscopecookery-1.7.0-forge-mc1.20.1.jar'
+        if mid in ('water_collection', 'heat_pipes', 'nutrition_and_metabolism'):
+            props['typedSpiceCompileClasses'] = providers / 'spices_and_seasoning'
+        if mid in ('heat_pipes', 'nutrition_and_metabolism'):
+            props['typedWaterCompileClasses'] = providers / 'water_collection'
+        if mid in ('water_collection', 'nutrition_and_metabolism'):
+            props['gameplayNoticesRuntimeJar'] = self.stage / 'hud-notification-library-1.0.1.jar'
+        if mid == 'nutrition_and_metabolism':
+            props['spicyFarmersProviderJar'] = self.stage / self.graph[self.by_id['spices_and_seasoning'].name]['artifact']
+        if mid == 'lineage':
+            fixtures = self.work / 'world-axiom-compile-only'
+            fixtures.mkdir()
+            for pid in ('timed_expeditions', 'ore_deposits', 'seed_nurseries', 'spirit_shard_trading'):
+                shutil.copy2(self.stage / self.graph[self.by_id[pid].name]['artifact'], fixtures)
+            for file in (self.work / 'inputs/fixtures').glob('*.jar'):
+                shutil.copy2(file, fixtures)
+            shutil.copy2(self.work / '.cache/bc/packwiz-downloads/mods/lodestone-1.20.1-1.6.4.1.jar', fixtures)
+            env['BC_WORLD_AXIOM_COMPILE_JAR_DIR'] = str(fixtures)
+        if mid == 'visible_foraging':
+            (repo / 'run-gametest').mkdir(exist_ok=True)
+            (repo / 'run-gametest/eula.txt').write_text('eula=true\n')
+        if mid == 'timed_expeditions':
+            props['dimensionDrinkGameTestSelection'] = 'all'
+        if mid == 'spices_and_seasoning':
+            props['acceptFixtureEula'] = 'true'
+        if mid == 'underwater_city':
+            env['ABYSSAL_WORK_ROOT'] = str(self.work / 'city-unit')
+        if mid == 'powered_chunk_loaders' and os.getenv('GC_PT_POWERGRID'):
+            env['LD_LIBRARY_PATH'] = os.environ['GC_PT_POWERGRID']
+        definition = next(repo.glob('build.gradle*')).read_text()
+        expected = [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
+        native = mid not in ('auto_fading_survival_hud', 'underwater_city') and any(
+            word in definition for word in ('runGameTestServer', 'headlessGameTest'))
+        if native and 'verifyFull' not in expected:
+            expected.append('headlessGameTest' if 'headlessGameTest' in definition else 'runGameTestServer')
+        run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys(['test', 'check', *expected])), repo, env, log)
+        return results(repo, log, native, expected)
+
+    def execute(self, name, log):
+        env = self.env.copy()
+        if tree(self.stage) != self.provider_key:
+            raise ValueError('provider directory changed')
+        if name.startswith('repo-'):
+            return self.repository(name[5:], log)
+        if name == 'pack-unit':
+            args = gradle(env, self.offline)[:-2]
+            run(args + ['test'], self.pack, env, log)
+            return results(self.pack, log, False, ['test'])
+        if name == 'recipes':
+            run(['node', 'scripts/test_tacz_machine_recipes.js'], self.pack, env, log)
+            return []
+        if name in CITY:
+            scenario, palette = CITY[name]
+            root = self.work / name
+            env.update(ABYSSAL_WORK_ROOT=str(root), ABYSSAL_ACCEPT_EULA='true', ABYSSAL_SHARED_GRADLE_CACHE='true')
+            run(['python3', 'scripts/run_metropolis_native.py', '--scenario', scenario, '--seed', '7182',
+                 '--palette-profile', palette], self.by_id['underwater_city'], env, log)
+            proof = root / 'metropolis-native-result.json'
+            if json.loads(proof.read_text())['result']['scenario'] != scenario:
+                raise ValueError('wrong metropolis scenario')
+            return [proof]
+        if name not in RUNTIME:
+            raise ValueError('unknown runtime suite')
+        pair = self.item['pair']
+        run_id = f'pt-{time.time_ns()}'
+        env.update(BC_TEST_RUN_ID=run_id, GC_PT_VALIDATE='1')
+        run(['./test.main.kts', name, '--client', pair['client'], '--server', pair['server']], self.pack, env, log)
+        folder = self.pack / 'generated/test-evidence' / run_id / name
+        result = json.loads((folder / 'run.json').read_text())
+        if (result['schema'], result['tier'], result['run_id'], result['status'], result['candidates']) != (
+                'bc.session_run.v2', name, run_id, 'passed', pair):
+            raise ValueError('invalid runtime receipt')
+        if result.get('diagnostic') or result.get('acceptance_eligible') is not True:
+            raise ValueError('diagnostic or ineligible result')
+        if list((folder / 'tick-stalls').glob('*.error')):
+            raise ValueError('tick observer failed')
+        return [folder / f for f in ('run.json', 'events.jsonl', 'client.log', 'server.log')]

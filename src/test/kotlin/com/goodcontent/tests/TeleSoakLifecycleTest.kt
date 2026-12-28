@@ -163,6 +163,18 @@ class TeleSoakLifecycleTest {
         assertEquals(1, driver.events.count { it.first == "overworld_tele_soak_complete" })
     }
 
+    @Test fun boundedDiagnosticVisitsOnlyTheRecordedHopAndOneFreshRelocation() {
+        val clock = Clock(); val driver = Driver(clock)
+        val roster = driver.dimensions.sortedDescending()
+        val replay = DiagnosticReplay("failure", java.nio.file.Path.of("run.json"), emptyMap(),
+            roster, HopCursor(roster[1], 0), 0, 0, singleHop = true)
+        runTeleSoak(driver, clock, replay)
+        assertEquals(2, driver.teleports)
+        assertEquals(1, driver.events.count { it.first == "diagnostic_hop_complete" })
+        assertEquals(0, driver.events.count { it.first == "tele_soak_complete" || it.first == "dwell_completed" })
+        assertEquals(1, driver.events.count { it.first == "relocation_tps_stable" })
+    }
+
     @Test fun diagnosticReplaySkipsPriorWorkButNeverEmitsAcceptanceCompletion() {
         val clock = Clock(); val driver = Driver(clock)
         val roster = driver.dimensions.sortedDescending()

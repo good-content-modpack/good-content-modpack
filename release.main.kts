@@ -5,7 +5,13 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.system.exitProcess
 
-val root = __FILE__.canonicalFile.parentFile
+// Cached Kotlin scripts can retain __FILE__ from a byte-identical development checkout.
+val root = System.getenv("GC_PT_RELEASE_ROOT")?.let { java.io.File(it).canonicalFile }
+    ?: __FILE__.canonicalFile.parentFile
+if (args.firstOrNull() in setOf("build", "test", "release", "resume", "recover")) {
+    exitProcess(ProcessBuilder(listOf("python3", "-B", root.resolve("scripts/pt_release.py").path) + args)
+        .directory(root).inheritIO().start().waitFor())
+}
 if (args.firstOrNull() == "plan") {
     exitProcess(ProcessBuilder(listOf("python3", "-B", root.resolve("scripts/pt_plan.py").path) + args.drop(1))
         .directory(root).inheritIO().start().waitFor())
@@ -76,7 +82,7 @@ if ((freshSourcePlan != null && useBundledMods) ||
 
 if (System.getenv("BC_PACK_TEST_LOCK_TOKEN").isNullOrBlank()) {
     val command = listOf(root.resolve("pack-test-lock.main.kts").absolutePath,
-        "run", "release", "smoke", "--", __FILE__.absolutePath) + args
+        "run", "release", "smoke", "--", root.resolve("release.main.kts").absolutePath) + args
     exitProcess(ProcessBuilder(command).directory(root).inheritIO().start().waitFor())
 }
 

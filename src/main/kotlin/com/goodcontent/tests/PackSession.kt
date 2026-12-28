@@ -25,9 +25,18 @@ fun main(args: Array<String>) {
     require(args[5].isBlank() || tier in setOf(SessionTier.SMOKE, SessionTier.TELE_SOAK)) {
         "$tier must start from the beginning; diagnostic replay is unsupported"
     }
-    val replay = args[5].takeIf(String::isNotBlank)?.let { loadDiagnosticReplay(root, tier, Path.of(it)) }
+    val singleHop = System.getenv("GC_PT_REPRO_HOP") == "1"
+    require(!singleHop || (tier == SessionTier.TELE_SOAK && args[5].isNotBlank())) {
+        "Single-hop diagnostics require a failed Tele Soak receipt"
+    }
+    val replay = args[5].takeIf(String::isNotBlank)?.let {
+        loadDiagnosticReplay(root, tier, Path.of(it)).copy(singleHop = singleHop).also { source ->
+            require(!singleHop || source.failedHop != null) { "No recorded hop to reproduce" }
+        }
+    }
     val runId = System.getenv("BC_TEST_RUN_ID")?.takeIf(String::isNotBlank)
         ?: DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now()) + "-" + ProcessHandle.current().pid()
+    val started = Instant.now()
     val evidence = SessionEvidence(root, runId, tier.selector, pair, diagnostic = replay != null)
     replay?.let { evidence.event("diagnostic_replay_source", mapOf("source_run_id" to it.sourceRunId,
         "source_evidence" to it.sourceEvidence.toString(), "source_candidate_hashes" to it.sourceCandidates,
@@ -59,6 +68,15 @@ fun main(args: Array<String>) {
         evidence.finish(failure)
     }
     failure?.let { throw it }
+    if (System.getenv("GC_PT_VALIDATE") == "1") {
+        require(replay == null) { "Diagnostic replay cannot qualify a PT candidate" }
+        val receipt = evidence.directory.resolve("run.json")
+        when (tier.selector) {
+            "smoke" -> com.goodcontent.tests.release.validateSmokeEvidence(receipt, runId, pair, started)
+            "tele-soak" -> com.goodcontent.tests.release.validateTeleSoakReceipt(receipt, runId, pair, started)
+            "overworld-tele-soak" -> com.goodcontent.tests.release.validateOverworldTeleSoakReceipt(receipt, runId, pair, started)
+        }
+    }
 }
 
 internal fun stopAndSaveServer(server: ManagedProcess, log: Path, timeout: Duration = Duration.ofMinutes(3)) {

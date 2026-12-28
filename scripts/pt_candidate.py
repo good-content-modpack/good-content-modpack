@@ -1,0 +1,200 @@
+"""Resolve the next immutable PT candidate and bind it to the existing package gate."""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tomllib
+import zipfile
+
+from pt_inputs import key, materialize, tree
+from pt_plan import git, PACK, proposal
+from pt_records import store
+from pt_snapshot import freeze, jar_hash
+
+UPSTREAM = {
+    'staaaaaaaaaaaack-fork-dynamic-item-load-management': 'frank89722/Staaaaaaaaaaaack@04bf4f52185012f5d87e2b21d52953de6074499c',
+    'midgard-fork-overworld-biomes': 'SbeevYT/Midgard-Forge-1.20.1@c1971e6ebb3d8436d8e2b5195c96acf2744fd7e4',
+    'nuclearcraft-neohaul-fork-create-fission-reactors-and-turbines': 'nathanrreed/Nuclearcraft-Neohaul@a2b4bb75bd1ce0d5c60ad5a92508bc0d1e758009',
+}
+
+
+def manifest(pack):
+    return {m['repository']: m for m in json.loads((pack / 'gradle/active-custom-mods.json').read_text())['mods']}
+
+
+def closure(graph, changed):
+    result = set(changed)
+    while True:
+        more = {name for name, row in graph.items() if result.intersection(row.get('dependsOn', []))} - result
+        if not more:
+            return result
+        result.update(more)
+
+
+def versions(pack, report, prior):
+    if report['blockers']:
+        raise ValueError(json.dumps(report['blockers'], indent=2))
+    graph = manifest(pack)
+    components = report['components']
+    planned = {name: row['proposed'] for name, row in components.items()}
+    if not prior:
+        return planned
+    last = prior['components']
+    for name, row in components.items():
+        if planned[name] != last[name]['version'] or not row['changes']:
+            continue
+        root = pack if name == PACK else pack.parent / 'mod_source' / name
+        diff = git(root, 'diff', '--no-renames', '--name-only', '-z', last[name]['commit'], row['commit'], '--')
+        nonshipping = ('docs/', 'src/test/', 'tests/', 'test/')
+        if name == PACK:
+            nonshipping += ('src/', 'scripts/', 'test-support/', 'release.main.kts', 'test.main.kts')
+        for path in filter(None, diff.split('\0')):
+            if path.startswith(nonshipping) or path in ('.gitignore', 'LICENSE', 'LICENSE.txt') or ('/' not in path and path.endswith('.md')):
+                continue
+            raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
+    changed = closure(graph, [n for n in graph if planned[n] != last[n]['version']])
+    # Changed compile inputs are a new component revision even when its own Git HEAD stayed put.
+    for name in changed | ({PACK} if changed else set()):
+        if planned[name] == last[name]['version']:
+            planned[name] = proposal(last[name]['version'], report['iteration'], ['marginal'])
+    return planned
+
+
+def validate_files(item):
+    for path, digest in item['proofs'].items():
+        if jar_hash(Path(path)) != digest:
+            raise ValueError(f'packaged input changed: {path}')
+
+
+def packaged(pack, report, planned, prior, work, marker):
+    receipt = json.loads(marker.read_text())
+    if receipt['schema'] != 'bc.package_ready.v1' or receipt['status'] != 'packaged':
+        raise ValueError('no verified package')
+    pair = receipt['candidates']
+    artifacts = [marker]
+    for side in ('client', 'server'):
+        path = marker.parent / side / 'good-content.zip'
+        if str(path) != pair[side] or jar_hash(path) != pair[side + '_sha256']:
+            raise ValueError(f'{side}: package digest mismatch')
+        artifacts.append(path)
+    evidence = work / PACK / 'generated/test-evidence' / receipt['run_id'] / 'release'
+    for name in ('archive-members.json', 'provenance.json'):
+        file = evidence / name
+        if jar_hash(file) != receipt['proofs_sha256'][name] or str(file) != receipt['proofs'][name]['path']:
+            raise ValueError(f'invalid {name} binding')
+        artifacts.append(file)
+    provenance = json.loads((evidence / 'provenance.json').read_text())
+    graph = manifest(pack)
+    mods = {row['repository']: row for row in provenance['mods']}
+    if graph.keys() != mods.keys() or provenance['runtime_inputs'] != 'source-aware':
+        raise ValueError('incomplete source build')
+    components = {}
+    for name, row in report['components'].items():
+        component = {'version': planned[name], 'commit': row['commit'], 'origin': row['origin'],
+                     'changes': row['changes'], 'upstream': UPSTREAM.get(name)}
+        if name != PACK:
+            mod = mods[name]
+            file = evidence / 'staged-jars' / graph[name]['artifact']
+            if jar_hash(file) != mod['sha256']:
+                raise ValueError(f'{name}: staged artifact changed')
+            with zipfile.ZipFile(file) as jar:
+                fields = dict(line.split('=', 1) for line in jar.read('META-INF/better-content-source.properties').decode().splitlines())
+            if fields['pt_version'] != planned[name] or fields['repository'] != name:
+                raise ValueError(f'{name}: wrong PT stamp')
+            if mod['mode'] == 'rebuilt' and fields['commit'] != row['commit']:
+                raise ValueError(f'{name}: wrong compiled commit')
+            if prior and planned[name] == prior['components'][name]['version'] and mod['sha256'] != prior['components'][name]['sha256']:
+                raise ValueError(f'{name}: immutable version produced different bytes')
+            component.update(artifact=str(file), sha256=mod['sha256'], compiled_commit=fields['commit'])
+            artifacts.append(file)
+        components[name] = component
+    typed = {name: tree(work / 'mod_source' / name / 'build/classes/java/main') for name, m in graph.items()
+             if m['modId'] in ('spices_and_seasoning', 'water_collection', 'nutrition_and_metabolism')}
+    return {'schema': 'gc.pt.packaged.v1', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
+            'serial': prior['serial'] + 1 if prior else 1, 'previous': key(prior) if prior else None,
+            'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}
+
+
+def build(records, pack, report, cache, force=False, offline=False):
+    history = list(records.history())
+    prior = history[-1] if history else None
+    planned = versions(pack, report, prior)
+    identical = prior and prior['components'][PACK]['version'] == planned[PACK]
+    if prior:
+        validate_files(prior)
+    pending = records.root / 'pending.json'
+    if pending.exists():
+        raise ValueError(f'interrupted package; inspect and recover {pending} before another build')
+    if identical and not force:
+        return prior
+    if identical and any(c['commit'] != prior['components'][n]['commit'] for n, c in report['components'].items() if n != PACK):
+        raise ValueError('forced rebuild of an existing PT version requires its original mod revisions')
+    # Package evidence embeds absolute paths. Keep the entire sealed source/build cohort
+    # with its ledger, not under a disposable temp directory that can be reclaimed.
+    durable = records.root / 'candidates'
+    durable.mkdir(exist_ok=True)
+    work = freeze(pack, report, durable)
+    env = materialize(work, cache)
+    frozen = work / PACK
+    if prior:
+        if not force:
+            for name, digest in prior['typed'].items():
+                if planned[name] != prior['components'][name]['version']:
+                    continue
+                relative = Path('mod_source') / name / 'build/classes/java/main'
+                source = Path(prior['work']) / relative
+                if not source.is_dir() or tree(source) != digest:
+                    raise ValueError(f'cached typed output changed: {name}; force rebuild required')
+                target = work / relative
+                if target.exists():
+                    target.rename(work / 'bootstrap-before-reuse')
+                shutil.copytree(source, target)
+                if tree(target) != digest:
+                    raise ValueError(f'typed provider changed during reuse: {name}')
+            env['GC_PT_TYPED_REUSE'] = '1'
+        for name, row in manifest(frozen).items():
+            component = prior['components'][name]
+            dst = frozen / 'mods' / row['artifact']
+            shutil.copy2(component['artifact'], dst)
+            if jar_hash(dst) != component['sha256']:
+                raise ValueError('baseline artifact changed during copy')
+    store(work / 'versions.json', {k: v for k, v in planned.items() if k != PACK})
+    number = int(re.search(r'\d+$', tomllib.loads((frozen / 'pack.toml').read_text())['version'])[0])
+    if prior:
+        number = max(number, prior['build'])
+    number = prior['build'] if identical else number + 1
+    env.update(GC_PT_VERSIONS=str(work / 'versions.json'), GC_PT_VERSION=planned[PACK], GC_PT_BUILD=str(number),
+               GC_PT_OFFLINE=str(int(offline)), BC_RELEASE_FORCE_REBUILD_ALL=str(int(force or not prior)))
+    records.put('pending.json', {'work': str(work), 'planned': planned, 'build': number, 'report': report})
+    result = subprocess.run(['./release.main.kts', '--runtime-tiers', 'none'], cwd=frozen, env=env)
+    if result.returncode:
+        if not list((frozen / 'dist').glob('*/package-ready.json')):
+            pending.rename(work / 'failed-request.json')
+        raise ValueError(f'build failed; retained {work}')
+    return recover(records, pack)
+
+
+def recover(records, pack):
+    pending = records.get('pending.json')
+    work = Path(pending['work'])
+    history = list(records.history())
+    prior = history[-1] if history else None
+    if prior and prior['work'] == str(work):
+        validate_files(prior)
+        (records.root / 'pending.json').unlink()
+        return prior
+    markers = list((work / PACK / 'dist').glob('*/package-ready.json'))
+    if len(markers) != 1:
+        raise ValueError(f'expected one intact package marker, found {len(markers)} under {work}; preserve for investigation')
+    marker = markers[0]
+    item = packaged(work / PACK, pending['report'], pending['planned'], prior, work, marker)
+    item['build'] = pending['build']
+    if prior and prior['components'][PACK]['version'] == item['components'][PACK]['version']:
+        if any(item['pair'][s] != prior['pair'][s] for s in ('client_sha256', 'server_sha256')):
+            raise ValueError('forced rebuild failed reproducibility check; not a replacement')
+        item = prior
+    else:
+        records.put(f"packages/{item['serial']:08}.json", item)
+    (records.root / 'pending.json').unlink()
+    return item

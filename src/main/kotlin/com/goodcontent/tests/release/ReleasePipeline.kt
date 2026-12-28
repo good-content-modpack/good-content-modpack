@@ -138,7 +138,8 @@ fun main(args: Array<String>) {
                 forceRebuildAll && update.status == "same" -> update.copy(status = "forced-rebuild")
                 ptVersions != null && readSourceProperties(root.resolve("mods").resolve(mod.artifact), mod)
                     ?.getProperty("pt_version") != ptVersions[mod.repository] -> update.copy(status = "version-changed")
-                mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning" && update.status == "same" -> update.copy(status = "typed-provider-rebuild")
+                mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning" && update.status == "same" &&
+                    (ptVersions == null || System.getenv("GC_PT_TYPED_REUSE") != "1") -> update.copy(status = "typed-provider-rebuild")
                 else -> update
             }
         }
@@ -356,7 +357,8 @@ internal fun build(
             "unchanged ${mod.repository} has no valid bundled artifact to reuse"
         }
         Files.copy(bundled, staged, StandardCopyOption.REPLACE_EXISTING)
-        val commit = sourceUpdate.localCommit
+        // A test-only commit may be newer than the source that produced these exact bytes.
+        val commit = readSourceCommit(staged, mod) ?: error("missing source provenance for ${mod.repository}")
         return BuiltMod(mod, commit, staged, Hashes.sha256(staged), "reused")
     }
     val runtime = runtimeJarBuild(repository, evidence, mod)

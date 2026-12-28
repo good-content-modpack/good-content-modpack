@@ -14,6 +14,7 @@ internal data class DiagnosticReplay(
     val failedHop: HopCursor?,
     val requestedSeconds: Long?,
     val completedConnectedSeconds: Long,
+    val singleHop: Boolean = false,
 ) {
     // A diagnostic suffix runs only its remaining slots, never an acceptance sweep.
     fun remainingSeconds(request: SessionRequest): Long =

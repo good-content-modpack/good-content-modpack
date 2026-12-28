@@ -170,6 +170,16 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
         "circuit" to cursor.circuit, "acceptance_eligible" to false))
     val first = cursor?.let { dimensions.indexOf(it.dimension) } ?: 0
     check(first >= 0) { "missing diagnostic dwell checkpoint" }
+    if (replay?.singleHop == true) {
+        val target = requireNotNull(cursor)
+        visit(target.dimension, target.circuit)
+        visit(target.dimension, target.circuit, relocation = 1)
+        driver.ensureConnected()
+        driver.heartbeat()
+        driver.teleSoakEvent("diagnostic_hop_complete", mapOf("dimension" to target.dimension,
+            "acceptance_eligible" to false, "source_run_id" to replay.sourceRunId))
+        return
+    }
     for (index in first until dimensions.size) dwell(index - first, dimensions[index])
     val elapsed = clock.nanos() - sweepStart
     if (overworldOnly) {

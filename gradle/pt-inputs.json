@@ -1,0 +1,11 @@
+{
+  "forge": "1.20.1-47.4.29",
+  "installer": "a60f4e219abc6ae5ab5c9c0458741fbb8aba15deaf444810ff61bf3e94e907f4",
+  "libraries": "9645b01e436f9346bc29e27c7a146b6ae568e75a2923b08f6cd82cd4e677bc9d",
+  "maven": "95f9331e570a47b3cd5dee0d7b18c08831b5a6d739d4c20ce05dd2465019ef01",
+  "diet_bootstrap": "4f3491f63d5815799ba09e59065681114afda98bc0da9598919c8e53635dc934",
+  "fixtures": {
+    "better-celestial-events-0.1.0.jar": "892dddb17d920836f28cfd3d79543c10c7bea166b3a228428efaf4977c81c351",
+    "better-chemlib-hazards-0.2.0.jar": "20c360c3d93d7d3a86dc4ae0dfad98faa389ad903074d54f65247eda987170ac"
+  }
+}
