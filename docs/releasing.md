@@ -11,13 +11,14 @@ the filename inventory is not a redistribution grant. No versions, tags or relea
 cloned Packwiz index and verifies SHA-256 before and after copying. Do not use partial snapshots:
 `sources.json` is written last. This is source isolation, not a complete offline build cache,
 a qualification receipt or permission to distribute. Protect the snapshot from subsequent edits.
-The existing packaging commands do not automatically consume this preview.
+The PT commands below repeat planning and freezing for themselves. A plan preview is never an
+input to packaging. The existing flag-only package and strict qualification routes remain separate.
 
 ## Version proposals
 
-`gradle/playtest.json` sets the shared iteration by explicit user direction. Without a baseline,
-planning previews the first PT x.0.0 on every component; it does **not** infer a free version from
-missing Git tags. For comparison, `--baseline FILE` accepts the last packaged component map,
+`gradle/playtest.json` sets the shared iteration by explicit user direction. Planning uses the last
+local signed packaged record. Without a baseline, it previews the first PT x.0.0 on every component;
+it does **not** infer a free version from missing Git tags. For comparison, `--baseline FILE` accepts the last packaged component map,
 including failed candidates, not the last public release. Format (abbreviated):
 
 ```json
@@ -38,6 +39,94 @@ classified separately; review the pack-level effect of dependency updates before
 Versions are proposals until successful packaging. Development display suffixes describe the
 checkout, not Forge dependency ranges or a change to upstream identity.
 
-Run the planner tests with `python3 -B scripts/test_pt_plan.py` and the release unit checks with
+## Local workflow (shadow validation, publication disabled)
+
+```sh
+./release.main.kts plan
+./release.main.kts build                  # package or return an identical candidate
+./release.main.kts test                   # latest candidate, never publish
+./release.main.kts resume SERIAL          # latest serial only; release intent
+./release.main.kts release --force-all    # full rebuild + test; release intent
+./release.main.kts recover                # reconcile interrupted successful packaging
+```
+
+`--force-build` applies to build and release, `--force-test` to test, release and resume.
+`--offline` requests offline Gradle resolution for mod builds and repository tests. It is **not** a
+network sandbox. Do not claim offline qualification without testing all external tools and caches.
+New source inputs must be committed. Do not stash another developer's work or silently select old
+sources. The approved iteration is 0. Increment once per component on successful packaging, not
+qualification. Updates to required providers propagate conservatively through `dependsOn`. Keep
+Forge ranges intact: `pt_version` and `pt_display` in `META-INF/better-content-source.properties`
+are additional version fields. Reviewed fork source revisions are separate in provenance.
+
+The PT local state is `~/.local/state/good-content/pt/`. Preserve the entire directory, including
+its private receipt key, absolute paths, candidate trees and attempt history. Never commit it or
+copy the key into a distribution. There is one packaging lock. An interrupted pending request
+blocks another build. `recover` requires an intact package marker and checks the source-aware
+inventory and exact digests. If no marker exists, investigate the failed attempt and preserve the
+request; do not fabricate a package or a passing result. Each verification attempt creates new
+fixtures under `~/.tmp/`. Removing evidence there invalidates reuse. A development snapshot, a
+shadow run and an ordinary `package-ready.json` confer **no** PT publication rights.
+
+### Dependencies
+
+Local pinned inputs in `~/.cache/good-content/pt` are `installer` (Forge 47.4.29), `libraries/`
+(the exact verified server library subtree), `fixtures/` (two compile-only API JARs), `maven/`
+(reviewed compile artifacts, materialized files not symlinks) and `diet_bootstrap/` (the reviewed
+nonshipping typed class tree for breaking the initial compile cycle). Their hashes are pinned in
+`gradle/pt-inputs.json`. Trees use the SHA-256 of compact sorted JSON mapping relative names to
+SHA-256. Never substitute a stale bootstrap or change a pin just to clear a gate. Check Packwiz
+download hashes in `~/.cache/bc/packwiz-downloads` or `BC_PACKAGE_ARTIFACT_CACHE` independently.
+`GC_PT_POWERGRID` selects the Linux native solver directory for the Powered Chunk Loaders test
+only. The local Maven script is applied per command, not installed globally.
+
+### Evidence and safety
+
+`gradle/pt-policy.json` defaults to `shadow`: calculate reuse, execute every suite. Do not switch
+to `validated` until full qualification and controlled invalidation checks pass. A `reviewed`
+entry maps a `repo-<modId>` suite to additional provider IDs beyond its owner and transitive
+build graph. Absent entries require the complete cohort. Unknown IDs fail planning. Runtime
+receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
+`reviewed_language_only` projection is for the two soaks only and is off by default. Smoke always
+requires the exact pair. Inherited evidence retains its original attempt and paths. No stale,
+failed, missing, interrupted or modified result is a pass. Failure collection continues across
+independent suites, with both soaks last. Unresolved reproducible watchdog signatures are listed
+in the attempt summary. Resolution requires a reviewed `resolutions` entry keyed by that exact
+incident set with a `reason`, a later revision and fresh successful evidence for affected suites.
+
+The stock production watchdog is unchanged. The dedicated fixture uses a 30-second watchdog with
+an opt-in binary tick pulse. Look under the session's `tick-stalls/` for metrics and repeated JVM
+thread dumps. To investigate one prior failed dimension hop and a single fresh relocation, use
+`GC_PT_REPRO_HOP=1 ./test.main.kts tele-soak --diagnose-from FAILED_RUN_JSON --client CLIENT_ZIP --server SERVER_ZIP`
+against retained evidence in that checkout. A diagnostic can never qualify. It does not replay
+a world, pre-generate terrain, lower TPS thresholds or automate single-player.
+
+### Publication safeguards
+
+Local GitHub prereleases require a validated policy, enabled publication and intact qualification.
+The publisher refuses absent exact-asset rights records, nonpublic repositories, missing source,
+secret or world content, conflicting tags and mismatched uploads. It does not change repository
+visibility, replace published files, or grant redistribution rights. The production server ZIP
+contains third-party libraries; do not approve that ZIP merely because local testing passed.
+The publisher never uploads that server ZIP. It constructs a server kit, requires exact local
+reconstruction of the qualified ZIP, and checks the kit and client hashes against the rights
+review. The kit contains the standalone installer, a digest manifest and selected text configs,
+not Forge libraries or third-party mod binaries. It makes no network requests. Extract `install.py`
+from the verified kit and run:
+
+```sh
+python3 install.py --kit server-kit.zip --client client.zip --forge /path/to/forge-server \
+  --downloads /path/to/authorized-packwiz-downloads --output good-content-server.zip
+```
+
+The Forge root must contain the exact `libraries/` tree. Downloads are organized by Packwiz folder.
+Use Python 3.13 and the same zlib for byte reproducibility. The installer does not accept the EULA,
+launch Minecraft or overwrite an existing ZIP. A kit is not a substitute for checking the rights to
+its text and the full client. The current policy intentionally blocks publication. Exact rights
+reviews are local signed `rights/<repository>/pt-X.Y.Z.json` records binding `source_commit`,
+`source_reviewed`, `license`, `notices` and `approved_assets` (file name to SHA-256). These must
+come from the licensing review, never from a successful test. The first public release requires every mod.
+
+Run the planner tests with `python3 -B -m unittest discover -s scripts -p 'test_pt*.py'` and the release unit checks with
 `./gradlew test --tests 'com.goodcontent.tests.release.*'`. See [testing.md](testing.md) for the
 separate current runtime gates. A successful planning command never implies that those gates passed.

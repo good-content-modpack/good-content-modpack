@@ -13,6 +13,7 @@ from pt_candidate import build, manifest, recover, validate_files, versions
 from pt_checks import Checks, RUNTIME, inputs_for, suites
 from pt_inputs import key, materialize, preflight, tree
 from pt_impact import gameplay_key, harness_keys, runtime_inputs
+from pt_incidents import blockers, incident
 from pt_plan import PACK, plan
 from pt_records import Records
 from pt_snapshot import freeze, jar_hash
@@ -29,7 +30,7 @@ def environment_key(pack, offline):
                 'jvm_options': [os.getenv(k) for k in ('JAVA_TOOL_OPTIONS', 'JAVA_HOME', 'BC_JAVA', 'GRADLE_OPTS')]})
 
 
-def execute_all(records, names, fingerprints, run, policy, force, attempt):
+def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None):
     outcomes = {}
     for name in names:
         inputs = fingerprints[name]
@@ -45,13 +46,15 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt):
         base = Path('attempts') / attempt / name
         log = records.root / base / 'execution.log'
         records.put(base / 'start.json', {'inputs': inputs, 'reason': reason})
-        outcome = {'attempt': attempt, 'fingerprint': fingerprint, 'status': 'failed', 'proofs': {}}
+        outcome = {'attempt': attempt, 'serial': serial, 'fingerprint': fingerprint, 'status': 'failed', 'proofs': {}}
         try:
             proofs = run(name, log)
             outcome['proofs'] = {str(file): jar_hash(file) for file in [log, *proofs]}
             outcome['status'] = 'passed'
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
             outcome['reason'] = str(error)
+            if name in RUNTIME:
+                outcome['incident'] = incident(log)
             if receipt and not force:
                 outcome['shadow_disagreement'] = receipt['attempt']
             print(f'{name}: FAILED {error}', file=sys.stderr, flush=True)
@@ -82,12 +85,15 @@ def qualify(records, pack, report, item, cache, options, policy):
     materialize(work, cache)
     checks = Checks(work, item, options.offline)
     records.put(f'attempts/{attempt}/plan.json', {'serial': item['serial'], 'work': str(work), 'inputs': inputs})
-    outcomes = execute_all(records, names, inputs, checks.execute, policy, options.force_test, attempt)
+    outcomes = execute_all(records, names, inputs, checks.execute, policy, options.force_test, attempt, item['serial'])
     if profile != environment_key(pack, options.offline):
         raise ValueError('verification environment changed during execution')
     validate_files(item)
     failed = [n for n, result in outcomes.items() if result['status'] not in ('passed', 'inherited')]
+    reproduced = blockers(records, policy.get('resolutions', {}), outcomes, item['serial'])
+    failed.extend(reproduced)
     summary = {'schema': 'gc.pt.qualification.v1', 'attempt': attempt, 'serial': item['serial'],
+               'reproduced': reproduced,
                'identity': key(item), 'policy': key(policy), 'results': outcomes, 'failures': failed,
                'status': 'failed' if failed else 'shadow' if policy['mode'] == 'shadow' else 'qualified'}
     records.put(f'attempts/{attempt}/summary.json', summary)

@@ -4,11 +4,13 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import shutil
+import tempfile
 import zipfile
 
 from pt_candidate import manifest, validate_files
 from pt_checks import suites
 from pt_inputs import key
+from pt_installer import recipe, install
 from pt_plan import PACK, git
 from pt_records import store
 from pt_snapshot import jar_hash
@@ -103,23 +105,32 @@ def publish(records, item, summary, policy):
         head = row.get('compiled_commit', row['commit'])
         # Exact-asset approvals cannot be part of the commit whose SHA they bind.
         review = records.get(f'rights/{name}/{tag}.json')
-        if not review.get('license') or not review.get('notices') or not review.get('source_reviewed'):
+        if not review.get('license') or not review.get('notices') or review.get('source_reviewed') is not True:
             raise ValueError(f'{name}: missing rights, attribution or corresponding-source review')
+        folder = records.root / 'publication' / summary['attempt'] / name
+        folder.mkdir(parents=True)
         if name == PACK:
-            files = {side + '.zip': Path(item['pair'][side]) for side in ('client', 'server')}
+            # Never publish the complete Forge server. Verify that locally authorized
+            # external inputs plus the reviewed kit reproduce the qualified archive.
+            work = Path(item['work'])
+            client = Path(item['pair']['client'])
+            kit = folder / 'server-kit.zip'
+            recipe(client, Path(item['pair']['server']), kit)
+            with tempfile.TemporaryDirectory(dir=Path.home() / '.tmp') as temp:
+                install(kit, client, work / 'inputs', work / '.cache/bc/packwiz-downloads', Path(temp) / 'server.zip')
+            files = {'client.zip': client, 'server-kit.zip': kit}
         else:
             file = Path(row['artifact'])
             files = {file.name: file}
         hashes = {alias: jar_hash(f) for alias, f in files.items()}
         if hashes != review.get('approved_assets') or review.get('source_commit') != head:
             raise ValueError(f'{name}: unreviewed assets or source')
-        folder = records.root / 'publication' / summary['attempt'] / name
-        folder.mkdir(parents=True)
         assets = []
         for alias, file in files.items():
             scan(file)
             target = folder / alias
-            shutil.copy2(file, target)
+            if file != target:
+                shutil.copy2(file, target)
             if jar_hash(target) != hashes[alias]:
                 raise ValueError('publication copy changed')
             assets.append(target)

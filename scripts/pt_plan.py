@@ -94,7 +94,24 @@ def main():
     parser.add_argument('--freeze', action='store_true', help='isolate clean Git sources and verified bundled JARs under ~/.tmp')
     opts = parser.parse_args()
     pack = Path(__file__).resolve().parents[1]
-    report = plan(pack, json.loads(opts.baseline.read_text()) if opts.baseline else None)
+    baseline = json.loads(opts.baseline.read_text()) if opts.baseline else None
+    state = Path.home() / '.local/state/good-content/pt'
+    if baseline is None and (state / 'packages').exists():
+        from pt_records import Records
+        baseline = list(Records(state).history())[-1]
+    report = plan(pack, baseline)
+    if not report['blockers']:
+        from pt_candidate import versions
+        try:
+            planned = versions(pack, report, baseline)
+            report['versions'] = planned
+            report['updates'] = [n for n, version in planned.items()
+                                 if not baseline or version != baseline['components'][n]['version']]
+            report['same_distribution'] = not report['updates']
+        except ValueError as problem:
+            report['blockers']['classification'] = str(problem)
+    if (state / 'pending.json').exists():
+        report['blockers']['pending'] = 'Recover the pending package before building'
     if opts.freeze and not report['blockers']:
         from pt_snapshot import freeze
         try:

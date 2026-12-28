@@ -9,6 +9,8 @@ from pt_archive import normalize
 from pt_candidate import closure, versions, validate_files
 from pt_checks import inputs_for, RUNTIME, results, suites
 from pt_inputs import key, preflight
+from pt_incidents import blockers, incident
+from pt_installer import install, recipe, write
 from pt_plan import PACK
 from pt_publish import gate, scan, send
 from pt_records import Records
@@ -164,12 +166,56 @@ class Qualification(unittest.TestCase):
         self.assertNotEqual(heat, fingerprint('industrial-heat', 'a'))
         self.assertEqual(emi, fingerprint('emi-pages', 'a'))
 
+    def test_repeated_watchdog_needs_review_and_a_fresh_pass_on_a_new_revision(self):
+        passed = {'tele-soak': {'status': 'passed'}}
+        for index in (1, 2):
+            session = self.root / f'world-{index}'
+            session.mkdir()
+            log = session / 'runtime.log'
+            log.with_suffix('.session').write_text(str(session))
+            raw = session / 'server.log'
+            raw.write_text('Too many physics frames in the physics frame queue')
+            self.assertIsNone(incident(log))
+            raw.write_text('ServerHangWatchdog detected that a single server tick took 30 seconds')
+            self.records.put(f'attempts/{index}/tele-soak/result.json', {
+                'serial': 1, 'attempt': str(index), 'incident': incident(log), 'status': 'failed'})
+            unresolved = blockers(self.records, {}, passed, 1)
+            self.assertEqual(len(unresolved), index - 1)
+        review = {next(iter(unresolved)): {'reason': 'corrected chunk dependency'}}
+        self.assertTrue(blockers(self.records, review, passed, 1))
+        self.assertTrue(blockers(self.records, review, {'tele-soak': {'status': 'inherited'}}, 2))
+        self.assertFalse(blockers(self.records, review, passed, 2))
+
     def test_no_false_native_pass(self):
         log = self.root / 'run.log'
         for text in ('', 'All 0 required tests passed', 'All 2 required tests passed\nFailed to start the minecraft server'):
             log.write_text(f'> Task :verifyFull\n{text}\nBUILD SUCCESSFUL')
             with self.assertRaises(ValueError):
                 results(self.root, log, True, ['verifyFull'])
+
+    def test_server_kit_reconstructs_exact_bytes_without_external_binaries(self):
+        kit, client, server, rebuilt = [self.root / (n + '.zip') for n in ('kit', 'client', 'server', 'rebuilt')]
+        (self.root / 'libraries').mkdir()
+        forge = self.root / 'libraries/dependency.jar'
+        forge.write_bytes(b'external')
+        with ZipFile(client, 'x') as archive:
+            write(archive, 'overrides/config/mod.toml', b'shared')
+        with ZipFile(server, 'x') as archive:
+            for name, data in [('config/mod.toml', b'shared'), ('eula.txt', b'eula=false\n'),
+                               ('libraries/dependency.jar', b'external'), ('server.properties', b'port=1')]:
+                write(archive, 'good-content-server/' + name, data)
+        recipe(client, server, kit)
+        with ZipFile(kit) as bundle:
+            self.assertEqual(set(bundle.namelist()), {'manifest.json', 'install.py', 'inputs/server.properties'})
+        forge.write_bytes(b'wrong')
+        with self.assertRaises(ValueError):
+            install(kit, client, self.root, self.root, rebuilt)
+        self.assertFalse(rebuilt.exists())
+        forge.write_bytes(b'external')
+        install(kit, client, self.root, self.root, rebuilt)
+        self.assertEqual(jar_hash(server), jar_hash(rebuilt))
+        with self.assertRaises(FileExistsError):
+            install(kit, client, self.root, self.root, rebuilt)
 
     def test_no_publication_on_shadow_or_unreviewed_content(self):
         with self.assertRaises(ValueError):

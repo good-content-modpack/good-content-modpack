@@ -55,7 +55,16 @@ internal class TickStallMonitor(private val owner: Long, private val clock: Path
                     runCatching { Files.readString(proc.resolve(name)) }.getOrDefault("$name unavailable")
                 }
                 Files.writeString(dir.resolve("$seconds.metrics"), "${java.time.Instant.now()}\n$metrics")
-                if (seconds == 30) continue
+                if (seconds == 30) {
+                    // Fallback if the Minecraft watchdog itself is stalled. Re-read both fields
+                    // and act only on the original owned process, never a replacement server.
+                    val finalSample = ByteBuffer.wrap(Files.readAllBytes(clock))
+                    if (finalSample.remaining() == 16 && finalSample.long == pid && finalSample.long == tick && process.isAlive) {
+                        Files.writeString(dir.resolve("deadline.txt"), "Fixture tick $tick exceeded 30 seconds\n")
+                        process.destroy()
+                    }
+                    continue
+                }
                 if (process.isAlive) {
                     val args = if (seconds == 3) listOf("GC.heap_info") else listOf("Thread.print", "-l")
                     val diagnostic = ProcessBuilder(listOf(jcmd.toString(), pid.toString()) + args)

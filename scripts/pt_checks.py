@@ -186,8 +186,12 @@ class Checks:
         pair = self.item['pair']
         run_id = f'pt-{time.time_ns()}'
         env.update(BC_TEST_RUN_ID=run_id, GC_PT_VALIDATE='1')
-        run(['./test.main.kts', name, '--client', pair['client'], '--server', pair['server']], self.pack, env, log)
         folder = self.pack / 'generated/test-evidence' / run_id / name
+        try:
+            run(['./test.main.kts', name, '--client', pair['client'], '--server', pair['server']], self.pack, env, log)
+        finally:
+            # Retain the real raw run identity even when the JVM failed before a final receipt.
+            log.with_suffix('.session').write_text(str(folder))
         result = json.loads((folder / 'run.json').read_text())
         if (result['schema'], result['tier'], result['run_id'], result['status'], result['candidates']) != (
                 'bc.session_run.v2', name, run_id, 'passed', pair):
@@ -196,4 +200,9 @@ class Checks:
             raise ValueError('diagnostic or ineligible result')
         if list((folder / 'tick-stalls').glob('*.error')):
             raise ValueError('tick observer failed')
-        return [folder / f for f in ('run.json', 'events.jsonl', 'client.log', 'server.log')]
+        proofs = [folder / f for f in ('run.json', 'events.jsonl', 'client.log', 'server.log')]
+        if name == 'industrial-heat':
+            proofs += list(folder.rglob('heat-results.json'))
+            if len(proofs) != 5:
+                raise ValueError('missing or ambiguous Industrial Heat result')
+        return proofs
