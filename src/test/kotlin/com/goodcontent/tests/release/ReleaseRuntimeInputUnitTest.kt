@@ -79,6 +79,21 @@ class ReleaseRuntimeInputUnitTest {
         assertNotEquals(production, productionFingerprint(city))
     }
 
+    @Test fun `native lighting probes invalidate verification but not production or unrelated files`() {
+        val spices = root.resolve("farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning")
+        val fixture = Files.createDirectories(spices.resolve("src/nativeFixture/java/com/goodcontent/spicesandseasoning"))
+        val production = productionFingerprint(spices)
+        for (path in listOf("cultivation/CultivationGameTests.java", "tree/TreeEcologyNativeSupport.java")) {
+            val before = sourceVerificationFingerprint(spices)
+            Files.createDirectories(fixture.resolve(path).parent)
+            Files.writeString(fixture.resolve(path), "test-only probe")
+            assertNotEquals(before, sourceVerificationFingerprint(spices))
+            assertEquals(production, productionFingerprint(spices))
+        }
+        Files.writeString(fixture.resolve("Unreviewed.java"), "unknown")
+        assertNotEquals(production, productionFingerprint(spices))
+    }
+
     @Test fun `only exact rebuilt equivalents retain the old contingent label`() {
         fun build(name: String, value: Int, pt: String, prior: Path? = null): String {
             val jar = root.resolve(name)
