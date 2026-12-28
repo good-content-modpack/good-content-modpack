@@ -203,17 +203,17 @@ ServerEvents.recipes(event => {
         function image(d) {
             if (d && d.type === 'forge:conditional') {
                 if (!Array.isArray(d.recipes) || !d.recipes.length) throw new Error('Empty factory OC2R branch list')
-                const images = d.recipes.map(branch => {
+                var images = d.recipes.map(branch => {
                     if (!branch || !Array.isArray(branch.conditions)) throw new Error('Malformed factory OC2R branch')
                     return image(branch.recipe)
                 })
                 if (images.some(nbt => JSON.stringify(nbt) !== JSON.stringify(images[0]))) throw new Error('Conflicting factory OC2R images')
                 return images[0]
             }
-            const result = d && d.result, nbt = result && result.nbt
-            const slot = "translation{key='gui.oc2r.device_type.flash_memory', args=[]}"
-            const group = nbt && nbt.BlockEntityTag && nbt.BlockEntityTag.items && nbt.BlockEntityTag.items[slot]
-            const data = group && Array.isArray(group.Items) && group.Items.length === 1 ? group.Items[0] : null
+            var result = d && d.result, nbt = result && result.nbt
+            var slot = "translation{key='gui.oc2r.device_type.flash_memory', args=[]}"
+            var group = nbt && nbt.BlockEntityTag && nbt.BlockEntityTag.items && nbt.BlockEntityTag.items[slot]
+            var data = group && Array.isArray(group.Items) && group.Items.length === 1 ? group.Items[0] : null
             if (!d || !['minecraft:crafting_shaped','create:mechanical_crafting'].includes(d.type) ||
                 !result || result.item !== 'oc2r:computer' || (result.count !== undefined && result.count !== 1) ||
                 !data || data.Slot !== 0 || data.Count !== 1 || data.id !== 'oc2r:flash_memory_custom' || group.Size !== 1 ||

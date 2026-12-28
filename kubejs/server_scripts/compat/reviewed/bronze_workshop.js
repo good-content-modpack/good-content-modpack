@@ -59,7 +59,7 @@ ServerEvents.recipes(event => {
                 throw new Error('missing nuclear ingredients')
             }
             var changed = swap(stockInputs, steel)
-            function replaceFallout(node) {
+            var replaceFallout = function (node) {
                 if (Array.isArray(node)) { node.forEach(replaceFallout); return }
                 if (!node || typeof node !== 'object') throw new Error('invalid nuclear ingredient')
                 var tag = node.tag

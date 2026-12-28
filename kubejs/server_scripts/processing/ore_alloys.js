@@ -29,7 +29,7 @@ ServerEvents.recipes(event => {
             recipe.serialize()
             var source = JSON.parse(String(recipe.json))
             if (source.type === 'unknown') source.type = String(recipe.getType())
-            function route(recipeData, mixer) {
+            var route = function (recipeData, mixer) {
                 if (!recipeData || typeof recipeData !== 'object') throw new Error('missing alloy leaf')
                 if (recipeData.type === 'forge:conditional') {
                     if (!Array.isArray(recipeData.recipes) || !recipeData.recipes.length) throw new Error('empty alloy wrapper')
@@ -38,14 +38,14 @@ ServerEvents.recipes(event => {
                         return Object.assign({},branch,{recipe:route(branch.recipe,mixer)})
                     })})
                 }
-                const inputs = recipeData.inputs, a = 90 * units, b = 90
+                var inputs = recipeData.inputs, a = 90 * units, b = 90
                 if (recipeData.type !== 'tconstruct:alloy' || !Array.isArray(inputs) || inputs.length !== 2 ||
                     !expectedCharge(recipeData.result,metal,a+b) || !((expectedCharge(inputs[0],first,a) && expectedCharge(inputs[1],second,b)) ||
                         (expectedCharge(inputs[1],first,a) && expectedCharge(inputs[0],second,b)))) throw new Error('unexpected loaded charge or yield')
-                const fluid = (m, amount) => ({fluid:'tconstruct:molten_' + m,amount:amount})
-                const out = fluid(metal,a+b), primary = fluid(first,a), secondary = fluid(second,b)
-                const tank = entry => Object.assign({type:'pneumaticcraft:fluid'},entry)
-                const result = mixer ? {type:'pneumaticcraft:fluid_mixer',pressure:2,time:300,
+                var fluid = (m, amount) => ({fluid:'tconstruct:molten_' + m,amount:amount})
+                var out = fluid(metal,a+b), primary = fluid(first,a), secondary = fluid(second,b)
+                var tank = entry => Object.assign({type:'pneumaticcraft:fluid'},entry)
+                var result = mixer ? {type:'pneumaticcraft:fluid_mixer',pressure:2,time:300,
                     input1:tank(primary),input2:tank(secondary),fluid_output:out} :
                     {type:'create:mixing',heatRequirement:'heated',ingredients:[primary,secondary],results:[out]}
                 ;['conditions','forge:conditions'].forEach(key => { if (recipeData[key]) result[key] = recipeData[key] })

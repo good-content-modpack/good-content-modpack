@@ -136,7 +136,9 @@ function bcClashFinish(event, id, base, sticks, expected, count) {
         var output = data.result
         if (data.type !== expected[0] || !Array.isArray(paid) || paid.length !== expected[2] ||
             !paid.every(function (ingredient) {
-                return ingredient && Object.keys(ingredient).length === 1 && ingredient.item === expected[1]
+                // Almost Unified serializes the single native netherite input as its Forge tag.
+                return ingredient && Object.keys(ingredient).length === 1 && (ingredient.item === expected[1] ||
+                    (id === 'tconstruct:common/materials/netherite_nugget_from_ingot' && ingredient.tag === 'forge:ingots/netherite'))
             }) || !output || output.item !== expected[3] || (output.count === undefined ? 1 : output.count) !== expected[4] ||
             Object.keys(output).some(function (field) { return field !== 'item' && field !== 'count' })) {
             throw new Error('unexpected finishing source bill or output: ' + JSON.stringify([data.type, paid, output]))

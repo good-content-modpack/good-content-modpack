@@ -143,6 +143,21 @@ test('finishing recipes require exact native bills and counts before reauthoring
     }
 })
 
+test('netherite finishing accepts only the native ingot or its exact unified tag', () => {
+    const id = 'tconstruct:common/materials/netherite_nugget_from_ingot'
+    const ingot = item('minecraft:netherite_ingot'), unified = {tag:'forge:ingots/netherite'}
+    for (const input of [ingot, unified, {tag:'forge:ingots'}, {...unified,nbt:{paid:1}}]) {
+        const result = {item:'tconstruct:netherite_nugget',count:9}
+        const source = recipe(id,{type:'minecraft:crafting_shapeless',ingredients:[input],result})
+        const f = fixture('zz_recipe_clash_remediation',new Map([[id,source]]))
+        if (input === ingot || input === unified) {
+            assert(source.removed)
+            assert.deepEqual(f.registered.get(id).data.ingredients,[{type:'forge:nbt',...ingot},item('minecraft:stick')])
+            assert.deepEqual(f.registered.get(id).data.result,result)
+        } else assert(!source.removed && !f.registered.has(id))
+    }
+})
+
 test('shapeless role mappings preserve exact costs and choose the same layout under reordering', () => {
     const n = 'arseng:portable_source_cell_64k'
     const b = 'iceandfire:banners/banner_pattern_fire_head'
