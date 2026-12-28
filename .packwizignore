@@ -20,6 +20,9 @@ docs
 /maintenance.main.kts
 /pack-test-lock.main.kts
 /pack-test-queue.main.kts
+# Export uses a staged manifest. Neither the original nor retained attempts ship.
+/pack.toml
+/.packaging-manifest.*.toml
 /test-control.main.kts
 /plans/
 /review/

@@ -219,7 +219,8 @@ package_dist() (
   mkdir -p "$client_dir" "$stage"
   sed -E "0,/^version *=/{s|^version *=.*$|version = \"$escaped_version\"|}" "$work/pack.toml.before" > "$manifest"
   chmod --reference="$ROOT/pack.toml" "$manifest"
-  (cd "$ROOT" && packwiz --pack-file "$manifest" curseforge export -o "$client_dir/good-content.zip" -s client -y)
+  # Absolute manifest paths prevent Packwiz from matching root-anchored ignore rules.
+  (cd "$ROOT" && packwiz --pack-file "${manifest##*/}" curseforge export -o "$client_dir/good-content.zip" -s client -y)
   # Record exact filenames, URLs and digests while packaging. Standalone sessions
   # materialize this lock instead of importing from or resolving the live checkout.
   python3 - "$ROOT" "$client_dir/good-content.zip" <<'PY'
@@ -231,6 +232,10 @@ validator_spec.loader.exec_module(validator)
 artifacts = []
 with zipfile.ZipFile(output) as archive:
     members = set(archive.namelist())
+    forbidden = ('overrides/test-support/', 'overrides/.gradle/', 'overrides/build/',
+                 'overrides/src/', 'overrides/scripts/', 'overrides/.packaging-manifest.')
+    if 'overrides/pack.toml' in members or any(name.startswith(forbidden) for name in members):
+        raise ValueError('nonshipping build inputs in Packwiz client export')
     manifest_doc = json.loads(archive.read('manifest.json'))
     manifest = {(row['projectID'], row['fileID']) for row in manifest_doc['files']}
 for folder in ('mods', 'resourcepacks', 'shaderpacks', 'tacz'):
