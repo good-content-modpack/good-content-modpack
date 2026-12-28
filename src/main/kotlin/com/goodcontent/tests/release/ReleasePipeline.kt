@@ -475,19 +475,29 @@ internal fun annotateJar(path: Path, mod: ActiveMod, commit: String, fingerprint
         mod_id=${mod.modId}
         commit=$commit
     """.trimIndent() + "\n" + (fingerprint?.let { "production_fingerprint=$it\n" } ?: "")
+    // Use a fixed DOS-local time, not a timezone-dependent epoch or Gradle's build time.
+    fun stableEntry(name: String) = JarEntry(name).apply {
+        setTimeLocal(java.time.LocalDateTime.of(2000, 1, 1, 0, 0))
+    }
     JarFile(path.toFile()).use { source ->
         JarOutputStream(Files.newOutputStream(temporary)).use { output ->
             source.entries().asSequence()
                 .filter { it.name != SOURCE_METADATA_ENTRY }
+                .sortedWith(compareBy({ it.name != JarFile.MANIFEST_NAME }, { it.name }))
                 .forEach { entry ->
-                    val copy = JarEntry(entry)
-                    // The uncompressed bytes and CRC are unchanged, but our encoder can use a different level.
-                    if (copy.method == java.util.zip.ZipEntry.DEFLATED) copy.compressedSize = -1L
+                    // Fresh headers drop volatile ZIP extra timestamps. Keep STORED members
+                    // uncompressed (including nested libraries) and preserve every payload.
+                    val copy = stableEntry(entry.name)
+                    if (entry.method == java.util.zip.ZipEntry.STORED) {
+                        copy.method = entry.method
+                        copy.size = entry.size
+                        copy.crc = entry.crc
+                    }
                     output.putNextEntry(copy)
                     source.getInputStream(entry).use { it.copyTo(output) }
                     output.closeEntry()
                 }
-            output.putNextEntry(java.util.jar.JarEntry(SOURCE_METADATA_ENTRY))
+            output.putNextEntry(stableEntry(SOURCE_METADATA_ENTRY))
             output.write(metadata.toByteArray(Charsets.UTF_8))
             output.closeEntry()
         }

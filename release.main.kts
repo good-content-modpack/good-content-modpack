@@ -6,6 +6,10 @@ import java.time.format.DateTimeFormatter
 import kotlin.system.exitProcess
 
 val root = __FILE__.canonicalFile.parentFile
+if (args.firstOrNull() == "plan") {
+    exitProcess(ProcessBuilder(listOf("python3", "-B", root.resolve("scripts/pt_plan.py").path) + args.drop(1))
+        .directory(root).inheritIO().start().waitFor())
+}
 val usage = "usage: ./release.main.kts [--jobs 1..4] [--runtime-tiers none|smoke|smoke,overworld-tele-soak|smoke,tele-soak|...] [--use-bundled-mods]\n       ./release.main.kts [--jobs 1..4] --fresh-source-plan FILE [--runtime-tiers none|smoke|...]\n       ./release.main.kts --visual-tier PACKAGE_READY_JSON --visual-review REVIEW_JSON\n       ./release.main.kts --finalize-visual PENDING_JSON --visual-review REVIEW_JSON"
 var jobs = 2
 var runtimeTiers = "none"

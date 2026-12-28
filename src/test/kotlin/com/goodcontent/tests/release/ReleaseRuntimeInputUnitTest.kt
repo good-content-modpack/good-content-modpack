@@ -65,6 +65,33 @@ class ReleaseRuntimeInputUnitTest {
         }.message!!.contains("placement differs"))
     }
 
+    @Test fun `annotation ignores archive order and clocks but binds payload and source identity`() {
+        fun stamp(name: String, reverse: Boolean, payload: Int = 1, commit: String = "abc"): String {
+            val input = root.resolve(name)
+            val members = listOf("z", JarFile.MANIFEST_NAME, "a")
+            JarOutputStream(Files.newOutputStream(input)).use { jar ->
+                for (member in if (reverse) members.reversed() else members) {
+                    jar.putNextEntry(JarEntry(member).apply {
+                        lastModifiedTime = java.nio.file.attribute.FileTime.fromMillis(if (reverse) 0 else 1700000000000L)
+                    })
+                    if (member == JarFile.MANIFEST_NAME) jar.write("Manifest-Version: 1.0\r\n\r\n".toByteArray())
+                    else jar.write(payload)
+                    jar.closeEntry()
+                }
+            }
+            annotateJar(input, ordinary, commit, "fingerprint")
+            val hash = Hashes.sha256(input)
+            JarFile(input.toFile()).use { assertEquals(JarFile.MANIFEST_NAME, it.entries().nextElement().name) }
+            annotateJar(input, ordinary, commit, "fingerprint")
+            assertEquals(hash, Hashes.sha256(input))
+            return hash
+        }
+        val hash = stamp("one.jar", false)
+        assertEquals(hash, stamp("two.jar", true))
+        assertNotEquals(hash, stamp("changed.jar", true, payload = 2))
+        assertNotEquals(hash, stamp("other.jar", true, commit = "def"))
+    }
+
     @Test fun `metadata annotation recompresses deflated data and preserves stored entry bytes`() {
         val input = root.resolve("recompressed.jar")
         val deflated = ByteArray(32_768) { (it % 13).toByte() }

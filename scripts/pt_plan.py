@@ -1,0 +1,101 @@
+"""Read-only PT source and version planning. A plan is never a packaging receipt."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+PACK = 'good-content-modpack'
+IMPACTS = ('none', 'marginal', 'breaking')
+
+
+def git(root, *args):
+    return subprocess.check_output(['git', '-C', str(root), *args], text=True).rstrip('\n')
+
+
+def proposal(version, iteration, changes):
+    if type(iteration) is not int or iteration < 0:
+        raise ValueError('invalid playtest iteration')
+    if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+        raise ValueError('invalid PT version')
+    x, y, z = map(int, version.split('.'))
+    if x > iteration:
+        raise ValueError('iteration rollback')
+    impact = max((IMPACTS.index(change) for change in changes), default=0)
+    if x != iteration:
+        return f'{iteration}.0.0'
+    if impact == 2:
+        return f'{x}.{y + 1}.0'
+    return f'{x}.{y}.{z + int(impact == 1)}'
+
+
+def changes_since(root, base, head):
+    if not re.fullmatch('[0-9a-f]{40}', base):
+        raise ValueError('expected full source commit')
+    git(root, 'merge-base', '--is-ancestor', base, head)
+    changes = []
+    for sha in git(root, 'rev-list', '--reverse', f'{base}..{head}').splitlines():
+        trailers = git(root, 'show', '-s', '--format=%(trailers:key=PT-Change,valueonly)', sha).splitlines()
+        if len(trailers) != 1 or trailers[0] not in IMPACTS:
+            raise ValueError(f'{sha}: missing, duplicate or unknown PT-Change')
+        changes.append({'commit': sha, 'impact': trailers[0], 'subject': git(root, 'show', '-s', '--format=%s', sha)})
+    return changes
+
+
+def inspect(root, name, iteration, previous):
+    if Path(git(root, 'rev-parse', '--show-toplevel')).resolve() != root.resolve():
+        raise ValueError('not a repository root')
+    origin = git(root, 'remote', 'get-url', 'origin')
+    if not re.fullmatch(r'(https://github\.com/|git@github\.com:)good-content-modpack/' + re.escape(name) + r'(\.git)?', origin):
+        raise ValueError('unexpected origin; review repository identity')
+    head = git(root, 'rev-parse', 'HEAD')
+    dirty = bool(git(root, 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'))
+    changes = changes_since(root, previous['commit'], head) if previous else []
+    version = previous['version'] if previous else f'{iteration}.0.0'
+    proposed = proposal(version, iteration, [c['impact'] for c in changes])
+    suffix = 'dirty' if dirty else 'dev' if not previous or changes else ''
+    if head != git(root, 'rev-parse', 'HEAD'):
+        raise ValueError('HEAD changed while inspecting sources')
+    return {'commit': head, 'origin': origin, 'dirty': dirty, 'changes': changes,
+            'display': f'PT {version}' + (f'+{suffix}.{head[:7]}' if suffix else ''),
+            'proposed': proposed if not dirty else None,
+            'license_files': git(root, 'ls-files', '--', ':(top,icase,glob)LICENSE*', ':(top,icase,glob)COPYING*').splitlines()}
+
+
+def plan(pack, baseline=None):
+    manifest = json.loads((pack / 'gradle/active-custom-mods.json').read_text())
+    names = [PACK] + [m['repository'] for m in manifest['mods']]
+    if len(set(names)) != len(names) or not all(re.fullmatch('[a-z0-9-]+', n) for n in names):
+        raise ValueError('invalid or duplicate repository identity')
+    iteration = json.loads((pack / 'gradle/playtest.json').read_text())['iteration']
+    previous = {}
+    if baseline is not None:
+        previous = baseline['components']
+        if baseline['schema'] != 'gc.pt.packaged.v1' or set(previous) != set(names) or not all(previous.values()):
+            raise ValueError('expected complete packaged baseline; review population changes')
+    components, blockers = {}, {}
+    for name in names:
+        repo = pack if name == PACK else pack.parent / 'mod_source' / name
+        try:
+            report = inspect(repo, name, iteration, previous.get(name))
+            components[name] = report
+            if report['dirty']:
+                blockers[name] = 'dirty worktree or index'
+        except (ValueError, TypeError, KeyError, OSError, subprocess.CalledProcessError) as exc:
+            blockers[name] = str(exc)
+    return {'schema': 'gc.pt.plan.v1', 'iteration': iteration, 'initial_preview': baseline is None,
+            'components': components, 'blockers': blockers}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--baseline', type=Path, help='last packaged component versions, including failed RCs')
+    opts = parser.parse_args()
+    report = plan(Path(__file__).resolve().parents[1], json.loads(opts.baseline.read_text()) if opts.baseline else None)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 2 if report['blockers'] else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
