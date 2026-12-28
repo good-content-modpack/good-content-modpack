@@ -488,6 +488,24 @@ private fun readSourceProperties(path: Path, mod: ActiveMod): java.util.Properti
     }
 }.getOrNull()
 
+// Only the selected mod's label in the Forge Mods list. Never replace Forge version,
+// dependency ranges, top-level fields or additional mods shipped in the same JAR.
+internal fun playtestLabel(toml: String, modId: String, version: String): String {
+    require(version.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")))
+    val headers = Regex("""(?m)^[ \t]*\[""").findAll(toml).map { it.range.first }.toList() + toml.length
+    val section = headers.zipWithNext().singleOrNull { (start, end) ->
+        val text = toml.substring(start, end)
+        text.substringBefore('\n').trim() == "[[mods]]" &&
+            Regex("""(?m)^[ \t]*modId\s*=\s*"${Regex.escape(modId)}"[ \t]*\r?$""").containsMatchIn(text)
+    } ?: error("$modId: missing or ambiguous primary Forge declaration")
+    val label = Regex("""(?m)^[ \t]*displayName[ \t]*=[ \t]*"([^"\r\n]+)"[ \t]*\r?$""")
+        .findAll(toml.substring(section.first, section.second)).singleOrNull()?.groups?.get(1)
+        ?: error("$modId: missing or ambiguous displayName")
+    val name = label.value.replace(Regex(""" \[PT [0-9]+\.[0-9]+\.[0-9]+]$"""), "")
+    return toml.replaceRange(section.first + label.range.first, section.first + label.range.last + 1,
+        "$name [PT $version]")
+}
+
 internal fun annotateJar(path: Path, mod: ActiveMod, commit: String, fingerprint: String? = null, ptVersion: String? = null) {
     val temporary = path.resolveSibling(".${path.fileName}.source-metadata.tmp")
     val metadata = """
@@ -502,21 +520,27 @@ internal fun annotateJar(path: Path, mod: ActiveMod, commit: String, fingerprint
         setTimeLocal(java.time.LocalDateTime.of(2000, 1, 1, 0, 0))
     }
     JarFile(path.toFile()).use { source ->
+        val descriptor = if (ptVersion == null) null else {
+            val entry = source.getJarEntry("META-INF/mods.toml") ?: error("missing Forge descriptor: $path")
+            val toml = source.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            playtestLabel(toml, mod.modId, ptVersion).toByteArray(Charsets.UTF_8)
+        }
         JarOutputStream(Files.newOutputStream(temporary)).use { output ->
             source.entries().asSequence()
                 .filter { it.name != SOURCE_METADATA_ENTRY }
                 .sortedWith(compareBy({ it.name != JarFile.MANIFEST_NAME }, { it.name }))
                 .forEach { entry ->
-                    // Fresh headers drop volatile ZIP extra timestamps. Keep STORED members
-                    // uncompressed (including nested libraries) and preserve every payload.
+                    // Keep STORED members uncompressed, including nested libraries.
+                    val replacement = descriptor?.takeIf { entry.name == "META-INF/mods.toml" }
                     val copy = stableEntry(entry.name)
                     if (entry.method == java.util.zip.ZipEntry.STORED) {
                         copy.method = entry.method
-                        copy.size = entry.size
-                        copy.crc = entry.crc
+                        copy.size = replacement?.size?.toLong() ?: entry.size
+                        copy.crc = replacement?.let { java.util.zip.CRC32().apply { update(it) }.value } ?: entry.crc
                     }
                     output.putNextEntry(copy)
-                    source.getInputStream(entry).use { it.copyTo(output) }
+                    if (replacement != null) output.write(replacement)
+                    else source.getInputStream(entry).use { it.copyTo(output) }
                     output.closeEntry()
                 }
             output.putNextEntry(stableEntry(SOURCE_METADATA_ENTRY))

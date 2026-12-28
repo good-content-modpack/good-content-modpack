@@ -103,6 +103,18 @@ def packaged(pack, report, planned, prior, work, marker):
                 raise ValueError(f'{name}: staged artifact changed')
             with zipfile.ZipFile(file) as jar:
                 fields = dict(line.split('=', 1) for line in jar.read('META-INF/better-content-source.properties').decode().splitlines())
+                descriptor = tomllib.loads(jar.read('META-INF/mods.toml').decode())
+                owners = [m for m in descriptor['mods'] if m['modId'] == graph[name]['modId']]
+                if len(owners) != 1 or not owners[0]['displayName'].endswith(f' [PT {planned[name]}]'):
+                    raise ValueError(f'{name}: incorrect runtime PT label')
+                forge_version = owners[0]['version']
+                if forge_version == '${file.jarVersion}':
+                    from email.parser import BytesParser
+                    forge_version = BytesParser().parsebytes(jar.read('META-INF/MANIFEST.MF'))['Implementation-Version']
+                if not forge_version:
+                    raise ValueError(f'{name}: missing Forge version')
+                component.update(forge_version=forge_version, declared_license=descriptor['license'],
+                                 notices=sorted(f for f in jar.namelist() if re.search(r'(?i)(license|notice|copying)', f)))
             if (fields['pt_version'] != planned[name] or fields['repository'] != name or
                     fields['mod_id'] != graph[name]['modId'] or mod['mod_id'] != fields['mod_id'] or
                     mod['artifact'] != file.name or mod['commit'] != fields['commit']):

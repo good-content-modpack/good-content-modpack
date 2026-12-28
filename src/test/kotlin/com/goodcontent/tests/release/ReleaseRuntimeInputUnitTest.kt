@@ -65,6 +65,26 @@ class ReleaseRuntimeInputUnitTest {
         }.message!!.contains("placement differs"))
     }
 
+    @Test fun `PT label is scoped to the selected mod and keeps upstream and Forge contracts intact`() {
+        val descriptor = listOf("displayName=\"Top\"", "[[mods]]", "modId=\"fixture\"", "version=\"1.3.1\"",
+            "displayName = \"Owned Mod\"", "[[dependencies.fixture]]", "versionRange=\"[47,)\"",
+            "[[mods]]", "modId=\"extra\"", "displayName=\"Companion\"").joinToString("\r\n")
+        val expected = descriptor.replace("Owned Mod", "Owned Mod [PT 0.3.1]")
+        val jar = root.resolve("label.jar")
+        writeZip(jar, mapOf("META-INF/mods.toml" to descriptor.toByteArray()))
+        fun stamp(): String {
+            annotateJar(jar, ordinary, "commit", "fingerprint", "0.3.1")
+            JarFile(jar.toFile()).use { input ->
+                assertEquals(expected, input.getInputStream(input.getJarEntry("META-INF/mods.toml")).bufferedReader().readText())
+            }
+            return Hashes.sha256(jar)
+        }
+        assertEquals(stamp(), stamp())
+        assertEquals(expected.replace("0.3.1", "0.4.0"), playtestLabel(expected, "fixture", "0.4.0"))
+        assertThrows(IllegalStateException::class.java) { playtestLabel(descriptor, "missing", "0.3.1") }
+        assertThrows(IllegalStateException::class.java) { playtestLabel(descriptor + "\n" + descriptor, "fixture", "0.3.1") }
+    }
+
     @Test fun `annotation ignores archive order and clocks but binds payload and source identity`() {
         fun stamp(name: String, reverse: Boolean, payload: Int = 1, commit: String = "abc"): String {
             val input = root.resolve(name)

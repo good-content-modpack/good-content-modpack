@@ -57,7 +57,11 @@ New source inputs must be committed. Do not stash another developer's work or si
 sources. The approved iteration is 0. Increment once per component on successful packaging, not
 qualification. Updates to required providers propagate conservatively through `dependsOn`. Keep
 Forge ranges intact: `pt_version` and `pt_display` in `META-INF/better-content-source.properties`
-are additional version fields. Reviewed fork source revisions are separate in provenance.
+are additional version fields. PT packaging appends `[PT x.y.z]` only to the primary mod's
+`displayName` in the Forge Mods list. It leaves the original Forge version, dependencies, and
+other mod declarations intact. Packaged records retain the resolved Forge version, declared
+license, bundled notice paths and, for maintained forks, the upstream repository and revision.
+These fields are inventory evidence, not permission to redistribute.
 
 The PT local state is `~/.local/state/good-content/pt/`. Preserve the entire directory, including
 its private receipt key, absolute paths, candidate trees and attempt history. Never commit it or

@@ -167,7 +167,8 @@ def publish(records, item, summary, policy):
             changes.extend(f"- {c['impact']}: {c['subject']} ({c['commit'][:12]})" for c in component['changes'])
         notes.write_text(f'# {title}\n\nSource: https://github.com/{repo}/tree/{head}\n\n'
                          + review['license'] + '\n\n' + review['notices'] + '\n\n' + '\n'.join(changes))
-        public = {k: {f: v for f, v in c.items() if f in ('commit', 'version', 'compiled_commit', 'upstream', 'sha256')}
+        public = {k: {f: v for f, v in c.items() if f in ('commit', 'version', 'compiled_commit', 'upstream', 'sha256',
+                                                                          'forge_version', 'declared_license', 'notices')}
                   for k, c in item['components'].items()}
         store(folder / 'provenance.json', {'components': public, 'assets': hashes})
         assets.extend([notes, folder / 'provenance.json'])
