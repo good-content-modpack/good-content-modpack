@@ -197,6 +197,25 @@ def celestial_providers(work, stage):
     return target
 
 
+def require_live_grout(pack, inventory):
+    # Source VM checks cannot catch a Rhino exception that leaves vanilla routes intact.
+    palette = json.loads((pack / 'kubejs/data/kubejs/tags/items/grout_linings.json').read_text())['values']
+    loaded = json.loads(inventory.read_bytes())
+    recipes = set(loaded['recipes_network_base64'])
+    tags = loaded['registries']['minecraft:item']['tags']
+    prefix = 'kubejs:hand_workshop/grout/'
+    expected = {prefix + 'seared_brick', prefix + 'seared_brick_blasting'}
+    bits = [1 << i for i in range((len(palette) - 1).bit_length())]
+    expected.update(f'{prefix}linings_{low}_{high}_{flip}' for high in bits for low in bits if low < high
+                    for flip in (0, 1))
+    mills = {'kubejs:grout_milling/' + rock.replace(':', '/') for rock in palette}
+    if (set(tags['kubejs:grout_linings']) != set(palette) or not mills <= recipes or
+            {r for r in recipes if r.startswith(prefix)} != expected or
+            recipes.intersection({'tconstruct:smeltery/seared/grout', 'tconstruct:smeltery/seared/grout_multiple'})):
+        raise ValueError(f'live grout recipe contract failed: {len(expected - recipes)} missing workshop routes, '
+                         f'{len(mills - recipes)} missing mills')
+
+
 def bind_metadata(pack, item):
     # freeze() intentionally starts with the committed baseline index. Once we
     # stage the candidate JARs, test the exact refreshed metadata, not that baseline.
@@ -420,6 +439,8 @@ class Checks:
             for side in ('client', 'server'):
                 dump = folder / f'pt-{side}.json'
                 validate_inventory(dump, side, run_id)
+                if side == 'server':
+                    require_live_grout(self.pack, dump)
                 proofs.append(dump)
         if name == 'industrial-heat':
             proofs += list(folder.rglob('heat-results.json'))

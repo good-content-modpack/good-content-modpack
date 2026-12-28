@@ -69,7 +69,7 @@ const capture = r => ({id:id=>{
 const itemBuilder = {displayName() { return this }, texture() { return this }, color() { return this }}
 const specialistContext = vm.createContext({global:{}, JsonIO:{readString:read}, Item:{exists:()=>true},
     StartupEvents:{registry:(_,fn)=>fn({create:()=>itemBuilder})},
-    ServerEvents:{recipes:fn=>fn({remove:({id})=>blocked.add(id),custom:capture})})
+    ServerEvents:{recipes:fn=>fn({remove:({id})=>blocked.add(id),custom:capture})}})
 vm.runInContext(read('kubejs/startup_scripts/progression/grout_aggregate.js'),specialistContext)
 vm.runInContext(read('kubejs/server_scripts/processing/specialist_linings.js'),specialistContext)
 const shipped = JSON.parse(require('node:child_process').execFileSync('python3',['-c',`
