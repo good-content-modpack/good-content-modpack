@@ -1,7 +1,11 @@
 {
   "schema": "gc.pt.policy.v1",
   "mode": "shadow",
-  "reviewed": {},
-  "publication": false,
-  "redistribution": {}
+  "reviewed": {
+    "repo-hud_notifications": {"head": "8b9d03bbe6793ed4cd436309f3e71d320bc12553", "providers": []},
+    "repo-automated_excavation_fuel": {"head": "2c52b74ace315a55cbd1d03ef0498ad4a376c444", "providers": []}
+  },
+  "reviewed_language_only": false,
+  "resolutions": {},
+  "publication": false
 }

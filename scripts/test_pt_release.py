@@ -100,9 +100,11 @@ class Qualification(unittest.TestCase):
         def deps():
             return inputs_for('repo-three', self.graph, commits, commits, {}, 'java', self.policy)['dependencies']
         self.assertEqual(set(deps()), set(self.graph))
-        self.policy['reviewed']['repo-three'] = []
+        self.policy['reviewed']['repo-three'] = {'head': 'old', 'providers': []}
+        self.assertEqual(set(deps()), set(self.graph))
+        self.policy['reviewed']['repo-three']['head'] = 'sha'
         self.assertEqual(set(deps()), {'a', 'b', 'c'})
-        self.policy['reviewed']['repo-three'] = ['unknown']
+        self.policy['reviewed']['repo-three']['providers'] = ['unknown']
         with self.assertRaises(KeyError):
             deps()
 

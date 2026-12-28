@@ -84,8 +84,8 @@ only. The local Maven script is applied per command, not installed globally.
 
 `gradle/pt-policy.json` defaults to `shadow`: calculate reuse, execute every suite. Do not switch
 to `validated` until full qualification and controlled invalidation checks pass. A `reviewed`
-entry maps a `repo-<modId>` suite to additional provider IDs beyond its owner and transitive
-build graph. Absent entries require the complete cohort. Unknown IDs fail planning. Runtime
+entry binds a `repo-<modId>` suite to a reviewed source `head` and additional `providers` (mod IDs)
+beyond its owner and transitive build graph. Absent or stale entries require the complete cohort. Unknown IDs fail planning. Runtime
 receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
 `reviewed_language_only` projection is for the two soaks only and is off by default. Smoke always
 requires the exact pair. Inherited evidence retains its original attempt and paths. No stale,

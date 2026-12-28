@@ -29,8 +29,9 @@ def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
     # can narrow repository suites, never runtime distribution identity by default.
     by_id = {m['modId']: n for n, m in graph.items()}
     dependencies = set(graph)
-    if name.startswith('repo-') and name in policy['reviewed']:
-        dependencies = {by_id[name[5:]], *(by_id[n] for n in policy['reviewed'][name])}
+    review = policy['reviewed'].get(name)
+    if name.startswith('repo-') and review and review['head'] == commits[by_id[name[5:]]]:
+        dependencies = {by_id[name[5:]], *(by_id[n] for n in review['providers'])}
         pending = list(dependencies)
         while pending:
             for provider in graph[pending.pop()].get('dependsOn', []):
