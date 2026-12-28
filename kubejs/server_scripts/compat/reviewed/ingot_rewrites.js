@@ -36,7 +36,7 @@ ServerEvents.recipes(event => {
         const recipe = rows[rows.length-1], extra = []
         try {
             recipe.serialize()
-            const data = JSON.parse(String(recipe.json))
+            var data = JSON.parse(String(recipe.json))
             if (data.type === 'unknown') data.type = String(recipe.getType())
             if (!change(data,(variant,body) => extra.push([variant,body]))) throw new Error('input no longer matches')
             plans.set(id,{rows:rows,results:[[id,data]].concat(extra)})

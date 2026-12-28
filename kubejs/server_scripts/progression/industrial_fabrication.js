@@ -322,20 +322,20 @@ ServerEvents.recipes(event => {
         try {
             // Exact-ID queued recipes are authoritative, but every earlier live
             // instance must be retired for a replacement or intentional ban.
-            const r = rows[rows.length - 1]
+            var r = rows[rows.length - 1]
             r.serialize()
-            const d = JSON.parse(String(r.json))
+            var d = JSON.parse(String(r.json))
             if (d.type === 'unknown') d.type = String(r.getType())
             let transform = targets.get(id) || reactor
             if (transform === beetleUpgrade) transform = (source, key, add) => {
                 add(root + 'rail_beetle/' + key.split('/').pop(), beetleUpgrade(source))
             }
-            const variants = new Map()
-            const decision = convert(d,id,transform,d.type === 'forge:conditional',(variant,data,conditions) => {
+            var variants = new Map()
+            var decision = convert(d,id,transform,d.type === 'forge:conditional',(variant,data,conditions) => {
                 if (!variants.has(variant)) variants.set(variant, [])
                 variants.get(variant).push({conditions:conditions,recipe:data})
             },[],true)
-            const plan = new Map()
+            var plan = new Map()
             variants.forEach((branches,key) => {
                 plan.set(key,branches[0].conditions === null ? branches[0].recipe : {type:'forge:conditional',recipes:branches})
             })

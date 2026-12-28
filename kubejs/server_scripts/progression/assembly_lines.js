@@ -16,7 +16,7 @@ ServerEvents.recipes(event => {
         if (!ids.has(id) && !id.startsWith('kubejs:create/mechanical_crafting/protection_pixel/')) return
         try {
             recipe.serialize()
-            const data = JSON.parse(String(recipe.json))
+            var data = JSON.parse(String(recipe.json))
             // Custom mechanical serializers can transfer part data. A static Create
             // output would silently discard it; never replace those here.
             if (data.type !== 'create:mechanical_crafting') return
@@ -33,19 +33,19 @@ ServerEvents.recipes(event => {
         try {
             if (!Array.isArray(data.pattern) || !data.pattern.every(row => typeof row === 'string') ||
                 !data.key || !data.result || typeof data.result.item !== 'string') throw new Error('invalid mechanical bill')
-            const parts = []
+            var parts = []
             data.pattern.join('').split('').forEach(symbol => {
                 if (symbol !== ' ') parts.push(data.key[symbol])
             })
             if (parts.length < 2 || parts.some(part => !part || typeof part !== 'object')) throw new Error('missing assembly ingredient')
-            const blank = 'kubejs:unfinished_' + data.result.item.replace(':', '_')
+            var blank = 'kubejs:unfinished_' + data.result.item.replace(':', '_')
             if (!Item.exists(blank)) throw new Error('missing assembly blank ' + blank)
-            const work = { item: blank }
+            var work = { item: blank }
             // Cutting one original ingredient selects this build without a new fee.
             blankRecipe = event.custom({ type: 'minecraft:stonecutting', ingredient: parts.shift(), result: blank, count: 1 })
             if (!blankRecipe || blankRecipe.json === null) throw new Error('blank serializer rejected the recipe')
             blankRecipe.id('kubejs:assembly_blanks/' + data.result.item.replace(':', '/'))
-            const assembly = event.custom({ type: 'create:sequenced_assembly', ingredient: work, transitionalItem: work,
+            var assembly = event.custom({ type: 'create:sequenced_assembly', ingredient: work, transitionalItem: work,
                 sequence: parts.map(part => ({ type: 'create:deploying', ingredients: [work, part], results: [work] })),
                 results: [data.result], loops: 1 })
             if (!assembly || assembly.json === null) throw new Error('assembly serializer rejected the recipe')

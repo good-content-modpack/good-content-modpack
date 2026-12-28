@@ -71,8 +71,8 @@ ServerEvents.recipes(event => {
             const staged = []
             try {
                 r.serialize()
-                const data = JSON.parse(String(r.json))
-                const alternates = change(data) || []
+                var data = JSON.parse(String(r.json))
+                var alternates = change(data) || []
                 ;[[id,data]].concat(alternates).forEach(row => {
                     const built = event.custom(row[1])
                     if (!built || built.json === null) throw new Error('serializer rejected ' + row[0])

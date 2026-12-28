@@ -139,7 +139,7 @@ function bcClashFinish(event, id, base, sticks, expected, count) {
                 return ingredient && Object.keys(ingredient).length === 1 && ingredient.item === expected[1]
             }) || !output || output.item !== expected[3] || (output.count === undefined ? 1 : output.count) !== expected[4] ||
             Object.keys(output).some(function (field) { return field !== 'item' && field !== 'count' })) {
-            throw new Error('unexpected finishing source bill or output')
+            throw new Error('unexpected finishing source bill or output: ' + JSON.stringify([data.type, paid, output]))
         }
         // Only stateless decorative/material substrates. StrictNBTIngredient's
         // absent nbt field represents a pristine stack; named/state-bearing
@@ -344,7 +344,7 @@ ServerEvents.recipes(function (event) {
         const aetherPlank = { type: 'forge:intersection', children: [planks, tag] }
         const extras = []
         try {
-            const entries = bcClashCollect(event, id, function (data) {
+            var entries = bcClashCollect(event, id, function (data) {
                 const keys = wool ? {'#': {item: wool}, X: planks} : {'#': planks}
                 const pattern = wool ? ['###', 'XXX'] : ['#', '#']
                 if (data.type !== 'minecraft:crafting_shaped' || JSON.stringify(data.pattern) !== JSON.stringify(pattern) ||

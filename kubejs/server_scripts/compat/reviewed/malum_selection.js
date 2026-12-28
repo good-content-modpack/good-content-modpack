@@ -61,7 +61,7 @@ ServerEvents.recipes(event => {
         const title = kind.replace('_', ' ') + ' tablet'
         const mark = { display: { Name: JSON.stringify({ text: 'Inlaid ' + title, italic: false }) }, bc_inlaid: 1 }
         try {
-            const rows = []
+            var rows = []
             pairs.forEach(pair => pair.forEach((rune, index) => {
                 rows.push(prepare('runeworking/rune_of_' + rune, data => {
                     const input = data.primaryInput

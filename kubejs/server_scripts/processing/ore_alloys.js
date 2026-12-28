@@ -27,7 +27,7 @@ ServerEvents.recipes(event => {
         const staged = []
         try {
             recipe.serialize()
-            const source = JSON.parse(String(recipe.json))
+            var source = JSON.parse(String(recipe.json))
             if (source.type === 'unknown') source.type = String(recipe.getType())
             function route(recipeData, mixer) {
                 if (!recipeData || typeof recipeData !== 'object') throw new Error('missing alloy leaf')
@@ -51,7 +51,7 @@ ServerEvents.recipes(event => {
                 ;['conditions','forge:conditions'].forEach(key => { if (recipeData[key]) result[key] = recipeData[key] })
                 return result
             }
-            const plan = [['mixing',route(source,false)],['fluid_mixer',route(source,true)]]
+            var plan = [['mixing',route(source,false)],['fluid_mixer',route(source,true)]]
             plan.forEach(def => {
                 const built = event.custom(def[1])
                 if (!built || built.json === null) throw new Error('unsupported ' + def[0] + ' serializer')

@@ -6,12 +6,12 @@ ServerEvents.recipes(event => {
     function outputs(recipe, id) {
         try {
             recipe.serialize()
-            const json = JSON.parse(String(recipe.json))
+            var json = JSON.parse(String(recipe.json))
             if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('expected recipe object')
             if (json.results !== undefined && !Array.isArray(json.results)) {
                 throw new Error('plural results are not an array')
             }
-            const results = Array.isArray(json.results) ? json.results : (json.result != null ? [json.result] : [])
+            var results = Array.isArray(json.results) ? json.results : (json.result != null ? [json.result] : [])
             return {type:String(json.type),results:results.filter(result => typeof result === 'string' ||
                 (result != null && typeof result === 'object' && !Array.isArray(result)))}
         } catch (error) {

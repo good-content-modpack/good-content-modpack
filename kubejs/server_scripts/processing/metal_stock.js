@@ -22,7 +22,7 @@ ServerEvents.recipes(event => {
         if (!recipe || recipe.removed) return
         try {
             recipe.serialize()
-            const d = JSON.parse(String(recipe.json))
+            var d = JSON.parse(String(recipe.json))
             change(d)
             event.custom(d).id(id)
             event.remove({id:id})

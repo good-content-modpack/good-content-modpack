@@ -125,10 +125,10 @@ ServerEvents.recipes(event => {
     pending.forEach((r,id) => {
         try {
             r.serialize()
-            const d = JSON.parse(String(r.json))
+            var d = JSON.parse(String(r.json))
             if (d.type === 'unknown') d.type = String(r.getType())
             if (!update(id,d)) return
-            const staged = event.custom(d)
+            var staged = event.custom(d)
             if (!staged || staged.json === null) throw new Error('serializer rejected the recipe')
             staged.id(id)
             r.removed = true

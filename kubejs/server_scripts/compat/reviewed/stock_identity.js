@@ -92,7 +92,7 @@ ServerEvents.recipes(event => {
         const serialized = String(r.json)
         if (!bronzeMelt && !uraniumMelt && !candidate.test(serialized)) return
         try {
-            const d = JSON.parse(serialized)
+            var d = JSON.parse(serialized)
             if (d.type === 'unknown') d.type = String(r.getType())
             if (applyLeaf(d, id, bronzeMelt, uraniumMelt)) edits.set(id, {recipe:r, data:d})
         } catch (error) {

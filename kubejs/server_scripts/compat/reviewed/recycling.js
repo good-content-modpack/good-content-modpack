@@ -6,9 +6,9 @@ ServerEvents.recipes(event => {
             if (recipe.removed) return
             try {
                 recipe.serialize()
-                const data = JSON.parse('' + recipe.json)
+                var data = JSON.parse('' + recipe.json)
                 change(data)
-                const staged = event.custom(data)
+                var staged = event.custom(data)
                 if (!staged || staged.json === null) throw new Error('serializer rejected replacement')
                 staged.id(id)
                 recipe.removed = true
