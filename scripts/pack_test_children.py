@@ -9,7 +9,9 @@ import sys
 import time
 
 
-DRAIN_SECONDS = 1
+# Single-use Gradle VMs can take more than a second to close their caches
+# under a full rebuild. Cancellation still interrupts this success-only wait.
+DRAIN_SECONDS = 5
 GRACE_SECONDS = 3
 FORCE_SECONDS = 5
 POLL_SECONDS = .025
