@@ -66,13 +66,15 @@ class Records:
         # Never search past a newer failure/interruption to find an older green run.
         for directory in sorted((self.root / 'attempts').glob('*'), reverse=True):
             location = directory / name
-            if not (location / 'start.json').exists():
+            if not location.exists():
                 continue
-            result = location / 'result.json'
-            if not result.is_file():
+            start, result = location / 'start.json', location / 'result.json'
+            if not start.is_file() or not result.is_file():
                 return None
+            started = self.get(start.relative_to(self.root))
             item = self.get(result.relative_to(self.root))
-            if item['fingerprint'] != fingerprint or item['status'] != 'passed':
+            if (item['attempt'] != directory.name or key(started.get('inputs')) != fingerprint or
+                    item['fingerprint'] != fingerprint or item['status'] != 'passed'):
                 return None
             if not item['proofs'] or not all(Path(p).is_file() and jar_hash(Path(p)) == sha
                                              for p, sha in item['proofs'].items()):

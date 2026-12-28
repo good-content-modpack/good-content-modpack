@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from pt_candidate import manifest
+from pt_candidate import manifest, contingent_versions, recover
 from pt_checks import (ArtifactDrift, PrerequisiteError, UnsupportedProfile, bind_metadata,
-                       celestial_providers, results, suites, RUNTIME)
+                       celestial_providers, city_proofs, inputs_for, results, suites, RUNTIME)
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
-from pt_impact import gameplay_descriptor
+from pt_impact import gameplay_descriptor, harness_keys
 from pt_inputs import key
 from pt_publish import changes_for, reviewed_notes, scan, tested_kit as verified_kit
 from pt_records import Records
@@ -74,6 +74,45 @@ class ProfileChecks(unittest.TestCase):
         policy['reviewed']['repo-provider']['head'] = 'outdated'
         self.assertEqual(deps(), set(graph))
 
+    def test_single_review_change_does_not_reset_unrelated_evidence(self):
+        pack = Path(__file__).resolve().parents[1]
+        graph = manifest(pack)
+        policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
+        commits = {n: policy['reviewed']['repo-' + m['modId']]['head'] for n, m in graph.items()}
+        pair = {'client_sha256': 'client', 'server_sha256': 'server'}
+        def capture():
+            return {s: inputs_for(s, graph, commits, commits, pair, 'env', policy) for s in suites(graph, policy)}
+        before = capture()
+        owner = 'repo-automated_excavation_fuel'
+        policy['reviewed'][owner]['head'] = 'a' * 40
+        after = capture()
+        self.assertEqual({n for n in after if before[n] != after[n]}, {owner})
+        policy['future_global_rule'] = 1
+        self.assertTrue(all(after[n] != row for n, row in capture().items()))
+        # Do not silently re-introduce a global reset via the pack Git tree.
+        def commit(path, content):
+            def git(*args):
+                subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', *args],
+                               cwd=self.root, check=True)
+            (self.root / path).write_text(content)
+            git('add', path)
+            git('commit', '-qm', 'fixture')
+            return harness_keys(self.root, 'HEAD')
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        (self.root / 'gradle').mkdir()
+        first = commit('gradle/pt-policy.json', 'a')
+        self.assertEqual(first, commit('gradle/pt-policy.json', 'b'))
+        self.assertNotEqual(first, commit('runner', 'changed'))
+
+    def test_only_indirect_single_output_versions_can_collapse(self):
+        graph = {'root': {'modId': 'root'}, 'typed': {'modId': 'water_collection'}, 'leaf': {'modId': 'leaf'}}
+        planned = dict.fromkeys(graph, '0.0.1')
+        prior = {'components': {n: {'version': '0.0.0'} for n in graph}}
+        report = {'components': {n: {'proposed': '0.0.0'} for n in graph}}
+        report['components']['root']['proposed'] = '0.0.1'
+        self.assertEqual(contingent_versions(graph, report, planned, prior), {'leaf'})
+        self.assertFalse(contingent_versions(graph, report, planned, None))
+
     def test_gameplay_projection_keeps_forge_and_secondary_metadata(self):
         source = (b'[[mods]]\r\nmodId="owner"\r\ndisplayName = "Owned [PT 0.2.3]"\r\nversion="1.2.3"\r\n'
                   b'[[mods]]\r\nmodId="extra"\r\ndisplayName="Extra [PT 0.2.3]"\r\n')
@@ -97,6 +136,33 @@ class ProfileChecks(unittest.TestCase):
         self.assertEqual(attempt(3, 2), 'passed')
         self.assertEqual(attempt(4, 2, False), 'passed')
         self.assertEqual(len(calls), 3)
+
+    def test_incomplete_latest_invocation_cannot_resurrect_a_pass(self):
+        records = Records(self.root)
+        def run(name, log):
+            log.write_text(name)
+            return []
+        for attempt in ('1', '2'):
+            execute_all(records, ['smoke'], {'smoke': {}}, run, {'mode': 'shadow'}, False, attempt)
+        self.assertEqual(records.receipt('smoke', key({}))['attempt'], '2')
+        (self.root / 'attempts/2/smoke/start.json').unlink()
+        self.assertIsNone(records.receipt('smoke', key({})))
+
+    def test_recover_after_durable_commit_rechecks_proofs_and_never_consumes_twice(self):
+        records = Records(self.root)
+        proof = self.root / 'archive'
+        proof.write_bytes(b'original')
+        item = {'work': str(self.root), 'serial': 1, 'previous': None, 'proofs': {str(proof): jar_hash(proof)}}
+        records.put('packages/00000001.json', item)
+        records.put('pending.json', {'work': str(self.root)})
+        proof.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'packaged input changed'):
+            recover(records, self.root)
+        self.assertTrue((self.root / 'pending.json').exists())
+        proof.write_bytes(b'original')
+        self.assertEqual(recover(records, self.root), item)
+        self.assertEqual(list(records.history()), [item])
+        self.assertFalse((self.root / 'pending.json').exists())
 
     def test_interruption_never_reuses_partial_log(self):
         records = Records(self.root)
@@ -158,6 +224,43 @@ class ProfileChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'executed JUnit'):
             results(self.root, log, False, ['compileJava'])
 
+    def test_city_restart_binds_both_attempt_local_logs_and_palette(self):
+        result = {'scenario': 'restart'}
+        logs = []
+        for key_, phase in [('writer', 'restart-write'), ('reader', 'restart-read')]:
+            log = self.root / f'metropolis-{phase}.log'
+            log.write_text(phase)
+            logs.append(log)
+            result[key_] = {'scenario': phase, 'log': str(log), 'log_sha256': jar_hash(log),
+                            'seed': '7182', 'palette_profile': 'authored_modded', 'wrapper_acceptance': True}
+        receipt = self.root / 'metropolis-native-result.json'
+        receipt.write_text(json.dumps({'schema': 1, 'human_acceptance': False, 'result': result}))
+        self.assertEqual(city_proofs(self.root, 'restart', 'authored_modded'), [receipt, *logs])
+        with self.assertRaisesRegex(ValueError, 'restart-write'):
+            city_proofs(self.root, 'restart', 'vanilla_core')
+        logs[1].write_text('drift')
+        with self.assertRaisesRegex(ValueError, 'restart-read'):
+            city_proofs(self.root, 'restart', 'authored_modded')
+
+    def test_native_lane_keeps_the_unit_proof_and_goety_rejects_new_sources(self):
+        directory = self.root / 'src/test/java'
+        directory.mkdir(parents=True)
+        log = self.root / 'native.log'
+        log.write_text('> Task :compileJava\n> Task :test SKIPPED\nAll 2 required tests passed\nBUILD SUCCESSFUL\n')
+        self.assertEqual(results(self.root, log, True, ['compileJava'], compile_only=True), [])
+        (directory / 'Actual.java').touch()
+        with self.assertRaises(UnsupportedProfile):
+            results(self.root, log, True, ['compileJava'], compile_only=True)
+        proof = self.root / 'TEST-unit.xml'
+        proof.write_text('<testsuite><testcase name="ran"/></testsuite>')
+        proofs = {proof: jar_hash(proof)}
+        self.assertEqual(results(self.root, log, True, [], unit_proofs=proofs), [proof])
+        proof.write_text('altered')
+        with self.assertRaises(ArtifactDrift):
+            results(self.root, log, True, [], unit_proofs=proofs)
+        with self.assertRaisesRegex(ValueError, 'executed JUnit'):
+            results(self.root, log, True, [])
+
     def test_celestial_compile_fixture_never_enters_runtime_stage(self):
         name = 'better-celestial-events-0.1.0.jar'
         stage = self.root / 'providers'
@@ -210,6 +313,15 @@ class ProfileChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(*counts)
         self.assertEqual(check(4, 5), [])
+        profile = {'profiles': 2, 'minimum': 4, 'second_task': 'secondProfile'}
+        raw = log.read_text()
+        with self.assertRaisesRegex(ValueError, 'separate native'):
+            results(self.root, log, profile, ['headlessGameTest'])
+        log.write_text(raw.replace('All 5 required', '> Task :secondProfile\nAll 5 required'))
+        self.assertEqual(results(self.root, log, profile, ['headlessGameTest']), [])
+        log.write_text(raw + '> Task :secondProfile\n')
+        with self.assertRaisesRegex(ValueError, 'separate native'):
+            results(self.root, log, profile, ['headlessGameTest'])
 
     def test_changelog_review_covers_unpublished_versions_and_breaks(self):
         records = Records(self.root)

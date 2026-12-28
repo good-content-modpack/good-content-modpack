@@ -1,0 +1,19 @@
+// Only for the native phase. Never applied to packaging or stand-alone builds.
+gradle.beforeProject { p ->
+    // Preserve test's dependencies (including JaCoCo's compile dependencies).
+    // Only a completed same-workspace unit lane supplies this flag.
+    if (p == p.rootProject && System.getenv('GC_PT_COMPLETED_UNIT') == p.projectDir.canonicalPath) {
+        p.tasks.withType(Test).matching { it.name == 'test' }.configureEach { task ->
+            task.onlyIf('unit evidence already captured for this invocation') { false }
+        }
+    }
+    // Neither -I nor --offline propagates to Heat's second Gradle invocation.
+    if (p.name == 'create-heat-pipes-and-coolant-loops') {
+        p.tasks.withType(Exec).matching { it.name == 'headlessGameTestNoColdSweat' }.configureEach { child ->
+            child.doFirst {
+                child.args('-I', System.getenv('GC_PT_GRADLE_INIT'), '--no-build-cache', '--max-workers=2')
+                if (gradle.startParameter.offline) child.args('--offline')
+            }
+        }
+    }
+}

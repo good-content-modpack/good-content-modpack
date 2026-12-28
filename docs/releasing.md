@@ -56,7 +56,12 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 network sandbox. Do not claim offline qualification without testing all external tools and caches.
 New source inputs must be committed. Do not stash another developer's work or silently select old
 sources. The approved iteration is 0. Increment once per component on successful packaging, not
-qualification. Updates to required providers propagate conservatively through `dependsOn`. Keep
+qualification. `plan` reports an upper bound for provider changes through `dependsOn`. A dependent
+with no direct bump retains its version when recompilation under its existing label produces
+**exactly** the previous JAR digest. That edge stops propagating. Providers with additional
+class-tree outputs stay conservative. The packaged ledger, not the preview, records actual versions.
+`src/main/resources/pt-mod-inputs.json` supplies the shared mod test-tree and verification-only
+exclusions, typed providers and Lineage fixture list to the planner and Kotlin build. Keep
 Forge ranges intact: `pt_version` and `pt_display` in `META-INF/better-content-source.properties`
 are additional version fields. PT packaging appends `[PT x.y.z]` only to the primary mod's
 `displayName` in the Forge Mods list. It leaves the original Forge version, dependencies, and
@@ -82,6 +87,8 @@ nonshipping typed class tree for breaking the initial compile cycle). Their hash
 `gradle/pt-inputs.json`. Trees use the SHA-256 of compact sorted JSON mapping relative names to
 SHA-256. Never substitute a stale bootstrap or change a pin just to clear a gate. Check Packwiz
 download hashes in `~/.cache/bc/packwiz-downloads` or `BC_PACKAGE_ARTIFACT_CACHE` independently.
+Ore Deposits' `verifyBodyArt` needs Pillow. Set `GC_PT_ART_PYTHON` to the absolute path of its
+Python interpreter, or install Pillow in `~/.venv/gc-pt-art` (otherwise `python3` is used).
 The Powered Chunk Loaders native test needs `~/.cache/good-content/pt/powergrid/libpowergridNative7.so`
 (or the same file in the directory specified by `GC_PT_POWERGRID`). Only the pinned solver is
 copied to the attempt-local native library path. A missing solver blocks that test, not other
@@ -104,15 +111,23 @@ reviewed fixture edges. An absent or stale mapping anywhere falls back to the co
 for all repository suites: an unreviewed owner might have introduced a new integration. An
 `all_artifacts` mapping also expands its consumers. Unknown IDs fail planning. `plan --explain` shows these sets, not permission to skip a suite.
 The attempt's signed `plan.json` records its actual graph, order and fingerprint inputs.
+The complete policy is authenticated in the summary; individual keys bind their own review,
+resolved dependencies and common policy fields. Updating an unrelated review is not a global
+harness change. Unknown policy fields remain global. Solver and Pillow identities are local to
+their respective aggregate suites. Changed, missing or incomplete start/result pairs cannot be reused.
 
-Repositories with native profiles first get a separate `test check` lane. Dynamic Trees for
+Repositories with native profiles first get a separate `test` lane. Dynamic Trees for
 Goety has no JVM tests at the reviewed revision, so its early lane verifies actual `compileJava`
 execution rather than crediting `:test NO-SOURCE`. Both native cases remain mandatory. For other
-owners an executed `:test` and non-skipped JUnit evidence are required. Unit XML is copied
-before the aggregate lane can overwrite it. The latter runs the manifest's verification tasks and
+owners an executed `:test` and non-skipped JUnit evidence are required. Only when the same
+workspace has just passed that root test does the aggregate suppress its duplicate execution;
+the earlier log and copied XML are rehashed and retained as proofs. Failed or inherited unit
+results never authorize this. Gradle still resolves test dependencies, `check`, JaCoCo and
+all manifest verification tasks. The aggregate
 explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
 minimums are lower bounds from actual required GameTest summaries, not claimed passes. Heat requires
-two profile summaries; Metropolis scenarios have separate receipts. Underwater City's pure
+separate summaries before and after its no-Cold-Sweat task, whose nested Gradle process inherits
+the resolver script and offline setting. Metropolis scenarios have separate receipts. Underwater City's pure
 generation tests use JavaExec main classes, not JUnit. The runner requires all eight explicit
 program tasks and their completion summaries; these do not replace any native physics gate.
 Zero-case fixtures do not count.

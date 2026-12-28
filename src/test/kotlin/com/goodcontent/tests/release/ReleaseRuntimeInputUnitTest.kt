@@ -79,6 +79,21 @@ class ReleaseRuntimeInputUnitTest {
         assertNotEquals(production, productionFingerprint(city))
     }
 
+    @Test fun `only exact rebuilt equivalents retain the old contingent label`() {
+        fun build(name: String, value: Int, pt: String, prior: Path? = null): String {
+            val jar = root.resolve(name)
+            writeZip(jar, mapOf("META-INF/mods.toml" to "[[mods]]\nmodId=\"fixture\"\ndisplayName=\"Owned\"\n".toByteArray(),
+                "payload" to byteArrayOf(value.toByte())))
+            return stampRuntime(jar, ordinary, "commit", "fingerprint", pt, prior).also { assertEquals(Hashes.sha256(jar), it) }
+        }
+        val previous = build("old", 1, "0.1.0")
+        val baseline = root.resolve("old")
+        assertEquals(previous, build("same", 1, "0.1.1", baseline))
+        assertNotEquals(previous, build("direct", 1, "0.1.1"))
+        assertEquals(build("forced", 2, "0.1.1"), build("changed", 2, "0.1.1", baseline))
+        assertEquals(previous, Hashes.sha256(baseline))
+    }
+
     @Test fun `PT label is scoped to the selected mod and keeps upstream and Forge contracts intact`() {
         val descriptor = listOf("displayName=\"Top\"", "[[mods]]", "modId=\"fixture\"", "version=\"1.3.1\"",
             "displayName = \"Owned Mod\"", "[[dependencies.fixture]]", "versionRange=\"[47,)\"",

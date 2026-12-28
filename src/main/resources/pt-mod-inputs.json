@@ -1,0 +1,10 @@
+{
+  "testTrees": ["test", "tests", "gametest", "gameTest", "testFixtures"],
+  "metadata": [".gitignore", ".gitattributes", "LICENSE", "LICENSE.txt"],
+  "verificationOnly": {
+    "underwater-city-dimension": ["scripts/gradle_isolated.sh", "scripts/locked_gradle.py"],
+    "cross-mod-fixes-and-tweaks": ["gradle/native-gametest-fixture.gradle"]
+  },
+  "typedProviders": ["spices_and_seasoning", "water_collection", "nutrition_and_metabolism"],
+  "lineageProviders": ["timed_expeditions", "ore_deposits", "seed_nurseries", "spirit_shard_trading"]
+}

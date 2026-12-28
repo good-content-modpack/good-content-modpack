@@ -5,13 +5,14 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import time
 
 from pt_candidate import build, manifest, recover, validate_files, versions
 from pt_checks import ArtifactDrift, Checks, PrerequisiteError, RUNTIME, inputs_for, suites
-from pt_inputs import key, materialize, preflight, tree
+from pt_inputs import art_profile, key, materialize, preflight, tree
 from pt_graph import verification_graph
 from pt_impact import gameplay_key, harness_keys, runtime_inputs
 from pt_incidents import blockers, incident
@@ -23,12 +24,19 @@ from pt_snapshot import freeze, jar_hash
 def environment_key(pack, offline):
     java = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True)
     solver = Path(os.getenv('GC_PT_POWERGRID', Path.home() / '.cache/good-content/pt/powergrid')) / 'libpowergridNative7.so'
-    return key({'os': platform.platform(), 'arch': platform.machine(), 'java': java,
+    tools = {name: jar_hash(Path(path).resolve()) if (path := shutil.which(name)) else None
+             for name in ('java', 'javac', 'jcmd', 'kotlin', 'python3', 'node', 'git', 'Xvfb')}
+    pins = json.loads((pack / 'gradle/pt-inputs.json').read_text())
+    specific = {'repo-ore_deposits': art_profile(), 'repo-powered_chunk_loaders': key([
+        pins.pop('powergrid'), jar_hash(solver) if solver.is_file() and not solver.is_symlink() else None])}
+    common = key({'os': platform.platform(), 'arch': platform.machine(), 'java': java,
+                'tools': tools, 'python': sys.version,
                 'host': platform.node(), 'cpu': os.cpu_count(), 'offline': offline,
-                'pins': jar_hash(pack / 'gradle/pt-inputs.json'),
-                'solver': jar_hash(solver) if solver.is_file() and not solver.is_symlink() else None,
+                'pins': pins,
                 'gradle_init': tree(Path.home() / '.gradle/init.d'),
-                'jvm_options': [os.getenv(k) for k in ('JAVA_TOOL_OPTIONS', 'JAVA_HOME', 'BC_JAVA', 'GRADLE_OPTS')]})
+                'jvm_options': [os.getenv(k) for k in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
+                                                     'JAVA_OPTS', 'JAVA_HOME', 'BC_JAVA', 'GRADLE_OPTS', 'GRADLE_USER_HOME')]})
+    return common, specific
 
 
 def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None, resume=False):
@@ -83,10 +91,11 @@ def qualify(records, pack, report, item, cache, options, policy):
     if len(set(names)) != len(names):
         raise ValueError('duplicate suite')
     profile = environment_key(pack, options.offline)
-    inputs = {n: inputs_for(n, graph, commits, hashes, item['pair'], profile, policy) for n in names}
+    common, specific = profile
+    inputs = {n: inputs_for(n, graph, commits, hashes, item['pair'], [common, specific.get(n)], policy) for n in names}
     harness = harness_keys(pack, commits[PACK])
-    gameplay = gameplay_key(item, graph)
-    projected = policy.get('reviewed_language_only') and all(row['review_matches'] for row in graph.values())
+    projected = policy.get('reviewed_language_only') is True and all(row['review_matches'] for row in graph.values())
+    gameplay = gameplay_key(item, graph) if projected else None
     for name in names:
         if name in RUNTIME:
             inputs[name] = runtime_inputs(name, inputs[name], item, harness, gameplay,
@@ -143,6 +152,8 @@ def dispatch(opts, pack, records):
     print('PT', planned[PACK], 'components:', len(planned), 'policy:', policy['mode'], flush=True)
     preflight(pack, cache)
     if opts.action in ('test', 'resume'):
+        if (records.root / 'pending.json').exists():
+            raise ValueError('recover pending packaging before testing or publishing the previous serial')
         if not prior or (opts.serial and int(opts.serial) != prior['serial']):
             raise ValueError('select the latest packaged candidate; previous failures remain immutable')
         item = prior

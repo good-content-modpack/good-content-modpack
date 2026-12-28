@@ -19,7 +19,9 @@ def harness_keys(pack, head):
     common, heat, verification = {}, {}, {}
     for line in filter(None, lines):
         record, path = line.decode().split('\t', 1)
-        if path.startswith('docs/'):
+        # inputs_for binds the operative policy per suite. Hashing the whole
+        # file again here would invalidate every lane for one review refresh.
+        if path.startswith('docs/') or path in ('gradle/pt-policy.json', 'gradle/pt-inputs.json'):
             continue
         verification[path] = record
         if path.startswith('src/test/'):

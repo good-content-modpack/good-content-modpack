@@ -45,6 +45,13 @@ data class SourceUpdate(
 )
 
 private val mapper = jacksonObjectMapper()
+private data class ModInputs(
+    val testTrees: Set<String>, val metadata: Set<String>, val verificationOnly: Map<String, Set<String>>,
+    val typedProviders: Set<String>, val lineageProviders: List<String>,
+)
+private val modInputs: ModInputs by lazy {
+    requireNotNull(ActiveMod::class.java.getResourceAsStream("/pt-mod-inputs.json")).use { mapper.readValue<ModInputs>(it) }
+}
 private const val SOURCE_METADATA_ENTRY = "META-INF/better-content-source.properties"
 private const val SOURCE_METADATA_SCHEMA = "bc.custom_mod_source.v1"
 private const val RETIRED_COOKING_ARTIFACT = "better-cooking-0.1.0.jar"
@@ -130,13 +137,19 @@ fun main(args: Array<String>) {
             require(versions.keys == repositories && versions.values.all { it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) })
         }
     }
+    // Only dependent version proposals are contingent. Directly classified changes
+    // and providers with additional class-tree outputs must take their planned version.
+    val contingent = System.getenv("GC_PT_CONTINGENT").orEmpty().split(',').filter(String::isNotEmpty).toSet()
+    require(contingent.isEmpty() || (ptVersions != null && contingent.all { repo ->
+        manifest.mods.any { it.repository == repo && it.dependsOn.isNotEmpty() && it.modId !in modInputs.typedProviders }
+    })) { "invalid contingent PT component" }
     val sourceUpdates = manifest.mods.map { mod ->
         if (useBundledMods) SourceUpdate(mod.repository, mod.artifact, "not-inspected",
             readSourceCommit(root.resolve("mods").resolve(mod.artifact), mod), "bundled-input")
         else inspectSourceUpdate(root, workspace, mod).let { update ->
             when {
                 forceRebuildAll && update.status == "same" -> update.copy(status = "forced-rebuild")
-                ptVersions != null && readSourceProperties(root.resolve("mods").resolve(mod.artifact), mod)
+                ptVersions != null && mod.repository !in contingent && readSourceProperties(root.resolve("mods").resolve(mod.artifact), mod)
                     ?.getProperty("pt_version") != ptVersions[mod.repository] -> update.copy(status = "version-changed")
                 mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning" && update.status == "same" &&
                     (ptVersions == null || System.getenv("GC_PT_TYPED_REUSE") != "1") -> update.copy(status = "typed-provider-rebuild")
@@ -193,7 +206,7 @@ fun main(args: Array<String>) {
                 build(root, workspace, evidence, staging, mod, sourceUpdatesByRepository.getValue(mod.repository).let { update ->
                     if (mod.dependsOn.any { it in changedProviders })
                         update.copy(status = "dependency-changed") else update
-                }, ptVersion = ptVersions?.get(mod.repository))
+                }, ptVersion = ptVersions?.get(mod.repository), contingent = mod.repository in contingent)
             })
         }
         executor.shutdown()
@@ -348,6 +361,7 @@ internal fun build(
     sourceUpdate: SourceUpdate,
     nativeLock: Path = Path.of(System.getProperty("user.home"), ".tmp", "better-content-gradle.lock"),
     ptVersion: String? = null,
+    contingent: Boolean = false,
 ): BuiltMod {
     val repository = workspace.resolve("mod_source").resolve(mod.repository)
     val log = evidence.resolve("mod-${mod.repository}.log")
@@ -407,9 +421,9 @@ internal fun build(
     val buildEnvironment = providerBuildEnvironment(staging) + runtime.environment + when (mod.repository) {
         "lineage-world-succession-and-inheritance" -> {
             val fixture = evidence.resolve("world-axiom-compile-only").also { Files.createDirectories(it) }
-            val names = listOf("timed-dimensional-expeditions-1.0.0.jar", "ore-deposits-and-surface-samples-0.3.0.jar",
-                "the-bumblezone-seed-nurseries-0.1.0.jar", "better-celestial-events-0.1.0.jar",
-                "malum-spirit-shard-trading-1.0.1.jar")
+            val manifest = mapper.readValue<ActiveModManifest>(root.resolve("gradle/active-custom-mods.json").toFile())
+            val names = modInputs.lineageProviders.map { id -> manifest.mods.single { it.modId == id }.artifact } +
+                "better-celestial-events-0.1.0.jar"
             names.forEach { name -> Files.copy(staging.resolve(name), fixture.resolve(name)) }
             val hazards = "better-chemlib-hazards-0.2.0.jar"
             require(Files.isRegularFile(staging.resolve(hazards))) {
@@ -430,8 +444,23 @@ internal fun build(
     val commit = localSourceIdentity(repository)
     require(commit == sourceUpdate.localCommit) { "source identity changed during build: ${mod.repository}" }
     require(productionFingerprint(repository) == fingerprint) { "production inputs changed during build: ${mod.repository}" }
-    annotateJar(staged, mod, commit, fingerprint, ptVersion)
-    return BuiltMod(mod, commit, staged, Hashes.sha256(staged), "rebuilt")
+    val digest = stampRuntime(staged, mod, commit, fingerprint, ptVersion, bundled.takeIf { contingent })
+    return BuiltMod(mod, commit, staged, digest, "rebuilt")
+}
+
+internal fun stampRuntime(staged: Path, mod: ActiveMod, commit: String, fingerprint: String,
+                          version: String?, baseline: Path?): String {
+    if (baseline != null) {
+        val previous = requireNotNull(readSourceProperties(baseline, mod)?.getProperty("pt_version"))
+        require(version != null && version != previous)
+        // Compare with the previous label first: a tentative version bump must
+        // not itself make a freshly compiled identical output look different.
+        annotateJar(staged, mod, commit, fingerprint, previous)
+        val digest = Hashes.sha256(staged)
+        if (digest == Hashes.sha256(baseline)) return digest
+    }
+    annotateJar(staged, mod, commit, fingerprint, version)
+    return Hashes.sha256(staged)
 }
 
 internal fun sourceUpdateStatus(localCommit: String, bundledCommit: String?): String = when {
@@ -577,24 +606,21 @@ internal fun jarDeclaresMod(path: Path, modId: String): Boolean = runCatching {
 // trees do not. Untracked, non-ignored production files participate just like tracked files.
 internal fun isProductionInput(path: String): Boolean {
     val parts = path.split('/')
-    val testTrees = setOf("test", "tests", "gametest", "gameTest", "testFixtures")
+    val testTrees = modInputs.testTrees
     // Runtime resources can themselves be Markdown or reside in a package named tests.
     if (parts.first() == "src") return parts.getOrNull(1) !in testTrees
     if (parts.first() in setOf("build", ".gradle", ".git", "docs", "generated", "logs", "run", "runs", "native-evidence") + testTrees) return false
     return !path.endsWith(".md", ignoreCase = true) && !path.endsWith(".log") &&
-        path !in setOf(".gitignore", ".gitattributes", "LICENSE", "LICENSE.txt")
+        path !in modInputs.metadata
 }
 
 internal fun productionFingerprint(repository: Path): String = fingerprintInputs(repository, { path ->
-    // The release builds City through gradlew jar, never these two verification
-    // launchers. They must still invalidate source verification (below).
-    isProductionInput(path) && !(repository.fileName.toString() == "underwater-city-dimension" &&
-        path in setOf("scripts/gradle_isolated.sh", "scripts/locked_gradle.py"))
+    isProductionInput(path) && path !in modInputs.verificationOnly[repository.fileName.toString()].orEmpty()
 })
 
 internal fun sourceVerificationFingerprint(repository: Path): String = fingerprintInputs(repository, { path ->
-    isProductionInput(path) || path.startsWith("src/") || path.substringBefore('/') in
-        setOf("test", "tests", "gametest", "gameTest", "testFixtures") || path in setOf("AGENTS.md", ".gitignore", ".gitattributes")
+    isProductionInput(path) || path.startsWith("src/") || path.substringBefore('/') in modInputs.testTrees ||
+        path in setOf("AGENTS.md", ".gitignore", ".gitattributes")
 }, includeIgnoredSourceInputs = true)
 
 private fun fingerprintInputs(repository: Path, included: (String) -> Boolean, includeIgnoredSourceInputs: Boolean = false): String {

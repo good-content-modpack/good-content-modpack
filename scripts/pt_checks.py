@@ -9,10 +9,10 @@ import time
 import tomllib
 from xml.etree import ElementTree
 
-from pt_candidate import manifest
+from pt_candidate import manifest, MOD_INPUTS
 from pt_graph import dependencies
 from pt_installer import recipe, install
-from pt_inputs import environment, key, stage_solver, tree
+from pt_inputs import art_python, environment, key, stage_solver, tree
 from pt_plan import PACK
 from pt_snapshot import jar_hash, pinned_jars
 
@@ -20,7 +20,6 @@ RUNTIME = ('smoke', 'dimension-fonts', 'emi-pages', 'industrial-heat', 'overworl
 CITY = {'city-bootstrap': ('bootstrap', 'authored_modded'), 'city-vanilla': ('structure', 'vanilla_core'),
         'city-authored': ('structure', 'authored_modded'), 'city-collision': ('collision', 'authored_modded'),
         'city-restart': ('restart', 'authored_modded')}
-PROVIDERS = ('spices_and_seasoning', 'water_collection', 'nutrition_and_metabolism')
 
 
 class PrerequisiteError(ValueError):
@@ -51,10 +50,16 @@ def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
     # can narrow repository suites, never runtime distribution identity by default.
     by_id = {m['modId']: n for n, m in graph.items()}
     selected = set(graph)
+    # The full policy remains authenticated by the attempt summary. Invalidate a
+    # lane on changes to its own contract or resolved closure, not unrelated reviews.
+    # Unknown future policy fields are global until explicitly classified.
+    contract = {k: v for k, v in policy.items() if k not in ('reviewed', 'reviewed_language_only', 'resolutions')}
     if name.startswith(('unit-', 'compile-', 'repo-')):
-        selected = dependencies(by_id[name.split('-', 1)[1]], graph, commits, policy)
-    inputs = {'suite': name, 'policy': key(policy), 'environment': environment_key,
-              'harness': commits[PACK], 'dependencies': {n: [commits[n], hashes[n]] for n in sorted(selected)}}
+        mid = name.split('-', 1)[1]
+        selected = dependencies(by_id[mid], graph, commits, policy)
+        contract['owner'] = policy['reviewed'].get('repo-' + mid)
+    inputs = {'suite': name, 'policy': key(contract), 'environment': environment_key,
+              'dependencies': {n: [commits[n], hashes[n]] for n in sorted(selected)}}
     if name in RUNTIME or name == 'server-kit':
         inputs['distribution'] = [pair['client_sha256'], pair['server_sha256']]
     return inputs
@@ -70,9 +75,10 @@ def run(command, cwd, env, log):
 
 
 def gradle(env, offline):
+    init = env.get('GC_PT_GRADLE_INIT')
     return ['flock', '--wait', '1800', str(Path.home() / '.tmp/better-content-gradle.lock'), './gradlew',
             '--no-daemon', '--max-workers=2', '--continue', '--no-build-cache', '--rerun-tasks',
-            *(['--offline'] if offline else []), '-I', env['GC_PT_GRADLE_INIT']]
+            *(['--offline'] if offline else []), *(['-I', init] if init else [])]
 
 
 # This project's test source sets contain JavaExec entry points, not JUnit cases.
@@ -100,7 +106,7 @@ def city_programs(repo, text):
             raise ValueError(f'missing executed Underwater City contract: {task}')
 
 
-def results(repo, log, native, expected):
+def results(repo, log, native, expected, *, compile_only=False, unit_proofs=None):
     text = log.read_text(errors='replace')
     if 'BUILD SUCCESSFUL' not in text or 'Failed to start the minecraft server' in text:
         raise ValueError('missing completed build or server failed to start')
@@ -113,6 +119,10 @@ def results(repo, log, native, expected):
         if (len(counts) < profile.get('profiles', 1) or min(map(int, counts)) < profile.get('minimum', 1)
                 or re.search(r'\d+ required tests failed', text)):
             raise ValueError(f'missing or incomplete required native summary: {counts}, expected {profile}')
+        if second := profile.get('second_task'):
+            runs = re.split(rf'^> Task :{re.escape(second)}\s*$', text, flags=re.M)
+            if len(runs) != 2 or not all(re.search(r'All \d+ required tests passed', run) for run in runs):
+                raise ValueError(f'missing separate native evidence before and after {second}')
     xml = list((repo / 'build/test-results').glob('*/TEST-*.xml'))
     try:
         cases = [case for path in xml for case in ElementTree.parse(path).iter('testcase')]
@@ -122,10 +132,39 @@ def results(repo, log, native, expected):
         raise ValueError('JUnit failure in retained test evidence')
     if repo.name == 'underwater-city-dimension' and 'verifyGeneration' in expected:
         city_programs(repo, text)
+    elif compile_only:
+        # ForgeGradle creates empty test directories even in a clean Goety clone.
+        if any(p.is_file() for p in (repo / 'src/test').rglob('*')) or xml:
+            raise UnsupportedProfile('new JVM inputs in compile-only profile; review test coverage')
+    elif unit_proofs:
+        # The native lane must retain the exact earlier invocation and copied XML.
+        if not re.search(r'^> Task :test SKIPPED\s*$', text, re.M):
+            raise ValueError('native aggregate did not preserve the split unit task boundary')
+        if any(not p.is_file() or jar_hash(p) != sha for p, sha in unit_proofs.items()):
+            raise ArtifactDrift('unit evidence changed during native verification')
+        return list(unit_proofs)
     elif (repo / 'src/test').is_dir() and (not re.search(r'^> Task :test\s*$', text, re.M)
             or not any(case.find('skipped') is None for case in cases)):
         raise ValueError('test sources present without executed JUnit evidence')
     return xml
+
+
+def city_proofs(root, scenario, palette):
+    receipt = root / 'metropolis-native-result.json'
+    doc = json.loads(receipt.read_text())
+    result = doc['result']
+    if doc['schema'] != 1 or doc['human_acceptance'] is not False or result['scenario'] != scenario:
+        raise ValueError('wrong metropolis scenario or evidence scope')
+    profiles = [('restart-write', result['writer']), ('restart-read', result['reader'])] if scenario == 'restart' else [(scenario, result)]
+    proofs = [receipt]
+    for phase, row in profiles:
+        log = Path(row['log'])
+        if (row['scenario'] != phase or row['seed'] != '7182' or row['palette_profile'] != palette
+                or row['wrapper_acceptance'] is not True or not log.resolve().is_relative_to(root.resolve())
+                or log.name != f'metropolis-{phase}.log' or jar_hash(log) != row['log_sha256']):
+            raise ValueError(f'unbound metropolis evidence for {phase}')
+        proofs.append(log)
+    return proofs
 
 
 def celestial_providers(work, stage):
@@ -168,6 +207,7 @@ def bind_metadata(pack, item):
 class Checks:
     def __init__(self, work, item, offline):
         self.work, self.item, self.offline = work, item, offline
+        self.completed_units = {}
         self.pack = work / PACK
         self.graph = manifest(self.pack)
         self.reviews = json.loads((self.pack / 'gradle/pt-policy.json').read_text())['reviewed']
@@ -191,7 +231,7 @@ class Checks:
         bind_metadata(self.pack, item)
         self.env.update(BC_CUSTOM_MOD_JAR_DIR=str(self.stage), BC_CANONICAL_PACK_ROOT=str(self.pack))
         self.provider_key = tree(self.stage)
-        for mod_id in PROVIDERS:
+        for mod_id in MOD_INPUTS['typedProviders']:
             repo = self.by_id[mod_id]
             target = repo / 'build/classes/java/main'
             source = Path(item['work']) / 'mod_source' / repo.name / 'build/classes/java/main'
@@ -217,13 +257,13 @@ class Checks:
         if mid in ('heat_pipes', 'nutrition_and_metabolism'):
             props['typedWaterCompileClasses'] = providers / 'water_collection'
         if mid in ('water_collection', 'nutrition_and_metabolism'):
-            props['gameplayNoticesRuntimeJar'] = self.stage / 'hud-notification-library-1.0.1.jar'
+            props['gameplayNoticesRuntimeJar'] = self.stage / self.graph[self.by_id['hud_notifications'].name]['artifact']
         if mid == 'nutrition_and_metabolism':
             props['spicyFarmersProviderJar'] = self.stage / self.graph[self.by_id['spices_and_seasoning'].name]['artifact']
         if mid == 'lineage':
             fixtures = self.work / 'world-axiom-compile-only'
             fixtures.mkdir(exist_ok=True)
-            for pid in ('timed_expeditions', 'ore_deposits', 'seed_nurseries', 'spirit_shard_trading'):
+            for pid in MOD_INPUTS['lineageProviders']:
                 shutil.copy2(self.stage / self.graph[self.by_id[pid].name]['artifact'], fixtures)
             for file in (self.work / 'inputs/fixtures').glob('*.jar'):
                 shutil.copy2(file, fixtures)
@@ -240,6 +280,8 @@ class Checks:
             props['dimensionDrinkGameTestSelection'] = 'all'
         if mid == 'spices_and_seasoning':
             props['acceptFixtureEula'] = 'true'
+        if mid == 'ore_deposits' and not unit:
+            props['artPython'] = art_python()
         if mid == 'underwater_city':
             env['ABYSSAL_WORK_ROOT'] = str(self.work / 'city-unit')
         if mid == 'powered_chunk_loaders' and not unit:
@@ -250,19 +292,30 @@ class Checks:
                 raise ArtifactDrift('native solver changed after preflight')
             env['LD_LIBRARY_PATH'] = str(self.solver)
         definition = next(repo.glob('build.gradle*')).read_text()
+        review = self.reviews.get('repo-' + mid, {})
+        compile_only = review.get('pre_native') == 'compileJava'
         if unit:
-            expected = [self.reviews['repo-' + mid].get('pre_native', 'test')]
+            expected = ['compileJava' if compile_only else 'test']
         else:
             expected = [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
-        native = None if unit else self.reviews.get('repo-' + mid, {}).get('native')
+        native = None if unit else review.get('native')
+        if mid == 'ore_deposits' and not unit:
+            expected.append('verifyBodyArt')
         if native:
             # verifyFull is not guaranteed to run native tests (e.g. Ore Deposits).
             expected.append(native['task'])
+            args.extend(['-I', str(self.pack / 'scripts/pt-verification.gradle')])
         elif not unit and mid not in ('auto_fading_survival_hud', 'underwater_city') and any(
                 word in definition for word in ('runGameTestServer', 'headlessGameTest')):
             raise UnsupportedProfile(f'unmapped native task: {mid}; review the suite before qualification')
-        run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys(['test', 'check', *expected])), repo, env, log)
-        xml = results(repo, log, native, expected)
+        # Exclude only the exact root task already executed in this workspace.
+        # Failed, inherited, compile-only or missing unit evidence cannot grant this.
+        proofs = self.completed_units.get(mid) if native and 'test' not in expected else None
+        tasks = [] if unit else ['test', 'check']
+        if proofs:
+            env['GC_PT_COMPLETED_UNIT'] = str(repo.resolve())
+        run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys([*tasks, *expected])), repo, env, log)
+        xml = results(repo, log, native, expected, compile_only=compile_only, unit_proofs=proofs)
         if unit:
             # verifyFull may re-run :test. Keep the first lane's actual evidence immutable.
             copies = []
@@ -271,6 +324,8 @@ class Checks:
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, copy)
                 copies.append(copy)
+            if copies and not compile_only:
+                self.completed_units[mid] = {p: jar_hash(p) for p in [log, *copies]}
             return copies
         return xml
 
@@ -281,11 +336,10 @@ class Checks:
         if name.startswith(('repo-', 'unit-', 'compile-')):
             return self.repository(name.split('-', 1)[1], log, not name.startswith('repo-'))
         if name == 'pack-unit':
-            args = gradle(env, self.offline)[:-2]
             # The mod-only Gradle init is not an implicit input to the pack's
             # subprocess command contract tests, even when the outer run is offline.
             env.pop('GC_PT_GRADLE_INIT')
-            run(args + ['test'], self.pack, env, log)
+            run(gradle(env, self.offline) + ['test'], self.pack, env, log)
             return results(self.pack, log, False, ['test'])
         if name == 'recipes':
             run(['node', 'scripts/test_tacz_machine_recipes.js'], self.pack, env, log)
@@ -296,10 +350,7 @@ class Checks:
             env.update(ABYSSAL_WORK_ROOT=str(root), ABYSSAL_ACCEPT_EULA='true', ABYSSAL_SHARED_GRADLE_CACHE='true')
             run(['python3', 'scripts/run_metropolis_native.py', '--scenario', scenario, '--seed', '7182',
                  '--palette-profile', palette], self.by_id['underwater_city'], env, log)
-            proof = root / 'metropolis-native-result.json'
-            if json.loads(proof.read_text())['result']['scenario'] != scenario:
-                raise ValueError('wrong metropolis scenario')
-            return [proof]
+            return city_proofs(root, scenario, palette)
         if name not in RUNTIME and name != 'server-kit':
             raise ValueError('unknown runtime suite')
         pair = self.item['pair']

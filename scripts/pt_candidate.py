@@ -12,6 +12,8 @@ from pt_plan import git, PACK, proposal
 from pt_records import store
 from pt_snapshot import freeze, jar_hash
 
+MOD_INPUTS = json.loads((Path(__file__).resolve().parents[1] / 'src/main/resources/pt-mod-inputs.json').read_text())
+
 UPSTREAM = {
     'staaaaaaaaaaaack-fork-dynamic-item-load-management': 'frank89722/Staaaaaaaaaaaack@04bf4f52185012f5d87e2b21d52953de6074499c',
     'midgard-fork-overworld-biomes': 'SbeevYT/Midgard-Forge-1.20.1@c1971e6ebb3d8436d8e2b5195c96acf2744fd7e4',
@@ -46,13 +48,13 @@ def versions(pack, report, prior):
             continue
         root = pack if name == PACK else pack.parent / 'mod_source' / name
         diff = git(root, 'diff', '--no-renames', '--name-only', '-z', last[name]['commit'], row['commit'], '--')
-        nonshipping = ('docs/', 'src/test/', 'tests/', 'test/')
+        nonshipping = ('docs/', *(prefix + tree + '/' for tree in MOD_INPUTS['testTrees'] for prefix in ('', 'src/')))
         if name == PACK:
             nonshipping += ('src/', 'scripts/', 'test-support/')
         for path in filter(None, diff.split('\0')):
             if name == PACK and path in ('release.main.kts', 'test.main.kts', 'gradle/pt-policy.json'):
                 continue
-            if name == 'underwater-city-dimension' and path in ('scripts/gradle_isolated.sh', 'scripts/locked_gradle.py'):
+            if path in MOD_INPUTS['verificationOnly'].get(name, ()):
                 continue
             if name == PACK and path == 'gradle/pt-inputs.json':
                 def production_pins(commit):
@@ -62,7 +64,7 @@ def versions(pack, report, prior):
                 if production_pins(last[name]['commit']) == production_pins(row['commit']):
                     continue
             if path not in ('scripts/pt_installer.py', 'scripts/pt_archive.py') and (
-                    path.startswith(nonshipping) or path in ('.gitignore', 'LICENSE', 'LICENSE.txt')
+                    path.startswith(nonshipping) or path in MOD_INPUTS['metadata']
                     or ('/' not in path and path.endswith('.md'))):
                 continue
             raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
@@ -72,6 +74,15 @@ def versions(pack, report, prior):
         if planned[name] == last[name]['version']:
             planned[name] = proposal(last[name]['version'], report['iteration'], ['marginal'])
     return planned
+
+
+def contingent_versions(graph, report, planned, prior):
+    # A transitive proposal is an upper bound, never authority to relabel an
+    # unchanged JAR. Typed providers also supply class trees outside the JAR.
+    if not prior:
+        return set()
+    return {n for n, mod in graph.items() if mod['modId'] not in MOD_INPUTS['typedProviders']
+            and report['components'][n]['proposed'] == prior['components'][n]['version'] != planned[n]}
 
 
 def validate_files(item):
@@ -103,6 +114,10 @@ def packaged(pack, report, planned, prior, work, marker):
     if (graph.keys() != mods.keys() or len(provenance['mods']) != len(graph) or
             provenance['runtime_inputs'] != 'source-aware' or provenance['candidates'] != pair):
         raise ValueError('incomplete source build')
+    planned = planned.copy()
+    for name in contingent_versions(graph, report, planned, prior):
+        if mods[name]['sha256'] == prior['components'][name]['sha256']:
+            planned[name] = prior['components'][name]['version']
     components = {}
     for name, row in report['components'].items():
         component = {'version': planned[name], 'commit': row['commit'], 'origin': row['origin'],
@@ -142,7 +157,7 @@ def packaged(pack, report, planned, prior, work, marker):
             artifacts.append(file)
         components[name] = component
     typed = {name: tree(work / 'mod_source' / name / 'build/classes/java/main') for name, m in graph.items()
-             if m['modId'] in ('spices_and_seasoning', 'water_collection', 'nutrition_and_metabolism')}
+             if m['modId'] in MOD_INPUTS['typedProviders']}
     return {'schema': 'gc.pt.packaged.v1', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
             'serial': prior['serial'] + 1 if prior else 1, 'previous': key(prior) if prior else None,
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}
@@ -196,7 +211,9 @@ def build(records, pack, report, cache, force=False, offline=False):
     if prior:
         number = max(number, prior['build'])
     number = prior['build'] if identical else number + 1
-    env.update(GC_PT_VERSIONS=str(work / 'versions.json'), GC_PT_VERSION=planned[PACK], GC_PT_BUILD=str(number),
+    contingent = contingent_versions(manifest(frozen), report, planned, prior)
+    env.update(GC_PT_CONTINGENT=','.join(sorted(contingent)), GC_PT_VERSIONS=str(work / 'versions.json'),
+               GC_PT_VERSION=planned[PACK], GC_PT_BUILD=str(number),
                GC_PT_OFFLINE=str(int(offline)), BC_RELEASE_FORCE_REBUILD_ALL=str(int(force or not prior)))
     records.put('pending.json', {'work': str(work), 'planned': planned, 'build': number, 'report': report})
     result = subprocess.run(['./release.main.kts', '--runtime-tiers', 'none'], cwd=frozen, env=env)

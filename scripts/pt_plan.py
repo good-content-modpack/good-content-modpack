@@ -110,12 +110,13 @@ def main():
                                  if not baseline or version != baseline['components'][n]['version']]
             report['same_distribution'] = not report['updates']
             if opts.explain:
-                from pt_candidate import manifest
+                from pt_candidate import contingent_versions, manifest
                 from pt_checks import suites
                 from pt_graph import dependencies, verification_graph
                 policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
                 commits = {n: row['commit'] for n, row in report['components'].items()}
                 graph = verification_graph(pack, manifest(pack), commits, policy)
+                report['contingent_versions'] = sorted(contingent_versions(graph, report, planned, baseline))
                 report['verification'] = {'mode': policy['mode'], 'order': suites(graph, policy), 'components': {
                     n: {'review_matches': row['review_matches'], 'build_dependencies': row.get('dependsOn', []),
                         'verification_dependencies': sorted(dependencies(n, graph, commits, policy)),

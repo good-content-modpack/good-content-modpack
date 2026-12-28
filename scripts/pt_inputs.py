@@ -62,6 +62,27 @@ def preflight(pack, cache):
     return inputs, downloads
 
 
+def art_python():
+    local = Path.home() / '.venv/gc-pt-art/bin/python'
+    return os.getenv('GC_PT_ART_PYTHON', str(local) if local.is_file() else shutil.which('python3'))
+
+
+def art_profile():
+    # Only Ore's verifyBodyArt uses Pillow. A missing tool must not prevent
+    # independent GameTests (Gradle --continue) or qualify using an old pass.
+    python = art_python()
+    try:
+        location = subprocess.check_output([python, '-B', '-c', 'import PIL; print(PIL.__file__)'],
+                                           text=True, stderr=subprocess.PIPE, timeout=15).strip()
+        package = Path(location).resolve().parent
+        if package.name != 'PIL':
+            raise ValueError('unexpected Pillow package path')
+        return key([python, jar_hash(Path(python).resolve()), tree(package), tree(package.parent / 'pillow.libs')])
+    except (ValueError, OSError, subprocess.SubprocessError):
+        print('Ore art dependency unavailable: set GC_PT_ART_PYTHON to a Python interpreter with Pillow', flush=True)
+        return None
+
+
 def stage_solver(work):
     name = 'libpowergridNative7.so'
     digest = json.loads((work / PACK / 'gradle/pt-inputs.json').read_text())['powergrid'][name]
