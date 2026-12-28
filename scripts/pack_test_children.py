@@ -9,6 +9,7 @@ import sys
 import time
 
 
+DRAIN_SECONDS = 1
 GRACE_SECONDS = 3
 FORCE_SECONDS = 5
 POLL_SECONDS = .025
@@ -92,6 +93,12 @@ class Workload:
                 while self.signal is None and self.leader.returncode is None:
                     self.reap()
                     if self.leader.returncode is None:
+                        time.sleep(POLL_SECONDS)
+                # A single-use Gradle daemon may still be exiting after its
+                # launcher succeeds. Keep ownership until ECHILD or cleanup.
+                if self.leader.returncode == 0:
+                    deadline = time.monotonic() + DRAIN_SECONDS
+                    while self.signal is None and time.monotonic() < deadline and self.reap():
                         time.sleep(POLL_SECONDS)
         finally:
             orphaned = self.reap()

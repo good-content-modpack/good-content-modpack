@@ -71,6 +71,15 @@ class PackLockAdmissionUnit(unittest.TestCase):
         self.assertTrue(self.marker.is_file())
         self.assertFalse(self.owner.exists())
 
+    def test_supervisor_waits_for_normal_shutdown_but_rejects_leaks(self):
+        supervisor = self.root / 'scripts/pack_test_children.py'
+        result = self.execute('python3', supervisor, 'bash', '-c', '(sleep .15; touch drained) &')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.root / 'drained').is_file())
+        result = self.execute('python3', supervisor, 'bash', '-c', 'sleep 60 &')
+        self.assertEqual(75, result.returncode, result.stderr)
+        self.assertIn('outstanding children', result.stderr)
+
     def test_signaled_lock_owner_retains_lock_until_detached_writer_is_reaped(self):
         writer = self.root / 'writer.py'
         writer.write_text(textwrap.dedent('''
