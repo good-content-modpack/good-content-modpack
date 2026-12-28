@@ -251,7 +251,7 @@ class Checks:
         props = {}
         if mid in ('water_collection', 'auto_fading_survival_hud'):
             props['physiologyCompileClasses'] = providers / 'nutrition_and_metabolism'
-        if mid in ('spices_and_seasoning', 'water_collection'):
+        if mid in ('spices_and_seasoning', 'water_collection', 'machine_parts'):
             props['kaleidoscopeJar'] = self.work / '.cache/bc/packwiz-downloads/mods/kaleidoscopecookery-1.7.0-forge-mc1.20.1.jar'
         if mid in ('water_collection', 'heat_pipes', 'nutrition_and_metabolism'):
             props['typedSpiceCompileClasses'] = providers / 'spices_and_seasoning'

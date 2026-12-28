@@ -415,7 +415,7 @@ internal fun build(
             val tmp = evidence.resolve("spaceflight-gradle-tmp").also { Files.createDirectories(it) }
             listOf("-Dorg.gradle.jvmargs=-Xmx2G -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=$tmp")
         } else emptyList()) + listOf(runtime.task) +
-        if (mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning") {
+        if (mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning" || mod.modId == "machine_parts") {
             listOf("-PkaleidoscopeJar=${requirePinnedKaleidoscopeJar()}")
         } else if (mod.repository == "thirst-was-taken-water-collection-and-purification") {
             val spiceClasses = typedSourceClasses(workspace, "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning", SPICE_PLACED_EVENT)
