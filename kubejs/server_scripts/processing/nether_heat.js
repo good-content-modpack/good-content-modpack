@@ -50,9 +50,10 @@ ServerEvents.recipes(event => {
         }
         return changed
     }
-    const thermalTypes = new Set(['tconstruct:melting','tconstruct:ore_melting','tconstruct:damagable_melting',
-        'tconstruct:material_melting','tconstruct:alloy'])
-    const types = [...thermalTypes, 'forge:conditional']
+    const thermalIds = ['tconstruct:melting','tconstruct:ore_melting','tconstruct:damagable_melting',
+        'tconstruct:material_melting','tconstruct:alloy']
+    const thermalTypes = new Set(thermalIds)
+    const types = thermalIds.concat(['forge:conditional'])
     const candidates = new Map()
     types.forEach(type => event.forEachRecipe({type:type}, r => {
         if (!r.removed) candidates.set(String(r.getId()), r)

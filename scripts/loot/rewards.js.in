@@ -21,13 +21,14 @@ LootJS.modifiers(event => {
         const max = typeof stack.getMaxStackSize === 'function' ? Math.min(64, stack.getMaxStackSize()) : 64
         return count > 0 && max > 0 ? Math.ceil(count / max) : 0
     }
-    function supplementBudget(ctx, previousCap = Infinity) {
+    function supplementBudget(ctx, previousCap) {
+        if (previousCap === undefined) previousCap = Infinity
         const loot = ctx.getLoot(), capacity = Math.min(previousCap, containerSlots(ctx))
         let free = capacity
         if (capacity !== Infinity) {
             for (let i = 0; i < loot.size(); i++) free -= typeof loot.get === 'function' ? stackSlots(loot.get(i)) : 1
         }
-        return {loot, left: () => free, add(stack) {
+        return {loot: loot, left: () => free, add: function (stack) {
             const slots = stackSlots(stack)
             if (!slots || slots > free) return false
             loot.add(stack)

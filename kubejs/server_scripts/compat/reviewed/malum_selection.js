@@ -17,7 +17,7 @@ ServerEvents.recipes(event => {
         recipe.serialize()
         const data = JSON.parse(String(recipe.json))
         change(data)
-        return { id, recipe, data }
+        return { id: id, recipe: recipe, data: data }
     }
     function install(rows) {
         const staged = []

@@ -289,7 +289,7 @@ ServerEvents.recipes(function (event) {
     }
     try {
         if (!Platform.isLoaded('pneumaticcraft')) throw new Error('missing PneumaticCraft')
-        function collect(recipe) {
+        var collect = function (recipe) {
             if (recipe.removed) return
             var id = String(recipe.getId())
             recipe.serialize()
