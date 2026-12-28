@@ -55,14 +55,17 @@ internal object ReleaseMarkers {
             }))
     }
 
-    fun result(evidence: Path, runId: String, selected: ReleaseTierSelection, passed: Map<String, Path>, failed: String?, failure: String? = null) {
-        require(failed == null || failed in selected.tiers)
+    fun result(evidence: Path, runId: String, selected: ReleaseTierSelection, passed: Map<String, Path>, failure: String?,
+               failures: Map<String, String> = emptyMap()) {
+        require(failures.keys.all { it in selected.tiers && it !in passed })
+        require(failure != null || (failures.isEmpty() && passed.keys == selected.tiers.toSet()))
         create(evidence.resolve("release-result.json"), mapOf(
             "schema" to "bc.release_result.v2", "run_id" to runId,
-            "status" to if (failure != null || failed != null) "failed" else if ("smoke" in passed) "passed" else "packaged",
+            "status" to if (failure != null) "failed" else if ("smoke" in passed) "passed" else "packaged",
             "failure" to failure, "selected_runtime_tiers" to selected.tiers,
             "tiers" to allTiers.associateWith { tier ->
-                mapOf("status" to when (tier) { failed -> "failed"; in passed -> "passed"; else -> "not_run" },
+                mapOf("status" to when (tier) { in failures -> "failed"; in passed -> "passed"; else -> "not_run" },
+                    "failure" to failures[tier],
                     "receipt" to passed[tier]?.let { mapOf("path" to it.toAbsolutePath().normalize().toString(), "sha256" to Hashes.sha256(it)) })
             }))
     }

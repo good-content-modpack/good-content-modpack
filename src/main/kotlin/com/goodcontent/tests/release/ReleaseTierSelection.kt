@@ -1,5 +1,27 @@
 package com.goodcontent.tests.release
 
+import java.nio.file.Path
+import java.util.concurrent.CancellationException
+
+/** Each runner owns a distinct fixture. Never continue after cancellation or artifact drift. */
+internal fun runIndependentTiers(selection: ReleaseTierSelection, passed: MutableMap<String, Path>,
+                                 failed: MutableMap<String, String>, verifyArtifacts: () -> Unit,
+                                 run: (String) -> Path) {
+    require(passed.isEmpty() && failed.isEmpty())
+    verifyArtifacts()
+    for (tier in selection.tiers) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        try {
+            passed[tier] = run(tier)
+        } catch (error: Exception) {
+            if (error is InterruptedException || error is CancellationException || Thread.currentThread().isInterrupted) throw error
+            failed[tier] = error.message ?: error.toString()
+        }
+        verifyArtifacts()
+    }
+    check(failed.isEmpty()) { failed.entries.joinToString("\n") { "${it.key}: ${it.value}" } }
+}
+
 /** Release-time tier selection is separate from the acceptance rules inside each runner. */
 internal data class ReleaseTierSelection(val tiers: List<String>) {
     companion object {

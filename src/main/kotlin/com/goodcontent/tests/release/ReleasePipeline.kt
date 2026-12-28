@@ -159,7 +159,17 @@ fun main(args: Array<String>) {
     }
     val failures = mutableListOf<String>()
     val pending = (if (useBundledMods) emptyMap() else manifest.mods.associateBy { it.repository }).toMutableMap()
-    while (pending.isNotEmpty() && failures.isEmpty()) {
+    val unavailable = mutableSetOf<String>()
+    while (pending.isNotEmpty()) {
+        val blocked = pending.values.filter { mod -> mod.dependsOn.any { it in unavailable } }
+        if (blocked.isNotEmpty()) {
+            blocked.forEach { mod ->
+                failures += "${mod.repository}: blocked by ${mod.dependsOn.filter { it in unavailable }}"
+                unavailable += mod.repository
+                pending.remove(mod.repository)
+            }
+            continue
+        }
         val completed = built.map { it.definition.repository }.toSet()
         val rebuiltRepositories = built.filter { it.mode == "rebuilt" }.map { it.definition.repository }.toSet()
         val ready = pending.values.filter { mod -> mod.dependsOn.all { it in completed } }
@@ -178,7 +188,10 @@ fun main(args: Array<String>) {
             try {
                 built += future.get()
                 pending.remove(mod.repository)
-            } catch (error: Exception) {
+            } catch (error: java.util.concurrent.ExecutionException) {
+                if (error.cause is InterruptedException || error.cause is Error) throw error
+                unavailable += mod.repository
+                pending.remove(mod.repository)
                 failures += "${mod.repository}: ${error.cause?.message ?: error.message}"
             }
         }
@@ -256,11 +269,9 @@ fun main(args: Array<String>) {
     ReleaseMarkers.packageReady(candidates, runId, evidence.resolve("provenance.json"), inventory, tiers)
     val started = Instant.now()
     val passed = linkedMapOf<String, Path>()
-    var running: String? = null
+    val failed = linkedMapOf<String, String>()
     try {
-        tiers.tiers.forEach { tier ->
-            running = tier
-            requireStableCandidates(candidates)
+        runIndependentTiers(tiers, passed, failed, { requireStableCandidates(candidates) }) { tier ->
             val command = listOf(root.resolve("test.main.kts").toString(), tier,
                 "--client", candidates.client.toString(), "--server", candidates.server.toString())
             runLogged(root, command, evidence.resolve("$tier.log"), mapOf(
@@ -272,14 +283,12 @@ fun main(args: Array<String>) {
                 "overworld-tele-soak" -> validateOverworldTeleSoakReceipt(receipt, runId, candidates, started)
                 else -> validateSmokeEvidence(receipt, runId, candidates, started, tier)
             }
-            passed[tier] = receipt
-            running = null
+            receipt
         }
-        requireStableCandidates(candidates)
         if ("smoke" in passed) ReleaseMarkers.ready(candidates, runId, tiers, passed)
         ReleaseMarkers.result(evidence, runId, tiers, passed, null)
     } catch (error: Exception) {
-        ReleaseMarkers.result(evidence, runId, tiers, passed, running, error.message ?: error.toString())
+        ReleaseMarkers.result(evidence, runId, tiers, passed, error.message ?: error.toString(), failed)
         throw error
     }
     println("release package: ${candidates.release.resolve("package-ready.json")}")
@@ -1473,7 +1482,8 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
             if ("smoke" in passed) ReleaseMarkers.ready(pair, runId, tiers, passed)
             ReleaseMarkers.result(evidence, runId, tiers, passed, null)
         } catch (error: Exception) {
-            ReleaseMarkers.result(evidence, runId, tiers, passed, running, error.message ?: error.toString())
+            val message = error.message ?: error.toString()
+            ReleaseMarkers.result(evidence, runId, tiers, passed, message, running?.let { mapOf(it to message) }.orEmpty())
             throw error
         }
         println("fresh-source package: ${pair.release.resolve("package-ready.json")}")
