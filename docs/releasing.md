@@ -43,6 +43,13 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 
 ```sh
 ./release.main.kts plan --explain         # projected changes, dependencies and ordered suites
+./release.main.kts full --offline         # fresh source build + every suite, no publishing
+./release.main.kts diff --offline         # last passing baseline, Full if none; no publishing
+./release.main.kts status                 # also --attempt ID, --diagnostics
+./release.main.kts stop --attempt ID      # graceful stop at next workload boundary
+./release.main.kts storage                # dry-run inventory of eligible disposable files
+./release.main.kts retry --failed --attempt ID --offline
+./release.main.kts retry --suite unit-heat_pipes --tests package.Class.method --offline
 ./release.main.kts build                  # package or return an identical candidate
 ./release.main.kts test                   # latest candidate, never publish
 ./release.main.kts review                 # exact assets and changelogs; no rights granted
@@ -50,6 +57,28 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 ./release.main.kts release --force-all    # full rebuild + test; release intent
 ./release.main.kts recover                # reconcile interrupted successful packaging
 ```
+
+Full and Diff are RC requests, not publication requests. After admission a replacement asks the
+previous owner to stop, waits for its current workload to drain and takes the release lock. Stop
+without an ID targets the current owner. A checkout edit does not request replacement: the run
+uses detached committed sources, including the operative policy, harness and dependency pins.
+The suite runner queues behind the shared Gradle and pack runtime locks. Status uses authenticated
+plans/results; timings and process-tree RSS are estimates, not evidence. Pending time excludes the
+current suite and reports suites without a previous successful duration separately.
+
+Diff compares with the latest signed promotion, not the last packaged serial. It rebuilds changed
+providers and their build dependents. In shadow, **every** suite still executes; validated reuse
+would additionally require the baseline's exact receipt and intact current proofs. Full forces all
+builds and checks. Both start with server-kit then fresh Smoke; failure of either stops the run and
+leaves remaining suites unrun. Independent failures after Smoke do not cancel unrelated checks.
+
+Retry selects `--suite NAME` (repeatable), `--mod ID`, `--closure ID` (affected repository lanes),
+or `--failed` from a recorded attempt. `--tests` selects a JVM test within a single unit lane.
+Use `--attempt ID` for the reference attempt, otherwise the most recent plan is used. Commit the
+relevant fix first. Only use `--incident 'evidence ...'` for demonstrated infrastructure trouble
+or `--flake 'investigation ...'` for intentional flakiness diagnosis. Unpackaged shipping changes
+use a provider-only build; exact-pair diagnostics require a packaged fix. `diagnostics/` consumes
+no serial and confers no credit. Follow up with a clean Diff or Full.
 
 `--force-build` applies to build and release, `--force-test` to test, release and resume.
 `--offline` requests offline Gradle resolution for mod builds and repository tests. It is **not** a
@@ -87,6 +116,21 @@ If no marker exists, investigate the failed attempt and preserve the
 request; do not fabricate a package or a passing result. Each verification attempt creates new
 fixtures under `~/.tmp/`. Removing evidence there invalidates reuse. A development snapshot, a
 shadow run and an ordinary `package-ready.json` confer **no** PT publication rights.
+
+Free-space admission reserves 48 GiB for packaging or 32 GiB for verification, then rechecks
+18 GiB before runtime and 12 GiB before other checks. These are operating floors, not quotas.
+After a completed attempt the runner removes allowlisted payloads and generated worlds only from
+successful owned PT sessions. Shared verification caches and build intermediates require overall
+success. Failed fixtures, legacy trees, candidate distributions, logs, proofs and receipts remain.
+Never manually prune a referenced checkout or share writable live fixtures via hardlinks.
+
+Smoke captures connected client and server registries, tags and loaded mods. The server also records
+resolved recipes as Base64 vanilla recipe packet entries using the live serializers (not inferred
+static output graphs), effective loot, dimensions and world-generation codec data. The separate
+analytical `runtimedata dump` completeness contract is unchanged. Only after all gates and proof
+checks pass does a signed `promotions/` record atomically select a `canonical/` inventory with
+source commits, artifact identity and ZIP configuration hashes. Never delete the last good dump.
+A complete shadow baseline **does not** enable validated reuse or publication.
 
 ### Dependencies
 

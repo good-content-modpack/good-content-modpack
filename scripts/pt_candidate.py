@@ -52,7 +52,7 @@ def versions(pack, report, prior):
         if name == PACK:
             nonshipping += ('src/', 'scripts/', 'test-support/')
         for path in filter(None, diff.split('\0')):
-            if name == PACK and path in ('release.main.kts', 'test.main.kts', 'gradle/pt-policy.json'):
+            if name == PACK and path in ('release.main.kts', 'test.main.kts', 'pack-test-lock.main.kts', 'gradle/pt-policy.json'):
                 continue
             if path in MOD_INPUTS['verificationOnly'].get(name, ()):
                 continue
@@ -191,7 +191,7 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}
 
 
-def build(records, pack, report, cache, force=False, offline=False):
+def build(records, pack, report, cache, force=False, offline=False, rebuild=()):
     history = list(records.history())
     prior = history[-1] if history else None
     planned = versions(pack, report, prior)
@@ -203,7 +203,7 @@ def build(records, pack, report, cache, force=False, offline=False):
     pending = records.root / 'pending.json'
     if pending.exists():
         raise ValueError(f'interrupted package; inspect and recover {pending} before another build')
-    if identical and not force:
+    if identical and not force and not rebuild:
         return prior
     if identical and any(c['commit'] != prior['components'][n]['commit'] for n, c in report['components'].items() if n != PACK):
         raise ValueError('forced rebuild of an existing PT version requires its original mod revisions')
@@ -217,7 +217,7 @@ def build(records, pack, report, cache, force=False, offline=False):
     if prior:
         if not force:
             for name, digest in prior['typed'].items():
-                if planned[name] != prior['components'][name]['version']:
+                if name in rebuild or planned[name] != prior['components'][name]['version']:
                     continue
                 relative = Path('mod_source') / name / 'build/classes/java/main'
                 source = Path(prior['work']) / relative
@@ -242,7 +242,7 @@ def build(records, pack, report, cache, force=False, offline=False):
         number = max(number, prior['build'])
     number = prior['build'] if identical else number + 1
     contingent = contingent_versions(manifest(frozen), report, planned, prior)
-    env.update(GC_PT_CONTINGENT=','.join(sorted(contingent)), GC_PT_VERSIONS=str(work / 'versions.json'),
+    env.update(GC_PT_REBUILD=','.join(sorted(rebuild)), GC_PT_CONTINGENT=','.join(sorted(contingent)), GC_PT_VERSIONS=str(work / 'versions.json'),
                GC_PT_VERSION=planned[PACK], GC_PT_BUILD=str(number),
                GC_PT_OFFLINE=str(int(offline)), BC_RELEASE_FORCE_REBUILD_ALL=str(int(force or not prior)))
     records.put('pending.json', {'work': str(work), 'planned': planned, 'build': number, 'report': report})

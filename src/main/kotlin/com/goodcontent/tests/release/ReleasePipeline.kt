@@ -158,12 +158,15 @@ fun main(args: Array<String>) {
     require(contingent.isEmpty() || (ptVersions != null && contingent.all { repo ->
         manifest.mods.any { it.repository == repo && it.dependsOn.isNotEmpty() && it.modId !in modInputs.typedProviders }
     })) { "invalid contingent PT component" }
+    val rebuild = System.getenv("GC_PT_REBUILD").orEmpty().split(',').filter(String::isNotEmpty).toSet()
+    val diagnostic = System.getenv("GC_PT_PROVIDER_ONLY") == "1"
+    require(repositories.containsAll(rebuild) && (!diagnostic || (!useBundledMods && ptVersions == null && tiers.tiers.isEmpty())))
     val sourceUpdates = manifest.mods.map { mod ->
         if (useBundledMods) SourceUpdate(mod.repository, mod.artifact, "not-inspected",
             readSourceCommit(root.resolve("mods").resolve(mod.artifact), mod), "bundled-input")
         else inspectSourceUpdate(root, workspace, mod).let { update ->
             when {
-                forceRebuildAll && update.status == "same" -> update.copy(status = "forced-rebuild")
+                (forceRebuildAll || mod.repository in rebuild) && update.status == "same" -> update.copy(status = "forced-rebuild")
                 ptVersions != null && mod.repository !in contingent && readSourceProperties(root.resolve("mods").resolve(mod.artifact), mod)
                     ?.getProperty("pt_version") != ptVersions[mod.repository] -> update.copy(status = "version-changed")
                 mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning" && update.status == "same" &&
@@ -265,6 +268,12 @@ fun main(args: Array<String>) {
 
     runLogged(root, listOf("packwiz", "refresh"), evidence.resolve("packwiz-refresh.log"))
     runLogged(root, listOf("git", "diff", "--check"), evidence.resolve("diff-check.log"))
+    if (diagnostic) {
+        mapper.writeValue(root.parent.resolve("diagnostic-providers.json").toFile(), built.associate {
+            it.definition.repository to mapOf("commit" to it.commit, "sha256" to it.sha256, "mode" to it.mode)
+        })
+        return
+    }
     val previousReleases = releaseDirectories(root)
     runLogged(root, listOf(root.resolve("dist.sh").toString()), evidence.resolve("dist.log"))
     val candidates = locateNewRelease(root, previousReleases)
@@ -410,7 +419,8 @@ internal fun build(
     // PT cache hits already returned above. A selected rebuild must really compile.
     val buildCommand = listOf(repository.resolve("gradlew").toString()) + providerGradleFlags(
         System.getenv("GC_PT_GRADLE_INIT"), System.getenv("GC_PT_OFFLINE") == "1",
-        ptVersion != null || System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1") +
+        ptVersion != null || System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1" ||
+            System.getenv("GC_PT_PROVIDER_ONLY") == "1") +
         (if (mod.repository == "better-spaceflight") {
             val tmp = evidence.resolve("spaceflight-gradle-tmp").also { Files.createDirectories(it) }
             listOf("-Dorg.gradle.jvmargs=-Xmx2G -XX:ActiveProcessorCount=2 -Djava.io.tmpdir=$tmp")

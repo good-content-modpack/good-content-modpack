@@ -147,7 +147,7 @@ def environment(work):
     pack = work / PACK
     local = work / 'inputs'
     env = {k: v for k, v in os.environ.items() if not k.startswith(('BC_RELEASE_', 'BC_TEST_', 'BC_PACK_', 'GC_PT_'))}
-    env.update(TMPDIR=str(Path.home() / '.tmp'), BC_PACK_TEST_ROOT=str(pack), GC_PT_RELEASE_ROOT=str(pack),
+    env.update(GC_PT_QUEUE='1', TMPDIR=str(Path.home() / '.tmp'), BC_PACK_TEST_ROOT=str(pack), GC_PT_RELEASE_ROOT=str(pack),
                BC_PACKAGE_ARTIFACT_CACHE=str(work / '.cache/bc/packwiz-downloads'),
                BC_PACKAGE_SERVER_CACHE=str(local), BC_PACKAGE_FORGE_INSTALLER=str(local / 'installer'),
                BC_RELEASE_COMPILE_FIXTURE_DIR=str(local / 'fixtures'), GC_PT_MAVEN=str(local / 'maven'),

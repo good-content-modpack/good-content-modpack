@@ -1,0 +1,118 @@
+"""Isolated diagnostic selection and provider preparation; no RC or qualification writes."""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+from pt_candidate import closure, manifest, MOD_INPUTS
+from pt_checks import RUNTIME
+from pt_inputs import materialize, tree
+from pt_plan import git, PACK
+from pt_snapshot import freeze, jar_hash
+
+
+def previous(records, attempt=None):
+    paths = [p for kind in ('attempts', 'diagnostics') for p in (records.root / kind).glob('*/plan.json')
+             if p.parent.name.isdigit() and (not attempt or p.parent.name == str(attempt))]
+    if not paths:
+        raise ValueError('no recorded attempt to diagnose')
+    path = max(paths, key=lambda p: int(p.parent.name)).relative_to(records.root)
+    return path.parent, records.get(path)
+
+
+def select(records, opts, graph, names, inputs, prior):
+    base, plan = previous(records, opts.attempt)
+    if opts.failed:
+        selected = set()
+        for name in plan['order']:
+            path = base / name / 'result.json'
+            if (records.root / path).exists() and records.get(path)['status'] not in ('passed', 'inherited'):
+                selected.add(name)
+    elif opts.mod or opts.closure:
+        matches = [n for n, row in graph.items() if (opts.mod or opts.closure) in (n, row['modId'])]
+        if len(matches) != 1:
+            raise ValueError('specify an active repository or mod ID')
+        owner = matches[0]
+        selected = {n for n in names if owner in inputs[n].get('dependencies', {})
+                    and n.startswith(('unit-', 'compile-', 'repo-'))} if opts.closure else {
+            n for n in names if n in {p + graph[owner]['modId'] for p in ('repo-', 'unit-', 'compile-')}}
+    else:
+        selected = set(opts.suite or [])
+    if not selected or not selected <= set(names):
+        raise ValueError(f'choose existing suites; unmatched: {sorted(selected - set(names))}')
+    if opts.tests and (len(selected) != 1 or not next(iter(selected)).startswith(('pack-unit', 'unit-'))
+                       or not re.fullmatch(r'[A-Za-z_$][\w$]*(?:\.[\w$]+)+', opts.tests)):
+        raise ValueError('--tests requires one unit lane and a JVM class or method name')
+    if opts.incident or opts.flake:
+        if not (opts.incident or opts.flake).strip():
+            raise ValueError('provide an infrastructure incident or investigation reason')
+    else:
+        if not prior:
+            raise ValueError('no source baseline')
+        for name in selected:
+            for kind in ('diagnostics', 'attempts'):
+                for later in (records.root / kind).glob(f'*/{name}/start.json'):
+                    if int(later.parent.parent.name) > int(base.name):
+                        raise ValueError(f'{name}: newer attempt exists; compare with it instead')
+            old = plan['inputs'].get(name, {})
+            if not relevant(name, old, inputs[name], prior):
+                raise ValueError(f'{name}: no relevant committed fix since {base}; do not retry to green')
+    return [n for n in names if n in selected], str(base)
+
+
+def relevant(name, old, new, changes):
+    # A failed run's provider JARs, policy flags or a new environment alone are not a fix.
+    if name in (*RUNTIME, 'server-kit'):
+        return bool(changes) and (old.get('distribution') != new.get('distribution') or
+                                  PACK in changes and old.get('harness') != new.get('harness'))
+    owners = set(new['dependencies']) | set(old.get('dependencies', {}))
+    return bool(changes & owners) or (PACK in changes and old.get('harness') != new.get('harness'))
+
+
+def changes_since_attempt(records, pack, commits, history, attempt):
+    _, plan = previous(records, attempt)
+    before = plan.get('commits') or {n: row['commit'] for n, row in history[plan['serial']-1]['components'].items()}
+    changed = set()
+    for name, commit in commits.items():
+        if commit == before[name]:
+            continue
+        root = pack if name == PACK else pack.parent / 'mod_source' / name
+        git(root, 'merge-base', '--is-ancestor', before[name], commit)
+        files = git(root, 'diff', '--name-only', '-z', before[name], commit, '--').split('\0')
+        if any(f and not f.startswith('docs/') and not f.endswith('.md') for f in files):
+            changed.add(name)
+    return changed
+
+
+def providers(pack, report, item, cache, offline):
+    # Use the ordinary source-aware dependency waves but stop BEFORE dist, PT stamping or ledger consumption.
+    work = freeze(pack, report)
+    root = work / PACK
+    env = materialize(work, cache)
+    graph = manifest(root)
+    for name, row in graph.items():
+        old = item['components'][name]
+        target = root / 'mods' / row['artifact']
+        shutil.copy2(old['artifact'], target)
+        if jar_hash(target) != old['sha256']:
+            raise ValueError(f'provider changed: {name}')
+    changed = {n for n in graph if report['components'][n]['commit'] != item['components'][n]['compiled_commit']}
+    changed.update(n for n, row in graph.items() if row['modId'] in MOD_INPUTS['typedProviders'])
+    env.update(GC_PT_REBUILD=','.join(sorted(closure(graph, changed))), GC_PT_PROVIDER_ONLY='1',
+               GC_PT_OFFLINE=str(int(offline)))
+    subprocess.run(['./release.main.kts', '--runtime-tiers', 'none'], cwd=root, env=env, check=True)
+    built = json.loads((work / 'diagnostic-providers.json').read_text())
+    if built.keys() != graph.keys():
+        raise ValueError('incomplete diagnostic providers')
+    typed = {}
+    for n, row in built.items():
+        path = root / 'mods' / graph[n]['artifact']
+        if (row['commit'] != report['components'][n]['commit'] or jar_hash(path) != row['sha256'] or
+                (n in changed and row['mode'] != 'rebuilt')):
+            raise ValueError(f'unbound diagnostic provider: {n}')
+        row['artifact'] = str(path)
+        if graph[n]['modId'] in MOD_INPUTS['typedProviders']:
+            typed[n] = tree(work / 'mod_source' / n / 'build/classes/java/main')
+    return dict(item, work=str(work), components=built, typed=typed,
+                proofs={str(root / f): jar_hash(root / f) for f in ('pack.toml', 'index.toml')})

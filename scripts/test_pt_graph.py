@@ -40,7 +40,9 @@ class ProfileChecks(unittest.TestCase):
         early = {'compile-dtgoety' if n == 'repo-dtgoety' else 'unit-' + n[5:] for n in native}
         self.assertEqual(early, {n for n in schedule if n.startswith(('unit-', 'compile-'))})
         self.assertLess(max(schedule.index(mid) for mid in early), min(schedule.index(mid) for mid in native))
-        self.assertEqual(tuple(schedule[-len(RUNTIME):]), RUNTIME)
+        self.assertEqual(schedule[:2], ['server-kit', 'smoke'])
+        self.assertEqual(tuple(n for n in schedule if n in RUNTIME), RUNTIME)
+        self.assertEqual(tuple(schedule[1-len(RUNTIME):]), RUNTIME[1:])
         self.assertIn('repo-ore_deposits', native)
         self.assertNotIn('repo-auto_fading_survival_hud', native)
 

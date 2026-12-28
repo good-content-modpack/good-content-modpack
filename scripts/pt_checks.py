@@ -14,6 +14,7 @@ from pt_graph import dependencies
 from pt_installer import recipe, install
 from pt_inputs import art_python, environment, key, stage_solver, tree
 from pt_plan import PACK
+from pt_baseline import validate_inventory
 from pt_snapshot import jar_hash, pinned_jars
 
 RUNTIME = ('smoke', 'dimension-fonts', 'emi-pages', 'industrial-heat', 'overworld-tele-soak', 'tele-soak')
@@ -41,8 +42,8 @@ def suites(graph, policy=None):
     # Native aggregate tasks can depend on the JVM tests. Run an independent unit
     # lane first so a failed fixture never erases the completed deterministic evidence.
     early = [('compile-' if reviews[n].get('pre_native') == 'compileJava' else 'unit-') + n[5:] for n in native]
-    return (['pack-unit', 'recipes'] + early +
-            [n for n in repositories if n not in native] + native + list(CITY) + ['server-kit'] + list(RUNTIME))
+    return (['server-kit', 'smoke', 'pack-unit', 'recipes'] + early +
+            [n for n in repositories if n not in native] + native + list(CITY) + list(RUNTIME[1:]))
 
 
 def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
@@ -217,7 +218,8 @@ def bind_metadata(pack, item):
 
 
 class Checks:
-    def __init__(self, work, item, offline):
+    def __init__(self, work, item, offline, test_filter=None):
+        self.test_filter = test_filter
         self.work, self.item, self.offline = work, item, offline
         self.completed_units = {}
         self.pack = work / PACK
@@ -326,7 +328,10 @@ class Checks:
         tasks = [] if unit else ['test', 'check']
         if proofs:
             env['GC_PT_COMPLETED_UNIT'] = str(repo.resolve())
-        run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys([*tasks, *expected])), repo, env, log)
+        selection = ['--tests', self.test_filter] if self.test_filter else []
+        if selection and (not unit or compile_only):
+            raise ValueError('individual tests require a JVM test lane')
+        run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys([*tasks, *expected])) + selection, repo, env, log)
         xml = results(repo, log, native, expected, compile_only=compile_only, unit_proofs=proofs)
         if unit:
             # verifyFull may re-run :test. Keep the first lane's actual evidence immutable.
@@ -341,17 +346,24 @@ class Checks:
             return copies
         return xml
 
-    def execute(self, name, log):
-        env = self.env.copy()
+    def verify_providers(self):
         if tree(self.stage) != self.provider_key:
             raise ArtifactDrift('provider directory changed')
+        for mid in MOD_INPUTS['typedProviders']:
+            if tree(self.work / 'typed' / mid) != self.item['typed'][self.by_id[mid].name]:
+                raise ArtifactDrift(f'typed provider changed: {mid}')
+
+    def execute(self, name, log):
+        env = self.env.copy()
+        self.verify_providers()
         if name.startswith(('repo-', 'unit-', 'compile-')):
             return self.repository(name.split('-', 1)[1], log, not name.startswith('repo-'))
         if name == 'pack-unit':
             # The mod-only Gradle init is not an implicit input to the pack's
             # subprocess command contract tests, even when the outer run is offline.
             env.pop('GC_PT_GRADLE_INIT')
-            run(gradle(env, self.offline) + ['test'], self.pack, env, log)
+            selection = ['--tests', self.test_filter] if self.test_filter else []
+            run(gradle(env, self.offline) + ['test', *selection], self.pack, env, log)
             return results(self.pack, log, False, ['test'])
         if name == 'recipes':
             run(['node', 'scripts/test_tacz_machine_recipes.js'], self.pack, env, log)
@@ -387,6 +399,8 @@ class Checks:
             return [kit]
         run_id = f'pt-{time.time_ns()}'
         env.update(BC_TEST_RUN_ID=run_id, GC_PT_VALIDATE='1')
+        if name == 'smoke':
+            env['GC_PT_DUMP'] = run_id
         folder = self.pack / 'generated/test-evidence' / run_id / name
         try:
             run(['./test.main.kts', name, '--client', pair['client'], '--server', pair['server']], self.pack, env, log)
@@ -402,6 +416,11 @@ class Checks:
         if list((folder / 'tick-stalls').glob('*.error')):
             raise ValueError('tick observer failed')
         proofs = [folder / f for f in ('run.json', 'events.jsonl', 'client.log', 'server.log')]
+        if name == 'smoke':
+            for side in ('client', 'server'):
+                dump = folder / f'pt-{side}.json'
+                validate_inventory(dump, side, run_id)
+                proofs.append(dump)
         if name == 'industrial-heat':
             proofs += list(folder.rglob('heat-results.json'))
             if len(proofs) != 5:

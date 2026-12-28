@@ -14,7 +14,7 @@ require(root.resolve("release.main.kts").isFile && root.resolve("pack-test-lock.
 val internalDispatch = args.firstOrNull() == "--lock-dispatch"
 val request = if (internalDispatch) args.drop(1) else args.toList()
 val normalized = request.toMutableList()
-if (!internalDispatch && args.firstOrNull() in setOf("build", "test", "release", "resume", "recover", "review")) {
+if (!internalDispatch && args.firstOrNull() in setOf("build", "test", "release", "resume", "recover", "review", "full", "diff", "retry", "status", "stop", "storage")) {
     exitProcess(ProcessBuilder(listOf("python3", "-B", root.resolve("scripts/pt_release.py").path) + args)
         .directory(root).inheritIO().start().waitFor())
 }

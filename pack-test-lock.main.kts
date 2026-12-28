@@ -172,7 +172,7 @@ if (inherited != null) {
 Files.createDirectories(lockPath.parent)
 val channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS)
 val lock = try {
-    channel.tryLock()
+    if (System.getenv("GC_PT_QUEUE") == "1") channel.lock() else channel.tryLock()
 } catch (_: OverlappingFileLockException) {
     null
 }

@@ -1,6 +1,9 @@
 """Local PT build, qualification and resume entry point. Never issues legacy readiness markers."""
 import argparse
-import fcntl
+import pt_baseline
+import pt_retry
+import pt_storage
+from pt_control import Control, StopRun, capacity, signal_run, status
 import json
 import os
 from pathlib import Path
@@ -10,13 +13,14 @@ import subprocess
 import sys
 import time
 
-from pt_candidate import build, manifest, recover, validate_files, versions
+from pt_candidate import build, closure, manifest, recover, validate_files, versions
 from pt_checks import ArtifactDrift, Checks, PrerequisiteError, RUNTIME, inputs_for, suites
 from pt_inputs import art_profile, key, materialize, preflight, tree
 from pt_graph import verification_graph
 from pt_impact import gameplay_key, harness_keys, runtime_inputs
 from pt_incidents import blockers, incident
 from pt_plan import PACK, plan
+from pt_publish import review_inventory, publish
 from pt_records import Records
 from pt_snapshot import freeze, jar_hash
 
@@ -39,21 +43,31 @@ def environment_key(pack, offline):
     return common, specific
 
 
-def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None, resume=False):
+def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None, resume=False,
+                *, control=None, area='attempts', baseline=None, gate=False):
     outcomes = {}
     for name in names:
+        if control:
+            control.boundary('checking', suite=name)
+            capacity(records.root, 18 if name in RUNTIME else 12)
         inputs = fingerprints[name]
         fingerprint = key(inputs)
-        receipt = records.receipt(name, fingerprint)
-        same_attempt_inputs = resume and serial is not None and receipt and receipt.get('serial') == serial
-        reuse = receipt and not force and (policy['mode'] == 'validated' or same_attempt_inputs)
-        if reuse:
+        receipt = records.receipt(name, fingerprint) if area == 'attempts' else None
+        same_serial = serial is not None and receipt and receipt.get('serial') == serial
+        reusable = policy['mode'] == 'validated' and not resume
+        if baseline is not None:
+            previous = baseline.get(name, {})
+            reusable = reusable and receipt and dict(previous, status='passed') == receipt
+        if gate and name == 'smoke' and not (resume and same_serial):
+            reusable = False
+        if receipt and not force and (reusable or (resume and same_serial)):
             outcomes[name] = dict(receipt, status='inherited')
+            records.put(Path(area) / attempt / 'inherited' / (name + '.json'), outcomes[name])
             print(f'{name}: inherited from {receipt["attempt"]}', flush=True)
             continue
         reason = 'forced' if force else ('shadow reuse candidate' if receipt else 'no valid matching evidence')
         print(f'{name}: executing ({reason})', flush=True)
-        base = Path('attempts') / attempt / name
+        base = Path(area) / attempt / name
         log = records.root / base / 'execution.log'
         records.put(base / 'start.json', {'inputs': inputs, 'reason': reason})
         outcome = {'attempt': attempt, 'serial': serial, 'fingerprint': fingerprint, 'status': 'failed', 'proofs': {}}
@@ -76,14 +90,18 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             print(f'{name}: FAILED {error}', file=sys.stderr, flush=True)
         records.put(base / 'result.json', outcome)
         outcomes[name] = outcome
+        if gate and name in ('server-kit', 'smoke') and outcome['status'] != 'passed':
+            break
     return outcomes
 
 
-def qualify(records, pack, report, item, cache, options, policy):
+def qualify(records, pack, report, item, cache, options, policy, control, baseline):
     validate_files(item)
-    if versions(pack, report, item)[PACK] != item['components'][PACK]['version']:
-        raise ValueError('shipping changes require a new candidate')
+    diagnostic = options.action == 'retry'
+    area = 'diagnostics' if diagnostic else 'attempts'
     attempt = str(time.time_ns())
+    base = Path(area) / attempt
+    control.boundary('preparing', serial=item['serial'], work=str(pack.parent))
     commits = {n: c['commit'] for n, c in report['components'].items()}
     graph = verification_graph(pack, manifest(pack), commits, policy)
     hashes = {n: item['components'][n]['sha256'] for n in graph}
@@ -102,36 +120,62 @@ def qualify(records, pack, report, item, cache, options, policy):
                                           dict(policy, reviewed_language_only=projected))
         else:
             inputs[name]['harness'] = harness['verification']
-    # Every attempt owns new test output, GameTest fixtures and disposable worlds.
-    work = freeze(pack, report)
-    frozen = work / PACK
-    if (json.loads((frozen / 'gradle/pt-policy.json').read_text()) != policy or
-            environment_key(frozen, options.offline) != profile or manifest(frozen) != manifest(pack)):
-        raise ValueError('verification policy, pins or manifest changed during planning')
+    work = pack.parent
+    providers, source = item, None
+    if diagnostic:
+        changes = pt_retry.changes_since_attempt(records, pack, commits, list(records.history()), options.attempt)
+        names, source = pt_retry.select(records, options, graph, names, inputs, changes)
+        if options.shipping:
+            if set(names).intersection((*RUNTIME, 'server-kit')):
+                raise ValueError('exact pair diagnostics require a packaged fix; build first')
+            providers = pt_retry.providers(pack, report, item, cache, options.offline)
+            for data in inputs.values():
+                for owner, row in data.get('dependencies', {}).items():
+                    row[1] = providers['components'][owner]['sha256']
     materialize(work, cache)
-    checks = Checks(work, item, options.offline)
-    records.put(f'attempts/{attempt}/plan.json', {'serial': item['serial'], 'work': str(work),
-                                                 'order': names, 'graph': graph, 'inputs': inputs})
-    outcomes = execute_all(records, names, inputs, checks.execute, policy, options.force_test, attempt,
-                           item['serial'], resume=options.action == 'resume')
-    if profile != environment_key(pack, options.offline):
-        raise ValueError('verification environment changed during execution')
-    validate_files(item)
-    failed = [n for n, result in outcomes.items() if result['status'] not in ('passed', 'inherited')]
-    reproduced = blockers(records, policy.get('resolutions', {}), outcomes, item['serial'])
-    failed.extend(reproduced)
-    summary = {'schema': 'gc.pt.qualification.v1', 'attempt': attempt, 'serial': item['serial'],
-               'reproduced': reproduced,
-               'identity': key(item), 'policy': key(policy), 'results': outcomes, 'failures': failed,
-               'status': 'failed' if failed else 'shadow' if policy['mode'] == 'shadow' else 'qualified'}
-    records.put(f'attempts/{attempt}/summary.json', summary)
-    print(f'Attempt {attempt}: {summary["status"]}, {len(failed)} failures: {failed}')
-    if failed:
-        raise ValueError('qualification failed; prior evidence preserved')
+    checks = Checks(work, providers, options.offline, options.tests)
+    reference = {'serial': item['serial'], 'work': str(work), 'owned': pt_storage.identity(work),
+                 'order': names, 'graph': graph, 'inputs': inputs, 'commits': commits, 'policy': key(policy),
+                 'action': options.action, 'baseline': baseline and baseline['attempt'], 'source': source,
+                 'providers': providers['components'], 'typed': providers['typed'], 'tests': options.tests,
+                 'incident': options.incident, 'flake': options.flake}
+    records.put(base / 'plan.json', reference)
+    previous = records.get(f"attempts/{baseline['attempt']}/summary.json")['results'] if baseline else {}
+    try:
+        control.boundary('ready', attempt=attempt, area=area)
+        outcomes = execute_all(records, names, inputs, checks.execute, policy, options.force_test or diagnostic,
+                               attempt, item['serial'], resume=options.action == 'resume', control=control,
+                               area=area, baseline=previous, gate=True)
+        control.boundary('validating', suite=None)
+        if profile != environment_key(pack, options.offline):
+            raise ArtifactDrift('verification environment changed during execution')
+        checks.verify_providers()
+        validate_files(item)
+        unrun = [n for n in names if n not in outcomes]
+        failed = [n for n, result in outcomes.items() if result['status'] not in ('passed', 'inherited')]
+        reproduced = {} if diagnostic or unrun else blockers(records, policy.get('resolutions', {}), outcomes, item['serial'])
+        failed.extend(reproduced)
+        success = 'diagnostic-passed' if diagnostic else 'shadow' if policy['mode'] == 'shadow' else 'qualified'
+        summary = {'schema': 'gc.pt.diagnostic.v1' if diagnostic else 'gc.pt.qualification.v1',
+                   'attempt': attempt, 'serial': item['serial'], 'reproduced': reproduced, 'unrun': unrun,
+                   'identity': key(item), 'policy': key(policy), 'results': outcomes, 'failures': failed,
+                   'status': 'failed' if failed or unrun else success}
+        control.boundary('finalizing')
+        if summary['status'] in ('shadow', 'qualified'):
+            pt_baseline.promote(records, item, summary, reference)
+        else:
+            records.put(base / 'summary.json', summary)
+    except (Exception, KeyboardInterrupt) as exc:
+        records.put(base / 'end.json', {'reason': str(exc) or 'interrupted', 'attempt': attempt})
+        raise
+    print(f'Attempt {attempt}: {summary["status"]}, {len(failed)} failures: {failed}; {len(unrun)} unrun', flush=True)
+    print('Disposable outputs reclaimed:', pt_storage.inventory(records, base, apply=True), flush=True)
+    if failed or unrun:
+        raise ValueError('checks failed; prior evidence preserved')
     return summary
 
 
-def dispatch(opts, pack, records):
+def dispatch(opts, pack, records, control):
     if opts.action == 'recover':
         item = recover(records, pack)
         if item.get('rejected'):
@@ -142,63 +186,113 @@ def dispatch(opts, pack, records):
     if opts.action == 'review':
         if not history:
             raise ValueError('no packaged candidate to review')
-        from pt_publish import review_inventory
         print(json.dumps(review_inventory(records, history), indent=2, sort_keys=True))
         return
     prior = history[-1] if history else None
+    baseline = pt_baseline.latest(records, history)
+    if opts.action == 'full' or (opts.action == 'diff' and not baseline):
+        opts.force_build = opts.force_test = True
+        print('Full qualification' if opts.action == 'full' else 'No canonical baseline: bootstrapping Diff with Full')
+    capacity(records.root, 48 if opts.action in ('full', 'diff', 'build', 'release') else 32)
     report = plan(pack, prior)
+    if report['blockers']:
+        raise ValueError(json.dumps(report['blockers']))
+    control.boundary('freezing')
+    pack = freeze(pack, report) / PACK
     planned = versions(pack, report, prior)
+    opts.shipping = not prior or planned[PACK] != prior['components'][PACK]['version']
     policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
     if policy['schema'] != 'gc.pt.policy.v1' or policy['mode'] not in ('shadow', 'validated'):
         raise ValueError('unknown qualification policy')
     cache = Path.home() / '.cache/good-content/pt'
     print('PT', planned[PACK], 'components:', len(planned), 'policy:', policy['mode'], flush=True)
     preflight(pack, cache)
-    if opts.action in ('test', 'resume'):
+    if opts.action in ('test', 'resume', 'retry'):
+        if opts.shipping and opts.action != 'retry':
+            raise ValueError('shipping changes require a new candidate')
         if (records.root / 'pending.json').exists():
             raise ValueError('recover pending packaging before testing or publishing the previous serial')
         if not prior or (opts.serial and int(opts.serial) != prior['serial']):
             raise ValueError('select the latest packaged candidate; previous failures remain immutable')
         item = prior
     else:
-        item = build(records, pack, report, cache, opts.force_build, opts.offline)
+        rebuild = set()
+        if opts.action == 'diff' and baseline:
+            graph = manifest(pack)
+            rebuild = closure(graph, {n for n in graph if baseline['components'][n]['compiled_commit'] !=
+                                      report['components'][n]['commit']})
+            print(f"Diff from passing serial {baseline['serial']}; rebuild closure: {sorted(rebuild)}", flush=True)
+        control.boundary('packaging', work=str(pack.parent), proposed=planned[PACK])
+        item = build(records, pack, report, cache, opts.force_build, opts.offline, rebuild)
     print('Packaged serial:', item['serial'], 'workspace:', item['work'], flush=True)
     if opts.action == 'build':
         return
-    # Re-evaluate the checkout against the consumed revision, not a moving working tree.
-    verified = plan(pack, item)
-    if any(row['commit'] != verified['components'][n]['commit'] for n, row in report['components'].items()):
-        raise ValueError('source changed after planning; resume with clean sources')
-    summary = qualify(records, pack, verified, item, cache, opts, policy)
+    summary = qualify(records, pack, report, item, cache, opts, policy, control, baseline)
     if opts.action == 'release' or (opts.action == 'resume' and policy['publication']):
         if not policy['publication'] or summary['status'] != 'qualified':
             raise ValueError('publication disabled until shadow and redistribution review pass')
-        from pt_publish import publish
         publish(records, item, summary, policy)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['build', 'test', 'release', 'resume', 'recover', 'review'])
+    parser.add_argument('action', choices=['build', 'test', 'release', 'resume', 'recover', 'review',
+                                          'diff', 'full', 'retry', 'status', 'stop', 'storage'])
     parser.add_argument('serial', nargs='?', type=int)
+    parser.add_argument('--attempt', type=int)
+    parser.add_argument('--diagnostics', action='store_true')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--suite', action='append')
+    selection.add_argument('--mod')
+    selection.add_argument('--closure')
+    selection.add_argument('--failed', action='store_true')
+    parser.add_argument('--tests')
+    exception = parser.add_mutually_exclusive_group()
+    exception.add_argument('--incident')
+    exception.add_argument('--flake')
     for flag in ('force-build', 'force-test', 'force-all', 'offline'):
         parser.add_argument('--' + flag, action='store_true')
     opts = parser.parse_args()
     if opts.force_all:
         opts.force_build = opts.force_test = True
+    if opts.action == 'retry' and not any((opts.suite, opts.mod, opts.closure, opts.failed)):
+        parser.error('retry requires --suite, --failed, --mod or --closure')
+    if ((opts.action != 'retry' and any((opts.suite, opts.mod, opts.closure, opts.failed, opts.tests, opts.incident, opts.flake))) or
+            (opts.action not in ('retry', 'status', 'stop') and opts.attempt) or
+            (opts.action != 'status' and opts.diagnostics)):
+        parser.error('incompatible selector')
     if ((opts.serial is not None and (opts.action != 'resume' or opts.serial < 1)) or
             (opts.force_build and opts.action not in ('build', 'release')) or
             (opts.force_test and opts.action in ('build', 'recover', 'review'))):
         parser.error('incompatible PT arguments')
     state = Path.home() / '.local/state/good-content/pt'
+    if opts.action == 'stop':
+        signal_run(state, 'stopped', str(opts.attempt) if opts.attempt else None)
+        return
+    if opts.action in ('status', 'storage'):
+        if not (state / '.receipt-key').exists():
+            raise ValueError('no PT state')
+        records = Records(state)
+        result = (status(records, opts.attempt, diagnostics=opts.diagnostics) if opts.action == 'status'
+                  else pt_storage.inventory(records))
+        print(json.dumps(result, indent=2))
+        return
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (state / 'release.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        dispatch(opts, Path(__file__).resolve().parents[1], Records(state))
+    pack = Path(__file__).resolve().parents[1]
+    replace = opts.action in ('build', 'release', 'full', 'diff')
+    if replace:
+        # Do not cancel a healthy run for a dirty checkout or missing prerequisites.
+        capacity(state, 48)
+        admission = plan(pack)
+        if admission['blockers']:
+            raise ValueError(json.dumps(admission['blockers']))
+        preflight(pack, Path.home() / '.cache/good-content/pt')
+    with Control(state, opts.action).own(replace=replace) as control:
+        dispatch(opts, pack, Records(state), control)
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (ArtifactDrift, ValueError, OSError, KeyError, subprocess.CalledProcessError) as problem:
+    except (StopRun, ArtifactDrift, ValueError, OSError, KeyError, subprocess.CalledProcessError) as problem:
         sys.exit(f'PT stopped: {problem}')

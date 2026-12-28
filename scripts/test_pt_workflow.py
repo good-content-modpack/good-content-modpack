@@ -1,0 +1,167 @@
+"""Control-plane regressions. No runtime or live PT state."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import pt_baseline
+import pt_retry
+import pt_storage
+from pt_control import Control, StopRun, active, capacity, signal_run, status
+from pt_inputs import key
+from pt_plan import PACK
+from pt_records import Records
+from pt_release import execute_all
+from pt_snapshot import jar_hash
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.records = Records(self.root / 'state')
+        self.calls = []
+        self.order = ['server-kit', 'smoke', 'pack-unit', 'tele-soak']
+        self.inputs = {n: {'test': n} for n in self.order}
+        self.plan = {'serial': 1, 'order': self.order, 'inputs': self.inputs, 'commits': {'a': 'head'}}
+        self.fail = None
+
+    def run_check(self, name, log):
+        self.calls.append(name)
+        log.write_text(name)
+        if self.fail == name:
+            raise ValueError('fixture failure')
+        return []
+
+    def attempt(self, number, area='attempts', **kwargs):
+        self.records.put(f'{area}/{number}/plan.json', self.plan)
+        return execute_all(self.records, self.order, self.inputs, self.run_check, {'mode': 'validated'},
+                           False, str(number), 1, area=area, gate=True, **kwargs)
+
+    def test_smoke_and_kit_hard_gates_leave_unrun_not_failed_or_passed(self):
+        for i, name in enumerate(self.order[:2], 1):
+            self.calls.clear()
+            self.fail = name
+            checks = self.attempt(i)
+            self.assertEqual(self.calls, self.order[:i])
+            self.assertEqual(checks[name]['status'], 'failed')
+            self.assertEqual(status(self.records, i)['counts']['unrun'], 4-i)
+            self.assertNotIn('pack-unit', checks)
+
+    def test_no_inherited_smoke_except_explicit_same_serial_resume(self):
+        first = self.attempt(1)
+        self.calls.clear()
+        self.attempt(2, baseline=first)
+        self.assertEqual(self.calls, ['smoke'])
+        self.calls.clear()
+        self.attempt(3, resume=True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(status(self.records, 3)['counts']['inherited'], 4)
+        self.attempt(4, baseline={})
+        self.assertEqual(self.calls, self.order)
+
+    def test_diagnostic_receipts_cannot_grant_credit_or_inherit(self):
+        self.attempt(1, area='diagnostics')
+        self.assertIsNone(self.records.receipt('smoke', key(self.inputs['smoke'])))
+        self.attempt(2)
+        self.calls.clear()
+        self.attempt(3, area='diagnostics')
+        self.assertEqual(self.calls, self.order)
+        self.assertEqual(self.records.receipt('smoke', key(self.inputs['smoke']))['attempt'], '2')
+        self.assertEqual(list(self.records.history()), [])
+
+    def test_stop_after_recording_active_result_and_no_superseded_promotion(self):
+        for number, reason in enumerate(('stopped', 'superseded'), 1):
+            self.calls.clear()
+            def run(name, log):
+                signal_run(self.records.root, reason, str(number))
+                return self.run_check(name, log)
+            with Control(self.records.root, 'full').own() as owner, patch('pt_release.capacity'):
+                owner.boundary('ready', attempt=str(number))
+                with self.assertRaisesRegex(StopRun, reason):
+                    execute_all(self.records, self.order, self.inputs, run, {'mode': 'shadow'}, True,
+                                str(number), 1, gate=True, control=owner)
+                self.assertEqual(self.calls, ['server-kit'])
+                self.assertEqual(self.records.get(f'attempts/{number}/server-kit/result.json')['status'], 'passed')
+                with self.assertRaisesRegex(StopRun, reason):
+                    owner.boundary('finalizing')
+            self.assertIsNone(active(self.records.root))
+
+    def test_low_space_stops_before_launch(self):
+        with patch('pt_control.shutil.disk_usage') as space:
+            space.return_value.free = 10 * 2**30
+            with self.assertRaises(StopRun):
+                capacity(self.root, 18)
+
+    def test_retry_requires_relevant_committed_input(self):
+        old = {'dependencies': {'a': [], 'provider': []}, 'harness': 'old'}
+        for irrelevant in (set(), {'other'}, {PACK}):
+            self.assertFalse(pt_retry.relevant('unit-a', old, old, irrelevant))
+        self.assertTrue(pt_retry.relevant('unit-a', old, old, {'provider'}))
+        self.assertTrue(pt_retry.relevant('unit-a', old, dict(old, harness='new'), {PACK}))
+        self.assertFalse(pt_retry.relevant('smoke', old, old, {'a'}))
+
+    def test_failed_intermediate_package_does_not_replace_canonical(self):
+        history = [{'serial': 1}, {'serial': 2}]
+        self.assertIsNone(pt_baseline.latest(self.records, history))
+        summary = {'status': 'shadow'}
+        self.records.put('attempts/1/summary.json', summary)
+        files = {}
+        for side in ('client', 'server'):
+            path = self.records.root / 'canonical/1' / f'pt-{side}.json'
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text(side)
+            files[path.name] = jar_hash(path)
+        manifest = {'files': files, 'serial': 1, 'identity': key(history[0]), 'summary': key(summary)}
+        self.records.put('canonical/1/manifest.json', manifest)
+        self.records.put('promotions/1.json', key(manifest))
+        self.records.put('attempts/2/summary.json', {'status': 'failed'})
+        self.assertEqual(pt_baseline.latest(self.records, history), manifest)
+        with self.assertRaises(ValueError):
+            pt_baseline.promote(self.records, history[1], {'attempt': '2', 'status': 'failed'}, {})
+        self.assertEqual(pt_baseline.latest(self.records, history), manifest)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            pt_baseline.latest(self.records, history)
+
+    def test_incomplete_inventory_refused(self):
+        path = self.root / 'server.json'
+        row = {'keys': ['one'], 'tags': {'t': ['one']}}
+        data = {'schema': 'gc.pt.inventory.v1', 'side': 'server', 'run': 'one',
+                'mods': dict.fromkeys(['minecraft', 'forge', 'recipe_exports'], 'version'), 'forge': {'f': row},
+                'registries': {'minecraft:'+n: row for n in ('item', 'block', 'fluid')},
+                'recipe_count': 2, 'recipes_network_base64': {'r': 'YQ=='}}
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'recipe'):
+            pt_baseline.validate_inventory(path, 'server', 'one')
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            pt_baseline.validate_inventory(path, 'server', 'two')
+
+    def test_only_successful_owned_fixture_payloads_reclaimed(self):
+        base = Path('attempts/1')
+        work = self.root / '.tmp/pt-sources-test'
+        work.mkdir(parents=True)
+        self.records.put(base/'plan.json', dict(self.plan, owned=pt_storage.identity(work), work=str(work)))
+        results = {}
+        for name in ('smoke', 'tele-soak'):
+            session = work / PACK / 'generated/test-evidence/pt-1' / name
+            mods = session / 'fixture/client/mods'
+            mods.mkdir(parents=True)
+            for file in ('payload.jar', 'test.log', 'proof.bin'):
+                (mods/file).write_text(file)
+            (mods/'external').symlink_to(self.root, target_is_directory=True)
+            results[name] = {'attempt': '1', 'status': 'passed' if name == 'smoke' else 'failed',
+                             'proofs': {str(session/'run.json'): '', str(mods/'proof.bin'): ''}}
+        self.records.put(base/'summary.json', {'attempt': '1', 'serial': 1, 'results': results, 'status': 'failed'})
+        with patch('pathlib.Path.home', return_value=self.root):
+            self.assertEqual(pt_storage.inventory(self.records)['attempts/1']['files'], 1)
+            self.assertTrue((mods/'payload.jar').exists())
+            pt_storage.inventory(self.records, base, apply=True)
+            self.assertTrue((mods/'payload.jar').exists())
+            self.assertEqual(pt_storage.inventory(self.records)['attempts/1']['files'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

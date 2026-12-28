@@ -322,6 +322,21 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
                 receipt != null
             }
             evidence.event("dh_renderer_ready", mapOf("line" to receipt))
+            if (System.getenv("GC_PT_DUMP") != null) {
+                val clientDump = clientRoot.resolve("pt-client.json")
+                val serverDump = serverRoot.resolve("pt-server.json")
+                check(!Files.exists(clientDump) && !Files.exists(serverDump)) { "stale PT inventory" }
+                Files.createFile(clientRoot.resolve("pt-request"))
+                server!!.send("runtimedata pt-inventory")
+                server!!.waitUntil(Duration.ofMinutes(3), "connected PT registry inventories") {
+                    ensureConnected()
+                    Files.isRegularFile(clientDump) && Files.isRegularFile(serverDump)
+                }
+                for (file in listOf(clientDump, serverDump)) {
+                    Files.copy(file, evidence.directory.resolve(file.fileName))
+                }
+                evidence.event("pt_inventory_saved")
+            }
         }
     }
 
