@@ -121,6 +121,18 @@ class LootEvidenceUnit(unittest.TestCase):
         self.assertEqual({'test:native': modifier}, external)
         self.assertIn('new or missing injection provider: ' + provider, errors)
 
+    def test_conditional_spore_drop_is_a_possible_creeper_target_only(self):
+        path = 'jar!data/savage_and_ravage/modifiers/loot_tables/entities/creeper.json'
+        selector = {'type': 'names', 'config': ['minecraft:entities/creeper'],
+                    'conditions': [{'type': 'savage_and_ravage:config',
+                                    'value': 'creepers_drop_spores_after_explosion_death'}]}
+        self.assertEqual({'minecraft:entities/creeper'}, sidecar_targets(path, {'selector': selector}))
+        for change in ({'config': [ROOT_TABLE]}, {'conditions': []}, {'extra': True}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                sidecar_targets(path, {'selector': selector | change})
+        with self.assertRaises(ValueError):
+            sidecar_targets(path.replace('creeper.json', 'other.json'), {'selector': selector})
+
     def test_blueprint_and_mantle_use_path_owned_codecs_not_field_fallback(self):
         blueprint = 'jar!data/test/modifiers/loot_tables/fixture.json'
         mantle = 'jar!data/test/mantle/loot_injectors/fixture.json'

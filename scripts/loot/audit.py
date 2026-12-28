@@ -72,7 +72,14 @@ def sidecar_targets(path, doc):
     else:
         selector = doc.get('selector')
         require('name' not in doc, f'ambiguous Blueprint loot target {path}')
-        if isinstance(selector, str):
+        # Count the possible target even when the upstream spore drop is disabled.
+        # No other conditional selector has been reviewed.
+        if name == 'savage_and_ravage/modifiers/loot_tables/entities/creeper.json' and selector == {
+                'type': 'names', 'config': ['minecraft:entities/creeper'],
+                'conditions': [{'type': 'savage_and_ravage:config',
+                                'value': 'creepers_drop_spores_after_explosion_death'}]}:
+            values = selector['config']
+        elif isinstance(selector, str):
             values = [selector]
         else:
             require(isinstance(selector, dict) and set(selector) == {'type', 'config'} and
