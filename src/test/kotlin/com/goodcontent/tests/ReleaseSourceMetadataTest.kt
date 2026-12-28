@@ -23,6 +23,8 @@ class ReleaseSourceMetadataTest {
     }
 
     private fun fixture(): Path {
+        val scripts = Files.createDirectories(root.resolve("pack/scripts"))
+        Files.copy(Path.of("scripts/pack_test_children.py"), scripts.resolve("pack_test_children.py"))
         val repository = Files.createDirectories(root.resolve("mod_source/fixture"))
         git(repository, "init", "-q")
         git(repository, "config", "user.email", "fixture@example.invalid")
@@ -83,7 +85,7 @@ class ReleaseSourceMetadataTest {
     }
 
     @Test fun providerBuildArgumentOrderIsExplicitForNormalAndForcedRequests() {
-        val ordinary = listOf("--no-daemon", "--max-workers=2")
+        val ordinary = listOf("--no-daemon", "--max-workers=2", "-Pkotlin.compiler.execution.strategy=in-process")
         assertEquals(ordinary, providerGradleFlags(null, offline = false, force = false))
         assertEquals(ordinary + listOf("--no-build-cache", "--rerun-tasks"),
             providerGradleFlags(null, offline = false, force = true))
@@ -103,7 +105,7 @@ class ReleaseSourceMetadataTest {
         val privateOutputs = Files.createDirectories(root.resolve("private-outputs"))
         val built = build(pack, root, evidence, staged, privateOutputs, mod, update, nativeLock = root.resolve("fixture-gradle.lock"))
         assertEquals(privateOutputs.resolve(mod.artifact), built.jar)
-        val expected = listOf("--no-daemon", "--max-workers=2") +
+        val expected = listOf("--no-daemon", "--max-workers=2", "-Pkotlin.compiler.execution.strategy=in-process") +
             (System.getenv("GC_PT_GRADLE_INIT")?.let { listOf("-I", it) } ?: emptyList()) +
             (if (System.getenv("GC_PT_OFFLINE") == "1") listOf("--offline") else emptyList()) +
             (if (System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1") listOf("--no-build-cache", "--rerun-tasks") else emptyList()) +

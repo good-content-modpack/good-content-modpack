@@ -370,7 +370,8 @@ internal fun runtimeJarBuild(repository: Path, evidence: Path, mod: ActiveMod): 
 }
 
 internal fun providerGradleFlags(init: String?, offline: Boolean, force: Boolean): List<String> =
-    listOf("--no-daemon", "--max-workers=2") +
+    // --no-daemon alone still leaves KotlinCompileDaemon outside the build JVM.
+    listOf("--no-daemon", "--max-workers=2", "-Pkotlin.compiler.execution.strategy=in-process") +
         (init?.let { listOf("-I", it) } ?: emptyList()) +
         (if (offline) listOf("--offline") else emptyList()) +
         (if (force) listOf("--no-build-cache", "--rerun-tasks") else emptyList())
@@ -1579,6 +1580,7 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                 val runtime = runtimeJarBuild(repository, evidence, mod)
                 runLogged(repository, listOf("flock", "--wait", "1800", nativeLock.toString(),
                     repository.resolve("gradlew").toString(), "--no-daemon", "--max-workers=2",
+                    "-Pkotlin.compiler.execution.strategy=in-process",
                     "--no-build-cache", "--rerun-tasks", runtime.task) +
                     freshGradleProperties(source, staging), evidence.resolve("fresh-${mod.repository}.log"),
                     providerBuildEnvironment(staging) + runtime.environment, supervisorRoot = root)

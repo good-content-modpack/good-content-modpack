@@ -77,7 +77,8 @@ def run(command, cwd, env, log):
 def gradle(env, offline):
     init = env.get('GC_PT_GRADLE_INIT')
     return ['flock', '--wait', '1800', str(Path.home() / '.tmp/better-content-gradle.lock'), './gradlew',
-            '--no-daemon', '--max-workers=2', '--continue', '--no-build-cache', '--rerun-tasks',
+            '--no-daemon', '--max-workers=2', '-Pkotlin.compiler.execution.strategy=in-process',
+            '--continue', '--no-build-cache', '--rerun-tasks',
             *(['--offline'] if offline else []), *(['-I', init] if init else [])]
 
 
