@@ -60,7 +60,7 @@ ServerEvents.recipes(function (event) {
     })
     const glyphs = BC_FORMAL_MAGIC.glyphs.concat(BC_FORMAL_MAGIC.addon_glyphs)
     for (let i = 0; i < glyphs.length; i++) {
-        const glyphOutput = glyphs[i][0].indexOf(':') >= 0 ? glyphs[i][0] : 'ars_nouveau:glyph_' + glyphs[i][0]
+        var glyphOutput = glyphs[i][0].indexOf(':') >= 0 ? glyphs[i][0] : 'ars_nouveau:glyph_' + glyphs[i][0]
         if (bcFormalExists(glyphOutput)) event.remove({ output: glyphOutput })
     }
     BC_FORMAL_MAGIC.quarantined_glyphs.forEach(function (entry) { event.remove({ output: entry.id }) })
