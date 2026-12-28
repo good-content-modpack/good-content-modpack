@@ -1,4 +1,5 @@
 """Normalize distribution ZIP headers, preserving member content and Unix permissions."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -16,9 +17,22 @@ def normalize(path):
             entry.external_attr = old.external_attr
             entry.create_system = old.create_system
             entry.compress_type = zipfile.ZIP_STORED if old.is_dir() else zipfile.ZIP_DEFLATED
-            entry.file_size = old.file_size
-            with source.open(old) as src, target.open(entry, 'w') as dst:
-                shutil.copyfileobj(src, dst, 1024 * 1024)
+            # Packwiz exports map iteration order into both top-level client lists.
+            # Preserve every entry, including duplicates; never sort gameplay arrays.
+            if old.filename == 'manifest.json':
+                doc = json.loads(source.read(old))
+                doc['files'].sort(key=lambda f: (f['projectID'], f['fileID'], json.dumps(f, sort_keys=True)))
+                target.writestr(entry, json.dumps(doc, sort_keys=True, indent=2) + '\n')
+            elif old.filename == 'modlist.html':
+                lines = source.read(old).splitlines()
+                if (not lines or lines[0] != b'<ul>' or lines[-1] != b'</ul>' or
+                        not all(s.startswith(b'<li>') and s.endswith(b'</li>') for s in lines[1:-1])):
+                    raise ValueError('unknown Packwiz modlist format')
+                target.writestr(entry, b'\r\n'.join([lines[0], *sorted(lines[1:-1]), lines[-1], b'']))
+            else:
+                entry.file_size = old.file_size
+                with source.open(old) as src, target.open(entry, 'w') as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
     os.replace(out, path)
 
 

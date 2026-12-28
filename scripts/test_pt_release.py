@@ -128,6 +128,23 @@ class Qualification(unittest.TestCase):
         for term in ('libraries', 'maven', 'installer', 'diet_bootstrap', 'hazards', 'celestial'):
             self.assertIn(term, str(error.exception))
 
+    def test_packwiz_listing_order_is_not_a_distribution_change(self):
+        entries = [{'projectID': i, 'fileID': 100 + i, 'required': True} for i in (4, 2, 4)]
+        result = []
+        for index, sequence in enumerate([entries, sorted(entries, key=lambda e: e['projectID'])]):
+            path = self.root / f'packwiz-{index}.zip'
+            with ZipFile(path, 'x') as jar:
+                jar.writestr('manifest.json', json.dumps({'files': sequence, 'minecraft': {'versions': [2, 1]}}))
+                jar.writestr('modlist.html', '<ul>\n' + ''.join(f"<li>{e['projectID']}</li>\n" for e in sequence) + '</ul>\n')
+            normalize(path)
+            with ZipFile(path) as jar:
+                data = json.loads(jar.read('manifest.json'))
+                self.assertEqual(data['minecraft']['versions'], [2, 1])
+                self.assertCountEqual(data['files'], entries)
+                self.assertEqual(jar.read('modlist.html').count(b'<li>4</li>'), 2)
+            result.append(jar_hash(path))
+        self.assertEqual(*result)
+
     def test_archives_reproducible_and_payload_bound(self):
         hashes = []
         for index in range(3):
