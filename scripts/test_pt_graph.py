@@ -11,6 +11,7 @@ from pt_checks import (ArtifactDrift, PrerequisiteError, UnsupportedProfile, bin
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
+from pt_impact import gameplay_descriptor
 from pt_inputs import key
 from pt_publish import changes_for, reviewed_notes, scan, tested_kit as verified_kit
 from pt_records import Records
@@ -66,8 +67,19 @@ class ProfileChecks(unittest.TestCase):
             return dependencies('consumer', bound, commits, policy)
         self.assertEqual(deps(), {'consumer', 'fixture', 'provider'})
         self.assertNotIn('dependsOn', graph['consumer'])
+        policy['reviewed']['repo-other']['head'] = 'outdated'
+        self.assertEqual(deps(), set(graph))
+        policy['reviewed']['repo-other']['head'] = commits['other']
         policy['reviewed']['repo-provider']['head'] = 'outdated'
         self.assertEqual(deps(), set(graph))
+
+    def test_gameplay_projection_keeps_forge_and_secondary_metadata(self):
+        source = (b'[[mods]]\r\nmodId="owner"\r\ndisplayName = "Owned [PT 0.2.3]"\r\nversion="1.2.3"\r\n'
+                  b'[[mods]]\r\nmodId="extra"\r\ndisplayName="Extra [PT 0.2.3]"\r\n')
+        expected = source.replace(b'Owned [PT 0.2.3]', b'Owned')
+        self.assertEqual(gameplay_descriptor(source, 'owner', '0.2.3'), expected)
+        self.assertEqual(gameplay_descriptor(source, 'owner', '0.2.4'), source)
+        self.assertNotEqual(gameplay_descriptor(source.replace(b'1.2.3', b'1.2.5'), 'owner', '0.2.3'), expected)
 
     def test_resume_same_serial_only_in_shadow(self):
         records = Records(self.root)

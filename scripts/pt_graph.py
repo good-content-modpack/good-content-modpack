@@ -1,9 +1,6 @@
 """Bind verification edges to selected Git objects, independently of production build order."""
-from pathlib import Path
 import re
 import subprocess
-
-from pt_plan import PACK
 
 
 def verification_graph(pack, graph, commits, policy):
@@ -36,6 +33,12 @@ def verification_graph(pack, graph, commits, policy):
         bound[name] = dict(row, verification=sorted(mentioned | providers),
                            review_matches=review.get('head') == commits[name],
                            full_cohort=bool(review.get('all_artifacts')))
+    # A changed owner could have gained a new integration that its previous consumers
+    # do not mention. Do not infer independence merely from those consumers' old edges.
+    unknown = sorted(n for n, row in bound.items() if not row['review_matches'])
+    if unknown:
+        for row in bound.values():
+            row.update(full_cohort=True, unreviewed=unknown)
     return bound
 
 

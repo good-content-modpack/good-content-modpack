@@ -100,8 +100,9 @@ A `reviewed` entry binds `unit-<modId>` and `repo-<modId>` to a source `head` an
 `providers` (mod IDs). The verifier reads Git versions of Gradle declarations, launch scripts and
 fixture descriptors to supplement the build DAG with literal references to other mods. Verification
 edges may be cyclic. Their closure includes the owner, transitive providers and any additional
-reviewed fixture edges. Absent, stale or `all_artifacts` mappings require the complete cohort.
-Unknown IDs fail planning. `plan --explain` shows these sets, not permission to skip a suite.
+reviewed fixture edges. An absent or stale mapping anywhere falls back to the complete cohort
+for all repository suites: an unreviewed owner might have introduced a new integration. An
+`all_artifacts` mapping also expands its consumers. Unknown IDs fail planning. `plan --explain` shows these sets, not permission to skip a suite.
 The attempt's signed `plan.json` records its actual graph, order and fingerprint inputs.
 
 Repositories with native profiles first get a separate JVM `test check` lane. Its XML is copied
@@ -111,7 +112,9 @@ minimums are lower bounds from actual required GameTest summaries, not claimed p
 two profile summaries; Metropolis scenarios have separate receipts. Zero-case fixtures do not count.
 Runtime
 receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
-`reviewed_language_only` projection is for the two soaks only and is off by default. Smoke always
+`reviewed_language_only` projection is for the two soaks only and is off by default. It ignores
+only validated language data and the per-build identity (including the matching primary Forge
+label suffix), not changes to Forge versions or secondary mod declarations. Smoke always
 requires the exact pair. Inherited evidence retains its original attempt and paths. No stale,
 failed, missing, interrupted or modified result is a pass. Failure collection continues across
 independent suites, with both soaks last. Unresolved reproducible watchdog signatures are listed

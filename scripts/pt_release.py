@@ -86,8 +86,13 @@ def qualify(records, pack, report, item, cache, options, policy):
     inputs = {n: inputs_for(n, graph, commits, hashes, item['pair'], profile, policy) for n in names}
     harness = harness_keys(pack, commits[PACK])
     gameplay = gameplay_key(item, graph)
-    for name in RUNTIME:
-        inputs[name] = runtime_inputs(name, inputs[name], item, harness, gameplay, policy)
+    projected = policy.get('reviewed_language_only') and all(row['review_matches'] for row in graph.values())
+    for name in names:
+        if name in RUNTIME:
+            inputs[name] = runtime_inputs(name, inputs[name], item, harness, gameplay,
+                                          dict(policy, reviewed_language_only=projected))
+        else:
+            inputs[name]['harness'] = harness['verification']
     # Every attempt owns new test output, GameTest fixtures and disposable worlds.
     work = freeze(pack, report)
     frozen = work / PACK
