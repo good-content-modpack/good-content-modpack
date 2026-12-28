@@ -62,6 +62,21 @@ def preflight(pack, cache):
     return inputs, downloads
 
 
+def stage_solver(work):
+    name = 'libpowergridNative7.so'
+    digest = json.loads((work / PACK / 'gradle/pt-inputs.json').read_text())['powergrid'][name]
+    source = Path(os.getenv('GC_PT_POWERGRID', Path.home() / '.cache/good-content/pt/powergrid')) / name
+    if not source.is_file() or jar_hash(source) != digest:
+        raise ValueError(f'missing or changed native solver: {source}')
+    # Never add a directory of unrelated, unverified native libraries to LD_LIBRARY_PATH.
+    directory = work / 'inputs' / 'powergrid'
+    directory.mkdir()
+    shutil.copy2(source, directory / name)
+    if jar_hash(directory / name) != digest:
+        raise ValueError('native solver changed during staging')
+    return directory
+
+
 def materialize(work, cache):
     pack = work / PACK
     inputs, downloads = preflight(pack, cache)
@@ -80,8 +95,11 @@ def materialize(work, cache):
         dest = paths / name
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(downloads / name, dest)
-        if jar_hash(dest) != jar_hash(downloads / name):
-            raise ValueError(f'changed during copy: {name}')
+        digest = inputs[name]
+        with dest.open('rb') as stream:
+            algorithm = {40: 'sha1', 64: 'sha256', 128: 'sha512'}[len(digest)]
+            if hashlib.file_digest(stream, algorithm).hexdigest() != digest:
+                raise ValueError(f'Packwiz input changed since preflight: {name}')
     shutil.copytree(local / 'diet_bootstrap', work / 'mod_source/diet-nutrition-and-metabolism/build/classes/java/main')
     for repo in [pack, *sorted((work / 'mod_source').iterdir())]:
         wrapper = repo / 'gradle/bootstrap-wrapper.py'

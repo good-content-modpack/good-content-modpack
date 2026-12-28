@@ -6,9 +6,12 @@ import unittest
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from pt_candidate import manifest
-from pt_checks import results, suites, RUNTIME
+from pt_checks import (ArtifactDrift, PrerequisiteError, UnsupportedProfile, bind_metadata,
+                       results, suites, RUNTIME)
+from pt_plan import PACK
+from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
-from pt_publish import scan
+from pt_publish import scan, tested_kit as verified_kit
 from pt_records import Records
 from pt_release import execute_all
 
@@ -90,6 +93,42 @@ class ProfileChecks(unittest.TestCase):
             execute_all(records, ['smoke'], {'smoke': {}}, cancel, {'mode': 'shadow'}, False, '1', 1)
         self.assertEqual(records.get('attempts/1/smoke/result.json')['status'], 'interrupted')
 
+    def test_blocked_unsupported_and_unsafe_are_different(self):
+        records = Records(self.root)
+        calls = []
+        def fail(name, log):
+            calls.append(name)
+            raise {'missing': PrerequisiteError, 'unknown': UnsupportedProfile, 'changed': ArtifactDrift}[name](name)
+        order = ['missing', 'unknown', 'changed', 'never']
+        with self.assertRaises(ArtifactDrift):
+            execute_all(records, order, dict.fromkeys(order, {}), fail, {'mode': 'shadow'}, False, '1', 1)
+        self.assertEqual(calls, order[:-1])
+        self.assertEqual([records.get(f'attempts/1/{n}/result.json')['status'] for n in calls],
+                         ['blocked', 'unsupported', 'interrupted'])
+
+    def test_frozen_baseline_is_replaced_only_by_authenticated_candidate_metadata(self):
+        source, target = self.root / PACK, self.root / 'verify'
+        source.mkdir()
+        (target / 'gradle').mkdir(parents=True)
+        (target / 'mods').mkdir()
+        jar = target / 'mods/fixture.jar'
+        jar.write_bytes(b'new')
+        (target / 'gradle/active-custom-mods.json').write_text(json.dumps({'mods': [{'artifact': 'fixture.jar'}]}))
+        index = source / 'index.toml'
+        index.write_text(f'hash-format="sha256"\n[[files]]\nfile="mods/fixture.jar"\nhash="{jar_hash(jar)}"\n')
+        pack = source / 'pack.toml'
+        pack.write_text(f'[index]\nfile="index.toml"\nhash-format="sha256"\nhash="{jar_hash(index)}"\n')
+        item = {'work': str(self.root), 'proofs': {str(f): jar_hash(f) for f in [index, pack]}}
+        (target / 'index.toml').write_text('baseline')
+        bind_metadata(target, item)
+        self.assertEqual(index.read_bytes(), (target / 'index.toml').read_bytes())
+        jar.write_bytes(b'old')
+        with self.assertRaisesRegex(ValueError, 'pin mismatch'):
+            bind_metadata(target, item)
+        index.write_text('changed')
+        with self.assertRaisesRegex(ValueError, 'metadata drift'):
+            bind_metadata(target, item)
+
     def test_native_minimums_and_profile_counts(self):
         log = self.root / 'task.log'
         def check(*counts):
@@ -100,6 +139,24 @@ class ProfileChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(*counts)
         self.assertEqual(check(4, 5), [])
+
+    def test_publication_requires_the_tested_kit_for_this_exact_pair(self):
+        kit = self.root / 'server-kit.zip'
+        with ZipFile(kit, 'x') as stream:
+            stream.writestr('manifest.json', json.dumps({'schema': 'gc.server-kit.v1', 'client': 'c', 'server': 's'}))
+        pair = {'client_sha256': 'c', 'server_sha256': 's'}
+        receipt = {'status': 'passed', 'proofs': {str(kit): jar_hash(kit)}}
+        summary = {'results': {'server-kit': receipt}}
+        self.assertEqual(verified_kit(summary, pair), kit)
+        with self.assertRaisesRegex(ValueError, 'different candidate'):
+            verified_kit(summary, dict(pair, client_sha256='different'))
+        receipt['status'] = 'failed'
+        with self.assertRaisesRegex(ValueError, 'missing tested'):
+            verified_kit(summary, pair)
+        receipt['status'] = 'inherited'
+        kit.write_bytes(b'replacement')
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            verified_kit(summary, pair)
 
     def test_nested_release_members_and_java_world_package(self):
         jar = self.root / 'runtime.jar'

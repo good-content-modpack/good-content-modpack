@@ -1,24 +1,38 @@
 """One frozen verification workspace per attempt. Never copy worlds or resume a running test."""
 import json
-import os
+import tempfile
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import time
+import tomllib
 from xml.etree import ElementTree
 
 from pt_candidate import manifest
 from pt_graph import dependencies
-from pt_inputs import environment, key, tree
+from pt_installer import recipe, install
+from pt_inputs import environment, key, stage_solver, tree
 from pt_plan import PACK
-from pt_snapshot import jar_hash
+from pt_snapshot import jar_hash, pinned_jars
 
 RUNTIME = ('smoke', 'dimension-fonts', 'emi-pages', 'industrial-heat', 'overworld-tele-soak', 'tele-soak')
 CITY = {'city-bootstrap': ('bootstrap', 'authored_modded'), 'city-vanilla': ('structure', 'vanilla_core'),
         'city-authored': ('structure', 'authored_modded'), 'city-collision': ('collision', 'authored_modded'),
         'city-restart': ('restart', 'authored_modded')}
 PROVIDERS = ('spices_and_seasoning', 'water_collection', 'nutrition_and_metabolism')
+
+
+class PrerequisiteError(ValueError):
+    status = 'blocked'
+
+
+class UnsupportedProfile(PrerequisiteError):
+    status = 'unsupported'
+
+
+class ArtifactDrift(Exception):
+    """Unsafe to continue executing; keep completed receipts and interrupt the attempt."""
 
 
 def suites(graph, policy=None):
@@ -28,7 +42,7 @@ def suites(graph, policy=None):
     # Native aggregate tasks can depend on the JVM tests. Run an independent unit
     # lane first so a failed fixture never erases the completed deterministic evidence.
     return (['pack-unit', 'recipes'] + ['unit-' + n[5:] for n in native] +
-            [n for n in repositories if n not in native] + native + list(CITY) + list(RUNTIME))
+            [n for n in repositories if n not in native] + native + list(CITY) + ['server-kit'] + list(RUNTIME))
 
 
 def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
@@ -40,7 +54,7 @@ def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
         selected = dependencies(by_id[name[5:]], graph, commits, policy)
     inputs = {'suite': name, 'policy': key(policy), 'environment': environment_key,
               'harness': commits[PACK], 'dependencies': {n: [commits[n], hashes[n]] for n in sorted(selected)}}
-    if name in RUNTIME:
+    if name in RUNTIME or name == 'server-kit':
         inputs['distribution'] = [pair['client_sha256'], pair['server_sha256']]
     return inputs
 
@@ -85,6 +99,26 @@ def results(repo, log, native, expected):
     return xml
 
 
+def bind_metadata(pack, item):
+    # freeze() intentionally starts with the committed baseline index. Once we
+    # stage the candidate JARs, test the exact refreshed metadata, not that baseline.
+    source = Path(item['work']) / PACK
+    for name in ('index.toml', 'pack.toml'):
+        path = source / name
+        expected = item['proofs'][str(path)]
+        if jar_hash(path) != expected:
+            raise ValueError(f'candidate metadata drift: {name}')
+        shutil.copy2(path, pack / name)
+        if jar_hash(pack / name) != expected:
+            raise ValueError(f'metadata changed during staging: {name}')
+    index = tomllib.loads((pack / 'pack.toml').read_text())['index']
+    if (index['file'], index['hash-format'], index['hash']) != ('index.toml', 'sha256', jar_hash(pack / 'index.toml')):
+        raise ValueError('candidate Packwiz index hash mismatch')
+    for relative, digest in pinned_jars(pack).items():
+        if jar_hash(pack / relative) != digest:
+            raise ValueError(f'candidate Packwiz pin mismatch: {relative}')
+
+
 class Checks:
     def __init__(self, work, item, offline):
         self.work, self.item, self.offline = work, item, offline
@@ -93,6 +127,12 @@ class Checks:
         self.reviews = json.loads((self.pack / 'gradle/pt-policy.json').read_text())['reviewed']
         self.by_id = {m['modId']: work / 'mod_source' / n for n, m in self.graph.items()}
         self.env = environment(work)
+        try:
+            self.solver = stage_solver(work)
+            self.solver_error = None
+        except (ValueError, OSError) as error:
+            self.solver_error = str(error)
+            print('PowerGrid native prerequisite blocked:', error, flush=True)
         self.stage = work / 'providers'
         self.stage.mkdir()
         for n, row in self.graph.items():
@@ -102,6 +142,7 @@ class Checks:
             if jar_hash(file) != component['sha256']:
                 raise ValueError(f'provider drift: {n}')
             shutil.copy2(file, self.pack / 'mods' / file.name)
+        bind_metadata(self.pack, item)
         self.env.update(BC_CUSTOM_MOD_JAR_DIR=str(self.stage), BC_CANONICAL_PACK_ROOT=str(self.pack))
         self.provider_key = tree(self.stage)
         for mod_id in PROVIDERS:
@@ -151,8 +192,13 @@ class Checks:
             props['acceptFixtureEula'] = 'true'
         if mid == 'underwater_city':
             env['ABYSSAL_WORK_ROOT'] = str(self.work / 'city-unit')
-        if mid == 'powered_chunk_loaders' and os.getenv('GC_PT_POWERGRID'):
-            env['LD_LIBRARY_PATH'] = os.environ['GC_PT_POWERGRID']
+        if mid == 'powered_chunk_loaders' and not unit:
+            if self.solver_error:
+                raise PrerequisiteError(self.solver_error)
+            pin = json.loads((self.pack / 'gradle/pt-inputs.json').read_text())['powergrid']['libpowergridNative7.so']
+            if jar_hash(self.solver / 'libpowergridNative7.so') != pin:
+                raise ArtifactDrift('native solver changed after preflight')
+            env['LD_LIBRARY_PATH'] = str(self.solver)
         definition = next(repo.glob('build.gradle*')).read_text()
         expected = [] if unit else [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
         native = None if unit else self.reviews.get('repo-' + mid, {}).get('native')
@@ -161,7 +207,7 @@ class Checks:
             expected.append(native['task'])
         elif not unit and mid not in ('auto_fading_survival_hud', 'underwater_city') and any(
                 word in definition for word in ('runGameTestServer', 'headlessGameTest')):
-            raise ValueError(f'unmapped native task: {mid}; review the suite before qualification')
+            raise UnsupportedProfile(f'unmapped native task: {mid}; review the suite before qualification')
         run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys(['test', 'check', *expected])), repo, env, log)
         xml = results(repo, log, native, expected)
         if unit:
@@ -178,11 +224,14 @@ class Checks:
     def execute(self, name, log):
         env = self.env.copy()
         if tree(self.stage) != self.provider_key:
-            raise ValueError('provider directory changed')
+            raise ArtifactDrift('provider directory changed')
         if name.startswith(('repo-', 'unit-')):
             return self.repository(name[5:], log, name.startswith('unit-'))
         if name == 'pack-unit':
             args = gradle(env, self.offline)[:-2]
+            # The mod-only Gradle init is not an implicit input to the pack's
+            # subprocess command contract tests, even when the outer run is offline.
+            env.pop('GC_PT_GRADLE_INIT')
             run(args + ['test'], self.pack, env, log)
             return results(self.pack, log, False, ['test'])
         if name == 'recipes':
@@ -198,9 +247,28 @@ class Checks:
             if json.loads(proof.read_text())['result']['scenario'] != scenario:
                 raise ValueError('wrong metropolis scenario')
             return [proof]
-        if name not in RUNTIME:
+        if name not in RUNTIME and name != 'server-kit':
             raise ValueError('unknown runtime suite')
         pair = self.item['pair']
+        for side in ('client', 'server'):
+            file = Path(pair[side])
+            if not file.is_file() or file.is_symlink() or jar_hash(file) != pair[side + '_sha256']:
+                raise ArtifactDrift(f'{side} ZIP changed before {name}')
+        if name == 'server-kit':
+            from pt_publish import scan
+            client = Path(pair['client'])
+            kit = log.parent / 'server-kit.zip'
+            recipe(client, Path(pair['server']), kit)
+            scan(client)
+            scan(kit)
+            with tempfile.TemporaryDirectory(dir=self.work) as temp:
+                output = Path(temp) / 'server.zip'
+                install(kit, client, self.work / 'inputs', self.work / '.cache/bc/packwiz-downloads', output)
+                if jar_hash(output) != pair['server_sha256']:
+                    raise ValueError('server kit did not reconstruct the packaged server')
+            log.write_text(json.dumps({'kit': jar_hash(kit), 'server': pair['server_sha256'],
+                                       'client': pair['client_sha256']}) + '\n')
+            return [kit]
         run_id = f'pt-{time.time_ns()}'
         env.update(BC_TEST_RUN_ID=run_id, GC_PT_VALIDATE='1')
         folder = self.pack / 'generated/test-evidence' / run_id / name

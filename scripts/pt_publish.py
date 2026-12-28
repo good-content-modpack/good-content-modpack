@@ -5,13 +5,11 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import shutil
-import tempfile
 import zipfile
 
 from pt_candidate import manifest, validate_files
 from pt_checks import suites
 from pt_inputs import key
-from pt_installer import recipe, install
 from pt_plan import PACK, git
 from pt_records import store
 from pt_snapshot import jar_hash
@@ -110,6 +108,21 @@ def send(repo, head, tag, title, notes, assets):
         raise ValueError('post-publication verification failed')
 
 
+def tested_kit(summary, pair):
+    receipt = summary['results']['server-kit']
+    matches = [(Path(p), sha) for p, sha in receipt['proofs'].items() if Path(p).name == 'server-kit.zip']
+    if receipt['status'] not in ('passed', 'inherited') or len(matches) != 1:
+        raise ValueError('missing tested server kit')
+    path, digest = matches[0]
+    if jar_hash(path) != digest:
+        raise ValueError('tested server kit changed')
+    with zipfile.ZipFile(path) as bundle:
+        index = json.loads(bundle.read('manifest.json'))
+        if index['schema'] != 'gc.server-kit.v1' or any(index[s] != pair[s + '_sha256'] for s in ('client', 'server')):
+            raise ValueError('tested server kit belongs to a different candidate')
+    return path
+
+
 def publish(records, item, summary, policy):
     gate(records, item, summary, policy)
     history = list(records.history())
@@ -133,15 +146,8 @@ def publish(records, item, summary, policy):
         folder = records.root / 'publication' / summary['attempt'] / name
         folder.mkdir(parents=True)
         if name == PACK:
-            # Never publish the complete Forge server. Verify that locally authorized
-            # external inputs plus the reviewed kit reproduce the qualified archive.
-            work = Path(item['work'])
-            client = Path(item['pair']['client'])
-            kit = folder / 'server-kit.zip'
-            recipe(client, Path(item['pair']['server']), kit)
-            with tempfile.TemporaryDirectory(dir=Path.home() / '.tmp') as temp:
-                install(kit, client, work / 'inputs', work / '.cache/bc/packwiz-downloads', Path(temp) / 'server.zip')
-            files = {'client.zip': client, 'server-kit.zip': kit}
+            # Never publish the complete Forge server or regenerate an installer at upload time.
+            files = {'client.zip': Path(item['pair']['client']), 'server-kit.zip': tested_kit(summary, item['pair'])}
         else:
             file = Path(row['artifact'])
             files = {file.name: file}

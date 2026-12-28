@@ -52,7 +52,16 @@ def versions(pack, report, prior):
         for path in filter(None, diff.split('\0')):
             if name == PACK and path in ('release.main.kts', 'test.main.kts', 'gradle/pt-policy.json'):
                 continue
-            if path.startswith(nonshipping) or path in ('.gitignore', 'LICENSE', 'LICENSE.txt') or ('/' not in path and path.endswith('.md')):
+            if name == PACK and path == 'gradle/pt-inputs.json':
+                def production_pins(commit):
+                    pins = json.loads(git(root, 'show', f'{commit}:{path}'))
+                    pins.pop('powergrid', None)  # native test-only solver; never staged for packaging
+                    return pins
+                if production_pins(last[name]['commit']) == production_pins(row['commit']):
+                    continue
+            if path not in ('scripts/pt_installer.py', 'scripts/pt_archive.py') and (
+                    path.startswith(nonshipping) or path in ('.gitignore', 'LICENSE', 'LICENSE.txt')
+                    or ('/' not in path and path.endswith('.md'))):
                 continue
             raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
     changed = closure(graph, [n for n in graph if planned[n] != last[n]['version']])
@@ -74,7 +83,7 @@ def packaged(pack, report, planned, prior, work, marker):
     if receipt['schema'] != 'bc.package_ready.v1' or receipt['status'] != 'packaged':
         raise ValueError('no verified package')
     pair = receipt['candidates']
-    artifacts = [marker]
+    artifacts = [marker, pack / 'index.toml', pack / 'pack.toml']
     for side in ('client', 'server'):
         path = marker.parent / side / 'good-content.zip'
         if str(path) != pair[side] or jar_hash(path) != pair[side + '_sha256']:

@@ -81,8 +81,12 @@ nonshipping typed class tree for breaking the initial compile cycle). Their hash
 `gradle/pt-inputs.json`. Trees use the SHA-256 of compact sorted JSON mapping relative names to
 SHA-256. Never substitute a stale bootstrap or change a pin just to clear a gate. Check Packwiz
 download hashes in `~/.cache/bc/packwiz-downloads` or `BC_PACKAGE_ARTIFACT_CACHE` independently.
-`GC_PT_POWERGRID` selects the Linux native solver directory for the Powered Chunk Loaders test
-only. The local Maven script is applied per command, not installed globally.
+The Powered Chunk Loaders native test needs `~/.cache/good-content/pt/powergrid/libpowergridNative7.so`
+(or the same file in the directory specified by `GC_PT_POWERGRID`). Only the pinned solver is
+copied to the attempt-local native library path. A missing solver blocks that test, not other
+suites. The local Maven script is applied per mod command, never installed globally or leaked
+into the pack's subprocess contract tests. Pack checks pair candidate JARs with the authenticated
+post-packaging `index.toml` and `pack.toml` rather than the pre-build source index.
 
 ### Evidence and safety
 
@@ -127,9 +131,11 @@ The publisher refuses absent exact-asset rights records, nonpublic repositories,
 secret or world content (also inside nested JARs and ZIPs), conflicting tags and mismatched uploads. It does not change repository
 visibility, replace published files, or grant redistribution rights. The production server ZIP
 contains third-party libraries; do not approve that ZIP merely because local testing passed.
-The publisher never uploads that server ZIP. It constructs a server kit, requires exact local
-reconstruction of the qualified ZIP, and checks the kit and client hashes against the rights
-review. The kit contains the standalone installer, a digest manifest and selected text configs,
+The publisher never uploads that server ZIP. Before Smoke, the `server-kit` suite constructs a
+kit and requires byte-exact local reconstruction of the candidate server. Publication takes the
+kit directly from that suite's authenticated passing evidence, checks both manifest bindings and
+checks kit and client digests against the rights review. It never regenerates the installer at
+upload time. Treat changes to the embedded `scripts/pt_installer.py` as shipping changes. The kit contains the standalone installer, a digest manifest and selected text configs,
 not Forge libraries or third-party mod binaries. It makes no network requests. Extract `install.py`
 from the verified kit and run:
 

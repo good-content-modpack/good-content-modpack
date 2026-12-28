@@ -10,7 +10,7 @@ import sys
 import time
 
 from pt_candidate import build, manifest, recover, validate_files, versions
-from pt_checks import Checks, RUNTIME, inputs_for, suites
+from pt_checks import ArtifactDrift, Checks, PrerequisiteError, RUNTIME, inputs_for, suites
 from pt_inputs import key, materialize, preflight, tree
 from pt_graph import verification_graph
 from pt_impact import gameplay_key, harness_keys, runtime_inputs
@@ -22,11 +22,11 @@ from pt_snapshot import freeze, jar_hash
 
 def environment_key(pack, offline):
     java = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True)
-    powergrid = os.getenv('GC_PT_POWERGRID')
+    solver = Path(os.getenv('GC_PT_POWERGRID', Path.home() / '.cache/good-content/pt/powergrid')) / 'libpowergridNative7.so'
     return key({'os': platform.platform(), 'arch': platform.machine(), 'java': java,
                 'host': platform.node(), 'cpu': os.cpu_count(), 'offline': offline,
                 'pins': jar_hash(pack / 'gradle/pt-inputs.json'),
-                'solver': tree(Path(powergrid)) if powergrid else None,
+                'solver': jar_hash(solver) if solver.is_file() and not solver.is_symlink() else None,
                 'gradle_init': tree(Path.home() / '.gradle/init.d'),
                 'jvm_options': [os.getenv(k) for k in ('JAVA_TOOL_OPTIONS', 'JAVA_HOME', 'BC_JAVA', 'GRADLE_OPTS')]})
 
@@ -53,9 +53,12 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             proofs = run(name, log)
             outcome['proofs'] = {str(file): jar_hash(file) for file in [log, *proofs]}
             outcome['status'] = 'passed'
-        except KeyboardInterrupt:
-            records.put(base / 'result.json', dict(outcome, status='interrupted'))
+        except (KeyboardInterrupt, ArtifactDrift) as error:
+            records.put(base / 'result.json', dict(outcome, status='interrupted', reason=str(error)))
             raise
+        except PrerequisiteError as error:
+            outcome.update(status=error.status, reason=str(error))
+            print(f'{name}: {error.status} {error}', file=sys.stderr, flush=True)
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
             outcome['reason'] = str(error)
             if name in RUNTIME:
@@ -172,5 +175,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as problem:
+    except (ArtifactDrift, ValueError, OSError, KeyError, subprocess.CalledProcessError) as problem:
         sys.exit(f'PT stopped: {problem}')
