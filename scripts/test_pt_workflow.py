@@ -82,6 +82,13 @@ class Workflow(unittest.TestCase):
         self.assertIn('./release.main.kts retry --suite pack-unit --attempt 7 --offline', text)
         self.assertNotIn('--incident', text)
         self.assertNotIn('--flake', text)
+        self.records.put('diagnostics/12/plan.json', self.plan)
+        self.records.put('diagnostics/12/pack-unit/start.json', {'inputs': self.inputs['pack-unit']})
+        self.records.put('diagnostics/12/pack-unit/result.json', {'status': 'passed'})
+        self.records.put('attempts/13/smoke/start.json', {'inputs': self.inputs['smoke']})
+        updated = status(self.records, 7)
+        self.assertEqual(updated['counts'], report['counts'])
+        self.assertIn('retry --suite pack-unit --attempt 12 --offline', brief(updated))
         log = self.root / 'example.log'
         self.assertEqual(failure_excerpt(log), [])
         log.write_text('[industrial-heat] {"type":"heat_case","status":"failed","reason":"lost age"}\n')

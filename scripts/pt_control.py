@@ -161,6 +161,22 @@ def retry_command(name, attempt, offline):
                       (['--offline'] if offline else []))
 
 
+def retry_reference(records, name, attempt):
+    # Match retry admission: a newer start supersedes the comparison point,
+    # even when it was diagnostic and cannot replace the RC failure.
+    latest = max((path for area in ('attempts', 'diagnostics')
+                  for path in (records.root / area).glob(f'*/{name}/start.json')
+                  if path.parent.parent.name.isdigit() and int(path.parent.parent.name) > int(attempt)),
+                 key=lambda p: int(p.parent.parent.name), default=None)
+    if latest is None:
+        return str(attempt)
+    base = latest.parent.parent.relative_to(records.root)
+    records.get(base / name / 'start.json')
+    if name not in records.get(base / 'plan.json')['order']:
+        raise ValueError('retry reference not in signed plan')
+    return base.name
+
+
 def recovery_commands(records, report, policy):
     """Advice only. Admission and proof verification remain the runner's job."""
     if (report.get('outcome') != 'incomplete' or report.get('active') or report.get('diagnostic')
@@ -281,7 +297,7 @@ def status(records, attempt=None, *, diagnostics=False):
             why = (row.get('incident') or {}).get('signature') or row.get('reason') or state
             failures[why.replace(str(log), '<log>')].append({
                 'suite': name, 'log': str(log), 'excerpt': row.get('excerpt') or failure_excerpt(log),
-                'retry': retry_command(name, attempt, plan.get('offline', False))})
+                'retry': retry_command(name, retry_reference(records, name, attempt), plan.get('offline', False))})
     # Do not extrapolate fast failures into expected runtimes for long soaks.
     unknown = set(pending)
     estimate = 0
