@@ -12,7 +12,8 @@
     ],
     "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning": [
       "src/nativeFixture/java/com/goodcontent/spicesandseasoning/cultivation/CultivationGameTests.java",
-      "src/nativeFixture/java/com/goodcontent/spicesandseasoning/tree/TreeEcologyNativeSupport.java"
+      "src/nativeFixture/java/com/goodcontent/spicesandseasoning/tree/TreeEcologyNativeSupport.java",
+      "src/nativeFixture/resources/data/spices_and_seasoning/structures/tree_ecology.nbt"
     ]
   },
   "typedProviders": ["spices_and_seasoning", "water_collection", "nutrition_and_metabolism"],

@@ -105,6 +105,11 @@ class ReleaseRuntimeInputUnitTest {
             assertNotEquals(before, sourceVerificationFingerprint(spices))
             assertEquals(production, productionFingerprint(spices))
         }
+        val beforeTemplate = sourceVerificationFingerprint(spices)
+        val structures = Files.createDirectories(spices.resolve("src/nativeFixture/resources/data/spices_and_seasoning/structures"))
+        Files.writeString(structures.resolve("tree_ecology.nbt"), "fixture only")
+        assertNotEquals(beforeTemplate, sourceVerificationFingerprint(spices))
+        assertEquals(production, productionFingerprint(spices))
         Files.writeString(fixture.resolve("Unreviewed.java"), "unknown")
         assertNotEquals(production, productionFingerprint(spices))
     }
