@@ -1,5 +1,6 @@
 """Generate the wilderness datapack and the owned fields in Structurify. Default: check."""
 import argparse
+import guarded
 import csv
 import json
 from templates import ROOT, PACK, DATA, DESIGNS, template
@@ -243,14 +244,22 @@ def files():
     for tag, values in TAG_ADDITIONS.items():
         ns, path = tag.split(':')
         yield PACK/f'data/{ns}/tags/worldgen/biome/{path}.json', dict(replace=False, values=sorted(values))
+    yield from guarded.files()
     for family, variants in DESIGNS.items():
         key = PREFIX + family
         elements = []
         for i, (_, *layers) in enumerate(variants, 1):
             path = f'wilderness/{family}_{i}'
             yield DATA/f'structures/{path}.nbt', template(family, layers)
-            elements.append(dict(weight=1, element=dict(element_type='minecraft:single_pool_element',
-                location='good_content:'+path, processors='minecraft:empty', projection='rigid')))
+        # 120 tickets: even split between the original finds and contested sites.
+        neutral = [f'wilderness/{family}_{i}' for i in range(1, len(variants)+1)]
+        tiers = [[f'guarded/{site}' for site in group.split()] for group in guarded.MATCHES[family]]
+        for paths, tickets in zip([neutral, *tiers], (60, 36, 18, 6), strict=True):
+            if tickets % len(paths):
+                raise ValueError(f'Uneven variant weights for {family}')
+            for path in paths:
+                elements.append(dict(weight=tickets//len(paths), element=dict(element_type='minecraft:single_pool_element',
+                    location=f'good_content:{path}', processors='minecraft:empty', projection='rigid')))
         yield DATA/f'worldgen/template_pool/wilderness/{family}.json', dict(name=key, fallback='minecraft:empty', elements=elements)
         yield DATA/f'worldgen/structure/wilderness/{family}.json', dict(type='minecraft:jigsaw',
             biomes=sorted(HABITAT[family]), step='surface_structures', spawn_overrides={},
@@ -284,7 +293,7 @@ def main():
             stale.append(path)
     if stale:
         raise SystemExit('Review stale outputs: '+str(stale))
-    print(f'{len(expected)} files; {len(DESIGNS)} families; {sum(map(len, DESIGNS.values()))} templates')
+    print(f'{len(expected)} files; {len(DESIGNS)} neutral and {len(guarded.SITES)} guarded families; {sum(p.suffix == ".nbt" for p in expected)} templates')
 
 
 if __name__ == '__main__':

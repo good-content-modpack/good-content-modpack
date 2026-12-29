@@ -3,7 +3,7 @@
   "fallback": "minecraft:empty",
   "elements": [
     {
-      "weight": 1,
+      "weight": 20,
       "element": {
         "element_type": "minecraft:single_pool_element",
         "location": "good_content:wilderness/forager_1",
@@ -12,7 +12,7 @@
       }
     },
     {
-      "weight": 1,
+      "weight": 20,
       "element": {
         "element_type": "minecraft:single_pool_element",
         "location": "good_content:wilderness/forager_2",
@@ -21,10 +21,37 @@
       }
     },
     {
-      "weight": 1,
+      "weight": 20,
       "element": {
         "element_type": "minecraft:single_pool_element",
         "location": "good_content:wilderness/forager_3",
+        "processors": "minecraft:empty",
+        "projection": "rigid"
+      }
+    },
+    {
+      "weight": 36,
+      "element": {
+        "element_type": "minecraft:single_pool_element",
+        "location": "good_content:guarded/infested_windthrow_3",
+        "processors": "minecraft:empty",
+        "projection": "rigid"
+      }
+    },
+    {
+      "weight": 18,
+      "element": {
+        "element_type": "minecraft:single_pool_element",
+        "location": "good_content:guarded/feeding_ground_2",
+        "processors": "minecraft:empty",
+        "projection": "rigid"
+      }
+    },
+    {
+      "weight": 6,
+      "element": {
+        "element_type": "minecraft:single_pool_element",
+        "location": "good_content:guarded/bears_larder_3",
         "processors": "minecraft:empty",
         "projection": "rigid"
       }

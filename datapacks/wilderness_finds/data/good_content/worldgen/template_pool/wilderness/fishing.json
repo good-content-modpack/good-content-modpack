@@ -3,7 +3,7 @@
   "fallback": "minecraft:empty",
   "elements": [
     {
-      "weight": 1,
+      "weight": 30,
       "element": {
         "element_type": "minecraft:single_pool_element",
         "location": "good_content:wilderness/fishing_1",
@@ -12,10 +12,37 @@
       }
     },
     {
-      "weight": 1,
+      "weight": 30,
       "element": {
         "element_type": "minecraft:single_pool_element",
         "location": "good_content:wilderness/fishing_2",
+        "processors": "minecraft:empty",
+        "projection": "rigid"
+      }
+    },
+    {
+      "weight": 36,
+      "element": {
+        "element_type": "minecraft:single_pool_element",
+        "location": "good_content:guarded/infested_windthrow_2",
+        "processors": "minecraft:empty",
+        "projection": "rigid"
+      }
+    },
+    {
+      "weight": 18,
+      "element": {
+        "element_type": "minecraft:single_pool_element",
+        "location": "good_content:guarded/terror_bird_nest_1",
+        "processors": "minecraft:empty",
+        "projection": "rigid"
+      }
+    },
+    {
+      "weight": 6,
+      "element": {
+        "element_type": "minecraft:single_pool_element",
+        "location": "good_content:guarded/terror_bird_nest_2",
         "processors": "minecraft:empty",
         "projection": "rigid"
       }

@@ -77,6 +77,53 @@ class Finds(unittest.TestCase):
                 self.assertFalse(remaining)
         self.assertEqual(buried,12)  # Also leaves 18 raised barrels.
 
+    def test_guarded_pools_and_residents(self):
+        paths = set((DATA/'structures/guarded').glob('*.nbt'))
+        self.assertEqual(len(paths), 30)
+        self.assertEqual(len({p.read_bytes() for p in paths}), 30)
+        referenced = set()
+        for family in DESIGNS:
+            pool = load(DATA/f'worldgen/template_pool/wilderness/{family}.json')
+            weights = [0, 0, 0, 0]
+            for item in pool['elements']:
+                key = item['element']['location'].removeprefix('good_content:')
+                if key.startswith('wilderness/'):
+                    weights[0] += item['weight']
+                    continue
+                path = DATA/f'structures/{key}.nbt'
+                referenced.add(path)
+                tier, = [i for i, group in enumerate(gen.guarded.MATCHES[family], 1)
+                         if path.stem in group.split()]
+                weights[tier] += item['weight']
+                t = NbtReader(gzip.decompress(path.read_bytes())).root()
+                box, = [b for b in t['blocks'] if 'nbt' in b]
+                self.assertEqual(box['nbt'], {'id':'minecraft:barrel', 'LootTable':LOOT[family]})
+                resident, = t['entities']
+                self.assertEqual(resident['pos'], [3., 1., 4.])
+                self.assertEqual(resident['blockPos'], [3, 1, 4])
+                self.assertEqual(resident['nbt']['PersistenceRequired'], 1)
+                self.assertNotIn('UUID', resident['nbt'])
+                self.assertNotIn('NoAI', resident['nbt'])
+                blocks = {tuple(b['pos']):t['palette'][b['state']]['Name'] for b in t['blocks']}
+                self.assertNotIn('minecraft:spawner', blocks.values())
+                solid = {p for p, name in blocks.items() if name != 'minecraft:air'}
+                queue = [p for p in solid if p[1] == 0]
+                while queue:
+                    pos = queue.pop()
+                    if pos in solid:
+                        solid.remove(pos)
+                        queue.extend(p for p in solid if sum(abs(a-b) for a,b in zip(pos,p)) == 1)
+                self.assertFalse(solid, key)
+                x, y, z = box['pos']
+                self.assertNotIn((x, y+1, z), blocks, key)
+                for x in (2, 3):
+                    for z in (3, 4):
+                        self.assertEqual(blocks[x,0,z], 'minecraft:coarse_dirt')
+                        for y in (1, 2, 3):
+                            self.assertEqual(blocks[x,y,z], 'minecraft:air')
+            self.assertEqual(weights, [60,36,18,6])
+        self.assertEqual(referenced, paths)
+
     def test_habitat_and_grids(self):
         preset = load(ROOT/'datapacks/worldgen_compat_fixes/data/minecraft/worldgen/world_preset/normal.json')
         biomes = preset['dimensions']['minecraft:overworld']['generator']['biome_source']['biomes']

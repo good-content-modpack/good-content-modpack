@@ -31,6 +31,11 @@ PALETTE = {
     'z': 'blackstone', 'n': 'cobbled_deepslate', 'Q': 'cobbled_deepslate_slab',
     '1': 'stone_button[face=floor,facing=east]', '2': 'oak_button[face=floor,facing=north]',
     '@': 'barrel[facing=up,open=false]',
+    '!': 'red_wool', '~': 'red_carpet', '|': 'dark_oak_fence',
+    '#': 'mud_bricks', '_': 'mud_brick_slab', '+': 'pointed_dripstone[thickness=tip,vertical_direction=up]',
+    'V': 'spruce_leaves[persistent=true]', '3': 'hay_block[axis=y]',
+    '4': 'white_terracotta', '5': 'black_wool', '6': 'polished_basalt[axis=y]',
+    '7': 'dark_oak_log[axis=y]', '8': 'stripped_dark_oak_log[axis=x]',
 }
 
 # The abandoned places vary in plan, state of collapse and orientation, not just tint.
@@ -127,10 +132,20 @@ def state(char):
     return result
 
 
-# Structure NBT uses only positive ints, ASCII strings, homogeneous lists and compounds.
+class FloatTag(float):
+    """Single-precision equipment drop chances, unlike double entity positions."""
+
+
+# Entity positions are doubles; persistence flags are bytes (bool precedes int).
 def encode(value):
     if isinstance(value, str):
         return 8, struct.pack('>H', len(value)) + value.encode('ascii')
+    if isinstance(value, bool):
+        return 1, struct.pack('>b', value)
+    if isinstance(value, FloatTag):
+        return 5, struct.pack('>f', value)
+    if isinstance(value, float):
+        return 6, struct.pack('>d', value)
     if isinstance(value, int):
         return 3, struct.pack('>i', value)
     if isinstance(value, list):
@@ -152,8 +167,19 @@ def stable_gzip(raw):
     return packed[:9] + b'\xff' + packed[10:]
 
 
-def template(family, layers):
+def template(family, layers, guard=None):
     blocks = layout(layers)
+    entities = []
+    if guard:
+        # A single self-contained spawn, with support and headroom even on a slope.
+        for x in (2, 3):
+            for z in (3, 4):
+                blocks[x, 0, z] = 'd'
+                for y in (1, 2, 3):
+                    assert (x, y, z) not in blocks
+                    blocks[x, y, z] = 'a'
+        entities.append(dict(pos=[3.0, 1.0, 4.0], blockPos=[3, 1, 4],
+                             nbt=dict(PersistenceRequired=True, **guard)))
     keys = sorted(set(blocks.values()))
     entries = []
     for pos, char in sorted(blocks.items(), key=lambda e: (e[0][1], e[0][0], e[0][2])):
@@ -162,5 +188,5 @@ def template(family, layers):
             entry['nbt'] = {'id': 'minecraft:barrel', 'LootTable': LOOT[family]}
         entries.append(entry)
     nbt = dict(DataVersion=3465, size=[max(axis)+1 for axis in zip(*blocks)],
-               palette=list(map(state, keys)), blocks=entries, entities=[])
+               palette=list(map(state, keys)), blocks=entries, entities=entities)
     return stable_gzip(b'\x0a\x00\x00'+encode(nbt)[1])
