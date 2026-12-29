@@ -12,6 +12,7 @@
     ],
     "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning": [
       "src/nativeFixture/java/com/goodcontent/spicesandseasoning/cultivation/CultivationGameTests.java",
+      "src/nativeFixture/java/com/goodcontent/spicesandseasoning/runtime/SpiceRuntimeGameTests.java",
       "src/nativeFixture/java/com/goodcontent/spicesandseasoning/tree/TreeEcologyNativeSupport.java",
       "src/nativeFixture/resources/data/spices_and_seasoning/structures/tree_ecology.nbt"
     ]

@@ -98,7 +98,8 @@ class ReleaseRuntimeInputUnitTest {
         val spices = root.resolve("farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning")
         val fixture = Files.createDirectories(spices.resolve("src/nativeFixture/java/com/goodcontent/spicesandseasoning"))
         val production = productionFingerprint(spices)
-        for (path in listOf("cultivation/CultivationGameTests.java", "tree/TreeEcologyNativeSupport.java")) {
+        for (path in listOf("cultivation/CultivationGameTests.java", "tree/TreeEcologyNativeSupport.java",
+            "runtime/SpiceRuntimeGameTests.java")) {
             val before = sourceVerificationFingerprint(spices)
             Files.createDirectories(fixture.resolve(path).parent)
             Files.writeString(fixture.resolve(path), "test-only probe")
