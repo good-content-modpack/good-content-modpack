@@ -191,7 +191,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         values.setProperty("online-mode", "false")
         values.setProperty("server-ip", "127.0.0.1")
         values.setProperty("server-port", port.toString())
-        values.setProperty("max-tick-time", "30000") // Disposable extracted copy only.
+        values.setProperty("max-tick-time", (request.tier.tickWatchdogSeconds * 1000).toString()) // Extracted copy only.
         values.setProperty("level-name", "world")
         // Fresh remote chunks in modded Overworld can generate faster than a
         // 9x9 server view can finish; a 5x5 view still loads fresh terrain on
@@ -224,7 +224,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         Commands.run(listOf("xauth", "-f", authority.toString(), "add", displayAddress, "MIT-MAGIC-COOKIE-1", UUID.randomUUID().toString().replace("-", "")),
             fixture, evidence.directory.resolve("xauth.log"))
         evidence.event("prepared", mapOf("fresh_world" to true, "restored_epoch" to false, "server_port" to port,
-            "visual_profile" to null, "sandbox_sha256" to null,
+            "visual_profile" to null, "sandbox_sha256" to null, "tick_watchdog_seconds" to request.tier.tickWatchdogSeconds,
             "profile" to if (request.tier == SessionTier.DIMENSION_FONTS) "disposable real-client Font round trips; charged fixture origins, native interactions, server distance 4"
                 else if (request.tier == SessionTier.EMI_PAGES) "real client; fixture-only EMI index scroll observer"
                 else if (heat != null) "instrumented heat chains; two loopback clients, chunk reload and saved-world restart"
@@ -247,7 +247,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         server = ManagedProcess("server", listOf("./run.sh", "nogui"), serverRoot, serverLog,
             mapOf("BC_JAVA" to java.toString()))
         tickObserver = TickStallMonitor(server!!.pid, serverRoot.resolve("gc-fixture-ticks.bin"),
-            evidence.directory.resolve("tick-stalls"), java.resolveSibling("jcmd"))
+            evidence.directory.resolve("tick-stalls"), java.resolveSibling("jcmd"), request.tier)
         evidence.event("server_started", launchIdentity(server!!))
     }
 

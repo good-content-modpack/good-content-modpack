@@ -6,12 +6,17 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+// Remote fresh-terrain hops can exceed 30 s even when generation is making progress.
+// Use the stock server bound for those tiers only, including the out-of-process fallback.
+internal val SessionTier.tickWatchdogSeconds: Int get() = if (isTeleSoak) 60 else 30
+
 /** One continuous START without an END, not a TPS average or an unanswered client message. */
-internal class TickDeadline {
+internal class TickDeadline(tier: SessionTier = SessionTier.SMOKE) {
+    val limit = tier.tickWatchdogSeconds
     private var sample = 0L
     private var since = 0L
     private var next = 0
-    private val thresholds = intArrayOf(3, 5, 10, 20, 25, 30)
+    private val thresholds = intArrayOf(3, 5, 10, 20, 25, 30, 45, 55, 60).takeWhile { it <= limit }
 
     fun observe(sequence: Long, now: Long): Int? {
         if (sample != sequence) {
@@ -26,9 +31,10 @@ internal class TickDeadline {
 
 /** The stock dedicated watchdog enforces the deadline even if this external observer is killed. */
 internal class TickStallMonitor(private val owner: Long, private val clock: Path,
-                               private val output: Path, private val jcmd: Path) : AutoCloseable {
+                               private val output: Path, private val jcmd: Path,
+                               private val tier: SessionTier) : AutoCloseable {
     private var target: ProcessHandle? = null
-    private var deadline = TickDeadline()
+    private var deadline = TickDeadline(tier)
     private val worker = thread(name = "fixture-tick-observer", isDaemon = true) {
         try {
             while (true) {
@@ -44,7 +50,7 @@ internal class TickStallMonitor(private val owner: Long, private val clock: Path
                     target = if (pid == owner) root else root.descendants().use { children ->
                         children.filter { it.pid() == pid }.findFirst().orElse(null)
                     }
-                    deadline = TickDeadline()
+                    deadline = TickDeadline(tier)
                 }
                 val process = target ?: continue
                 if (!process.isAlive) continue
@@ -55,12 +61,12 @@ internal class TickStallMonitor(private val owner: Long, private val clock: Path
                     runCatching { Files.readString(proc.resolve(name)) }.getOrDefault("$name unavailable")
                 }
                 Files.writeString(dir.resolve("$seconds.metrics"), "${java.time.Instant.now()}\n$metrics")
-                if (seconds == 30) {
+                if (seconds == deadline.limit) {
                     // Fallback if the Minecraft watchdog itself is stalled. Re-read both fields
                     // and act only on the original owned process, never a replacement server.
                     val finalSample = ByteBuffer.wrap(Files.readAllBytes(clock))
                     if (finalSample.remaining() == 16 && finalSample.long == pid && finalSample.long == tick && process.isAlive) {
-                        Files.writeString(dir.resolve("deadline.txt"), "Fixture tick $tick exceeded 30 seconds\n")
+                        Files.writeString(dir.resolve("deadline.txt"), "Fixture tick $tick exceeded $seconds seconds\n")
                         process.destroy()
                     }
                     continue

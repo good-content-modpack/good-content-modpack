@@ -213,9 +213,12 @@ independent suites, with both soaks last. Unresolved reproducible watchdog signa
 in the attempt summary. Resolution requires a reviewed `resolutions` entry keyed by that exact
 incident set with a `reason`, a later revision and fresh successful evidence for affected suites.
 
-The stock production watchdog is unchanged. The dedicated fixture uses a 30-second watchdog with
-an opt-in binary tick pulse. Look under the session's `tick-stalls/` for metrics and repeated JVM
-thread dumps. To investigate one prior failed dimension hop and a single fresh relocation, use
+The stock production watchdog is unchanged. Both Tele Soak fixtures use the stock 60-second
+single-tick limit for fresh terrain generation. All other pack sessions retain the 30-second limit.
+The external observer follows the same limit via an opt-in binary tick pulse. A Tele Soak stall at
+30 seconds triggers diagnostics, not termination. The heartbeat, arrival, TPS and dwell checks are
+independent and unchanged. Look under `tick-stalls/` for metrics and repeated JVM thread dumps.
+To investigate one prior failed dimension hop and a single fresh relocation, use
 `GC_PT_REPRO_HOP=1 ./test.main.kts tele-soak --diagnose-from FAILED_RUN_JSON --client CLIENT_ZIP --server SERVER_ZIP`
 against retained evidence in that checkout. A diagnostic can never qualify. It does not replay
 a world, pre-generate terrain, lower TPS thresholds or automate single-player.
