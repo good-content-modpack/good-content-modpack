@@ -14,6 +14,26 @@ internal object DimensionFonts {
 
     private val entryPattern = Regex("""([a-z0-9_]+)=\p{Nd}+[.,\u066B]\p{Nd}{4}""")
 
+    /** The first Aether drink starts a terrain census, not a successful teleport. */
+    fun enter(font: String, player: String, waitForCensus: () -> Unit,
+              probe: (String, Regex) -> MatchResult): MatchResult {
+        val entered = "BC_FONT_HARNESS_ENTER player=$player template=$font origin=" +
+            """BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}"""
+        val pending = "BC_FONT_HARNESS_PREPARING player=$player template=aether run=([a-f0-9-]{36})$"
+        val reply = Regex(if (font == "aether") "$entered|$pending" else entered)
+        var result = probe("harness_enter $font", reply)
+        val run = result.groupValues.getOrNull(4).orEmpty()
+        if (run.isNotEmpty()) {
+            require(java.util.UUID.fromString(run).toString() == run)
+            while (result.groupValues[4].isNotEmpty()) {
+                check(result.groupValues[4] == run) { "Aether preparation switched runs" }
+                waitForCensus()
+                result = probe("harness_continue $run", reply)
+            }
+        }
+        return result
+    }
+
     fun requireAudit(weights: String) {
         val ids = weights.trim().split(", ").map { entry ->
             // The provider prints localized decimal digits and a decimal point, comma, or Arabic decimal mark.

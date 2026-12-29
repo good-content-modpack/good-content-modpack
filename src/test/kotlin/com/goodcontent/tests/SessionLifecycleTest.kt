@@ -77,6 +77,31 @@ class SessionLifecycleTest {
             assertThrows(IllegalArgumentException::class.java) { DimensionFonts.requireAudit(invalid) }
     }
 
+    @Test fun aetherPreparationCanOnlyContinueTheSameRunAndCannotStandInForEntry() {
+        val id = java.util.UUID.randomUUID()
+        val preparing = "BC_FONT_HARNESS_PREPARING player=P template=aether run=$id"
+        val entered = "BC_FONT_HARNESS_ENTER player=P template=aether origin=BlockPos{x=-72, y=301, z=46}"
+        val commands = mutableListOf<String>()
+        var waits = 0
+        val result = DimensionFonts.enter("aether", "P", { waits++ }) { cmd, pattern ->
+            commands.add(cmd)
+            requireNotNull(pattern.find(if (commands.size < 3) preparing else entered))
+        }
+        assertEquals(2, waits)
+        assertEquals(listOf("harness_enter aether", "harness_continue $id", "harness_continue $id"), commands)
+        assertEquals(listOf("-72", "301", "46"), result.groupValues.slice(1..3))
+        assertThrows(IllegalStateException::class.java) {
+            DimensionFonts.enter("aether", "P", {}) { command, pattern ->
+                requireNotNull(pattern.find(if (command.startsWith("harness_enter")) preparing
+                    else preparing.replace(id.toString(), java.util.UUID.randomUUID().toString())))
+            }
+        }
+        DimensionFonts.enter("nether", "P", { error("unexpected delay") }) { _, pattern ->
+            assertNull(pattern.find(preparing))
+            requireNotNull(pattern.find(entered.replace("aether", "nether")))
+        }
+    }
+
     @Test fun longRunRequiresInstrumentedWorldDriver() {
         val clock = Clock(); val driver = Driver(clock)
         assertThrows(IllegalStateException::class.java) {

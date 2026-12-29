@@ -490,8 +490,12 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         for ((font, destination) in DimensionFonts.destinations) {
             evidence.event("font_case_started", mapOf("font" to font, "destination" to destination))
             val asPlayer = "execute as $username at @s run font"
-            val entry = probe("$asPlayer harness_enter $font", Regex(
-                "BC_FONT_HARNESS_ENTER player=$username template=$font origin=BlockPos\\{x=(-?\\d+), y=(-?\\d+), z=(-?\\d+)\\}"))
+            val began = System.nanoTime()
+            val entry = DimensionFonts.enter(font, username, waitForCensus = {
+                check(System.nanoTime() - began < Duration.ofMinutes(4).toNanos()) { "Aether landing census timed out" }
+                Thread.sleep(1000)
+                heartbeatFor(overworld)
+            }) { command, pattern -> probe("$asPlayer $command", pattern) }
             val (x, y, z) = entry.destructured
             heartbeatFor(destination)
             probe("$asPlayer harness_return", Regex(
