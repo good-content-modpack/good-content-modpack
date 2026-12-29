@@ -91,6 +91,13 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(summary['eligible']['checkouts'], 3)
         self.assertIn('need fresh promoted passes: repo-example', op.storage_text(summary))
 
+    def test_storage_does_not_suggest_promotion_can_repair_environment_drift(self):
+        self.result('diagnostics/1', 'passed')
+        self.records.put('diagnostics/1/end.json', {'reason': 'environment changed'})
+        summary = op.storage_summary(self.records, {str(self.root): 'retained unresolved fixture'})
+        self.assertIn('Manual evidence review: environment changed', op.storage_text(summary))
+        self.assertNotIn('needs_fresh_promotion', summary['retained'][str(self.root)])
+
     def test_verify_cli_preview_is_read_only_and_run_uses_diagnostic_lane(self):
         state = self.root / '.local/state/good-content/pt'
         records = Records(state)

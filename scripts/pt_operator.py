@@ -264,9 +264,16 @@ def storage_summary(records, report):
                 else:
                     missing.append(name)
                     orphan |= (records.root / suite / 'start.json').exists()
+            required = outstanding + (missing if orphan else [])
+            end = base / 'end.json'
+            reason = records.get(end).get('reason') if (records.root / end).is_file() else None
             for work in roots:
-                retained[work].update(serial=plan['serial'], attempt=base.name, area=area,
-                                      needs_fresh_promotion=outstanding + (missing if orphan else []))
+                retained[work].update(serial=plan['serial'], attempt=base.name, area=area)
+                if retained[work]['reason'] == 'retained unresolved fixture':
+                    if required:
+                        retained[work]['needs_fresh_promotion'] = required
+                    else:
+                        retained[work]['reason'] = 'Manual evidence review: ' + (reason or 'no verified completion')
     return {'eligible': dict(totals), 'skipped': dict(skipped), 'retained': retained}
 
 
