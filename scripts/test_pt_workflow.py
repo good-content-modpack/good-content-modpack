@@ -269,7 +269,11 @@ class Workflow(unittest.TestCase):
             self.assertIn(str(logs), brief(report))
             self.records.put('diagnostics/1/plan.json', self.plan)
             self.assertNotIn('provider_workspace', status(self.records, 1, diagnostics=True))
-            self.records.put(ref, dict(row, birth='wrong'))
+        # Registrations are immutable. Use a separate owner for the negative case.
+        with Control(lane, 'retry').own() as control:
+            control.boundary('preparing', serial=14)
+            ref = f"workspaces/{control.state['id']}/provider.json"
+            self.records.put(ref, dict(control.state, role='provider', work=str(work), birth='wrong'))
             with self.assertRaisesRegex(ValueError, 'provider owner mismatch'):
                 status(self.records, diagnostics=True)
 
