@@ -1,0 +1,277 @@
+"""Read-only PT operator views. Only the invocation journal writes, never qualification credit."""
+from collections import Counter
+from contextlib import contextmanager
+from pathlib import Path
+import subprocess
+import time
+
+from pt_control import active, birth, failure_excerpt, retry_command
+from pt_plan import PACK
+
+
+@contextmanager
+def invocation(records, control, action):
+    lane = 'diagnostics' if control.state['action'] == 'retry' else 'attempts'
+    base = Path('invocations') / lane / control.state['id']
+    records.put(base / 'start.json', dict(control.state, action=action))
+    result = {'status': 'finished'}
+    try:
+        yield
+    except BaseException as exc:
+        result = {'status': 'failed', 'reason': str(exc)[:1000] or type(exc).__name__}
+        raise
+    finally:
+        records.put(base / 'end.json', dict(result, finished=time.time(), phase=control.state['phase'],
+                                            attempt=control.state.get('attempt'), serial=control.state.get('serial')))
+
+
+def latest_launch(records, diagnostics):
+    lane = 'diagnostics' if diagnostics else 'attempts'
+    path = max((records.root / 'invocations' / lane).glob('*/start.json'), default=None)
+    if not path:
+        return None
+    base = path.parent.relative_to(records.root)
+    start = records.get(base / 'start.json')
+    if (path.parent / 'end.json').exists():
+        end = records.get(base / 'end.json')
+    else:
+        try:
+            alive = birth(start['pid']) == start['birth']
+        except (FileNotFoundError, ProcessLookupError):
+            alive = False
+        end = {'status': 'in progress' if alive else 'interrupted'}
+    return dict(start, **end)
+
+
+def attempts(records, area):
+    return sorted((p.parent.relative_to(records.root) for p in (records.root / area).glob('*/plan.json')
+                   if p.parent.name.isdigit()), key=lambda p: int(p.name), reverse=True)
+
+
+def latest_checks(records, area):
+    """Latest actual start per suite; a later interruption is not a pass."""
+    found = {}
+    for base in attempts(records, area):
+        for start in (records.root / base).glob('*/start.json'):
+            found.setdefault(start.parent.name, base)
+    return found
+
+
+def result_at(records, base, name):
+    location = base / name
+    records.get(location / 'start.json')
+    if not (records.root / location / 'result.json').exists():
+        lane = records.root / 'diagnostics' if base.parts[0] == 'diagnostics' else records.root
+    live = active(lane)
+    return {'status': 'running' if live and live.get('attempt') == base.name else 'interrupted'}
+    return records.get(location / 'result.json')
+
+
+def diagnostic_note(records, base, name):
+    result = result_at(records, base, name)
+    plan = records.get(base / 'plan.json')
+    status = result['status']
+    if status == 'passed':
+        if plan.get('tests'):
+            status = 'filtered pass'
+        elif not (records.root / base / 'summary.json').is_file():
+            status = 'pass before finalization'
+        elif records.get(base / 'summary.json')['status'] != 'diagnostic-passed':
+            status = 'pass in unsuccessful batch'
+    return {'attempt': base.name, 'status': status, 'serial': plan['serial'],
+            'log': str(records.root / base / name / 'execution.log')}
+
+
+def worklist(records):
+    """Derive history from signed records; no mutable queue or inferred fix claims."""
+    diagnostics = latest_checks(records, 'diagnostics')
+    rows, previous = {}, {}
+    for base in attempts(records, 'attempts'):
+        for start in (records.root / base).glob('*/start.json'):
+            name = start.parent.name
+            if name in previous:
+                continue
+            result = result_at(records, base, name)
+            if result['status'] == 'running':
+                continue
+            if result['status'] == 'passed':
+                previous[name] = base
+                continue
+            if name not in rows:
+                rows[name] = {'suite': name, 'attempt': base.name, 'status': result['status'], 'occurrences': []}
+            rows[name]['occurrences'].append(base.name)
+    for name, base in diagnostics.items():
+        if name in previous and int(previous[name].name) > int(base.name):
+            continue
+        if name in rows:
+            if int(base.name) > int(rows[name]['attempt']):
+                rows[name]['diagnostic'] = diagnostic_note(records, base, name)
+        elif result_at(records, base, name)['status'] not in ('passed', 'running'):
+            rows[name] = {'suite': name, 'attempt': base.name, 'status': 'diagnostic failure',
+                          'occurrences': [], 'diagnostic_only': True}
+    for name, row in rows.items():
+        base = Path('diagnostics' if row.get('diagnostic_only') else 'attempts') / row['attempt']
+        diag = row.get('diagnostic')
+        latest = diagnostics[name] if diag else base
+        plan = records.get(base / 'plan.json')
+        source = records.get(latest / 'plan.json')
+        result = result_at(records, base, name)
+        log = records.root / base / name / 'execution.log'
+        before = records.get(previous[name] / 'plan.json').get('commits', {}) if name in previous else {}
+        commits = plan.get('commits', {})
+        row.update(serial=plan['serial'], log=str(log), reason=result.get('reason') or result['status'],
+                   excerpt=result.get('excerpt') or failure_excerpt(log), incident=result.get('incident'),
+                   source_manifest=str(records.root / base / 'plan.json'), pack_commit=commits.get(PACK),
+                   last_pass=previous[name].name if name in previous else None,
+                   changed_since_pass={n: sha for n, sha in commits.items() if before.get(n) != sha} if before else None,
+                   retry=retry_command(name, latest.name, source.get('offline', False)))
+    return sorted(rows.values(), key=lambda row: row['suite'])
+
+
+def failure_text(rows):
+    lines = [f'{len(rows)} checks needing review (diagnostics never replace RC results)']
+    for row in rows:
+        lines.append(f"{row['suite']} | {row['status']} | serial {row['serial']} | {row['attempt']}")
+        if diag := row.get('diagnostic'):
+            lines.append(f"  Later diagnostic: {diag['status']} ({diag['attempt']}); RC still required")
+        changes = row['changed_since_pass']
+        lines.extend([f"  {row['reason']}", *('  ' + hint for hint in row['excerpt']),
+                      '  Changed since pass: ' + ('unknown' if changes is None else ', '.join(changes) or 'none'),
+                      f"  Log: {row['log']}", f"  Sources: {row['source_manifest']}",
+                      f"  Last RC pass: {row['last_pass'] or 'unknown'}; previous failures/interruptions: {row['occurrences'][1:]}",
+                      '  After a relevant committed fix: ' + row['retry']])
+    return '\n'.join(lines)
+
+
+def change_text(report):
+    selected = report['selected']
+    lines = [f"{len(selected)} affected diagnostics | new candidate required: {report['new_candidate']}"]
+    if report['full_cohort']:
+        lines.append('Conservative selection: full-cohort dependencies present; unrelated checks may be included.')
+    for kind in ('pack', 'recipes', 'unit', 'compile', 'repo', 'city'):
+        names = [n for n in selected if n.split('-')[0] == kind]
+        if names:
+            lines.append(f"{kind} ({len(names)}): " + ', '.join(names[:5]) + (' …' if len(names) > 5 else ''))
+    if report['explicit_runtime']:
+        lines.append('Separate exact-artifact checks: ' + ', '.join(report['explicit_runtime']))
+    lines.append('Preview only. --json lists reasons; --run recomputes selection. No qualification credit.')
+    return '\n'.join(lines)
+
+
+def overview(records, pack, result, diagnostics):
+    from pt_candidate import versions
+    from pt_plan import plan
+    latest = latest_launch(records, diagnostics)
+    if latest:
+        result['launch'] = latest
+    if result['active']:
+        return
+    if result.get('attempt'):
+        area = 'diagnostics' if diagnostics else 'attempts'
+        base = Path(area) / result['attempt']
+        signed = records.get(base / 'plan.json')
+        if 'launched' not in signed and signed.get('work'):
+            for marker in sorted((records.root / 'workspaces').glob('*/verification.json'), reverse=True):
+                owner = records.get(marker.relative_to(records.root))
+                if owner['work'] == signed['work'] and owner['id'].isdigit():
+                    delta = (records.root / base / 'plan.json').stat().st_mtime - int(owner['id']) / 1e9
+                    result['elapsed_s'] += max(0, int(delta))
+                    break
+    if diagnostics:
+        return
+    result['diagnostic_launch'] = latest_launch(records, True)
+    recent = attempts(records, 'diagnostics')
+    if recent:
+        base = recent[0]
+        summary = base / 'summary.json'
+        result['latest_diagnostic'] = {'attempt': base.name, 'status': records.get(summary)['status']
+                                       if (records.root / summary).is_file() else 'incomplete'}
+    for rows in result.get('failures', {}).values():
+        for row in rows:
+            name = row['suite']
+            for base in recent:
+                if int(base.name) <= int(result['attempt']):
+                    break
+                if (records.root / base / name / 'start.json').exists():
+                    row['diagnostic'] = diagnostic_note(records, base, name)
+                    break
+    if result.get('diagnostic'):
+        result['next_action'] = 'Follow active diagnostics: status --diagnostics --brief'
+        return
+    if (records.root / 'pending.json').exists():
+        result['next_action'] = 'Inspect pending packaging before recovery; do not launch another build'
+        return
+    history = list(records.history())
+    prior = history[-1] if history else None
+    if prior:
+        result['package'] = {'serial': prior['serial'], 'version': prior['components'][PACK]['version']}
+    try:
+        report = plan(pack, prior)
+        if report['blockers']:
+            result['blockers'] = report['blockers']
+            result['next_action'] = 'Resolve source blockers: plan --brief'
+            return
+        proposed = versions(pack, report, prior)[PACK]
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        result['next_action'] = f'Inspect source plan: {error}'
+        return
+    result['proposed'] = proposed
+    result['same_distribution'] = bool(prior and not prior.get('rejected') and proposed == result['package']['version'])
+    if not result['same_distribution']:
+        result['next_action'] = 'New candidate required; review plan --brief before Full (no resume)'
+    elif result.get('reproduced') or result.get('failures'):
+        result['next_action'] = 'Review failures and incident evidence before retesting'
+    elif result.get('outcome') == 'incomplete':
+        result['next_action'] = 'Inspect incomplete attempt; check recovery eligibility'
+    elif not result.get('promoted') or result.get('serial') != prior['serial']:
+        result['next_action'] = 'Latest package has no confirmed promotion here; review qualification status'
+    else:
+        result['next_action'] = 'Review promoted evidence; publication is separate'
+
+
+def storage_summary(records, report):
+    totals = Counter(files=0, bytes=0, checkouts=0, tracked_files=0)
+    retained, skipped = {}, Counter()
+    for work, row in report.items():
+        if isinstance(row, str):
+            retained[work] = {'reason': row}
+            continue
+        for part in (row, *row.get('payloads', {}).values()):
+            for field in totals:
+                totals[field] += part.get(field, 0)
+            skipped.update(part.get('skipped', {}))
+    for area in ('attempts', 'diagnostics'):
+        for base in attempts(records, area):
+            plan = records.get(base / 'plan.json')
+            roots = {plan.get('work'), plan.get('provider_work')} & retained.keys()
+            if not roots:
+                continue
+            outstanding, missing, orphan = [], [], False
+            for name in plan['order']:
+                suite = base / name
+                if (records.root / suite / 'result.json').is_file():
+                    if records.get(suite / 'result.json')['status'] != 'passed':
+                        outstanding.append(name)
+                else:
+                    missing.append(name)
+                    orphan |= (records.root / suite / 'start.json').exists()
+            for work in roots:
+                retained[work].update(serial=plan['serial'], attempt=base.name, area=area,
+                                      needs_fresh_promotion=outstanding + (missing if orphan else []))
+    return {'eligible': dict(totals), 'skipped': dict(skipped), 'retained': retained}
+
+
+def storage_text(summary, applied=False):
+    t = summary['eligible']
+    label = 'Removed' if applied else 'Eligible'
+    lines = [f"{label}: {t['bytes']/2**30:.2f} GiB logical payloads ({t['files']} files), "
+             f"plus {t['checkouts']} checkouts ({t['tracked_files']} tracked files); not physical savings"]
+    for reason, count in Counter(v['reason'] for v in summary['retained'].values()).items():
+        lines.append(f'{count} × {reason}')
+    groups = Counter(tuple(sorted(v['needs_fresh_promotion'])) for v in summary['retained'].values()
+                     if v.get('needs_fresh_promotion'))
+    for names, count in groups.items():
+        lines.append(f"  {count} workspace(s) need fresh promoted passes: {', '.join(names)}")
+    if summary['skipped']:
+        lines.append(f"Skipped inputs: {summary['skipped']}")
+    return '\n'.join(lines)

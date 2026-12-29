@@ -198,6 +198,23 @@ def brief(report):
     live = report['active'] or {}
     phase = report.get('outcome') or live.get('phase', 'idle')
     lines = [f"PT {phase} | {report['free_gib']} GiB free"]
+    launch = report.get('launch')
+    if launch and not live and not launch.get('attempt') and launch['status'] != 'finished':
+        lines.insert(0, f"Latest {launch['action']}: {launch['status']} ({launch['phase']}) "
+                     + launch.get('reason', '') + ' | previous attempt below')
+    if package := report.get('package'):
+        lines.append(f"Packaged PT {package['version']} (serial {package['serial']}) | proposed: {report.get('proposed', 'not available')}")
+    if report.get('next_action'):
+        lines.append('Next: ' + report['next_action'])
+    diagnostic_launch = report.get('diagnostic_launch')
+    if diagnostic_launch and not diagnostic_launch.get('attempt') and diagnostic_launch['status'] != 'finished':
+        lines.append(f"Latest diagnostic launch: {diagnostic_launch['status']} | see status --diagnostics --brief")
+    if diag := report.get('latest_diagnostic'):
+        lines.append(f"Diagnostic {diag['attempt']}: {diag['status']} (no RC credit)")
+    for identity, blocker in report.get('reproduced', {}).items():
+        lines.append(f"Qualification blocked: {blocker['signature']} | resolution ID {identity}")
+    if report.get('outcome') in ('shadow', 'qualified') and not report.get('promoted'):
+        lines.append('Promotion not confirmed; do not use as a baseline')
     if live.get('request') and not report.get('outcome'):
         lines.append(f"Requested: {live['request']}")
     if 'attempt' not in report:
@@ -231,11 +248,20 @@ def brief(report):
     if not report['outcome'] and report['pending']:
         lines.append(f"Queued: {report['pending']} (~{report['pending_known_estimate_s']//60} min known + "
                      f"{report['pending_unknown']} untimed, excluding current); next: {', '.join(report['next'])}")
+    shown = 0
     for why, rows in report['failures'].items():
         for row in rows:
+            shown += 1
+            if shown > 3:
+                continue
+            if diag := row.get('diagnostic'):
+                lines.append(f"{row['suite']}: {why} | later diagnostic {diag['attempt']}: {diag['status']}; RC still required")
+                continue
             lines.append(f"{row['suite']}: {why} | {row['log']}")
             lines.extend('  ' + line for line in row['excerpt'])
             lines.append('  After a relevant committed fix: ' + row['retry'])
+    if shown:
+        lines.append('Details: failures --brief' if not report.get('diagnostic_view') else 'Details: status --diagnostics --json')
     if commands := report.get('recovery'):
         if 'harness_changed' in report and report['prior_passes']:
             lines.append(f"Resume preview at pack HEAD: {len(report['harness_changed'])}/{len(report['prior_passes'])} "
@@ -361,8 +387,16 @@ def status(records, attempt=None, *, diagnostics=False):
         counts['interrupted'] += len(running)
     if terminal:
         counts['unrun'] = len(pending)
+    started = plan.get('launched', (root/base/'plan.json').stat().st_mtime)
+    promoted = False
+    if not diagnostics and summary.get('status') in ('shadow', 'qualified'):
+        marker = Path('promotions') / f'{attempt}.json'
+        if (root / marker).is_file():
+            manifest = records.get(f'canonical/{attempt}/manifest.json')
+            promoted = records.get(marker) == key(manifest) and manifest['summary'] == key(summary)
     return dict(result, attempt=str(attempt), serial=plan['serial'], total=len(order), counts=dict(counts),
-                elapsed_s=int(stamp-(root/base/'plan.json').stat().st_mtime), outcome=terminal,
+                diagnostic_view=diagnostics, reproduced=summary.get('reproduced', {}), promoted=promoted,
+                elapsed_s=int(stamp-started), outcome=terminal,
                 started_without_result=running, pending=len(pending), next=pending[:3], unrun=pending if terminal else [],
                 failures=dict(failures), prior_passes=prior_passes,
                 pending_known_estimate_s=int(estimate), pending_unknown=len(unknown), evidence=str(root/base))

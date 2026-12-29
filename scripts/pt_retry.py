@@ -85,6 +85,46 @@ def changes_since_attempt(records, pack, commits, history, attempt):
     return changed
 
 
+def affected(records, pack, graph, commits, policy, prior, shipping):
+    """Use the same start history, dependency closure and relevance rules as retry."""
+    from pt_checks import inputs_for, suites
+    from pt_impact import harness_keys, suite_harness
+    from pt_operator import attempts, latest_checks
+    rc = attempts(records, 'attempts')
+    if not rc:
+        raise ValueError('no RC plan for change comparison; start with Full')
+    references = latest_checks(records, 'attempts')
+    for name, base in latest_checks(records, 'diagnostics').items():
+        if name not in references or int(base.name) > int(references[name].name):
+            references[name] = base
+    harness = harness_keys(pack, commits[PACK])
+    hashes = {n: prior['components'][n]['sha256'] for n in graph}
+    history = list(records.history())
+    plans, changes, selected, deferred = {}, {}, {}, {}
+    for name in suites(graph, policy):
+        base = references.get(name, rc[0])
+        if base not in plans:
+            plans[base] = records.get(base / 'plan.json')
+            changes[base] = changes_since_attempt(records, pack, commits, history, base.name)
+        old = plans[base]['inputs'].get(name, {})
+        current = inputs_for(name, graph, commits, hashes, prior['pair'], None, policy)
+        current['harness'] = suite_harness(name, harness)
+        changed = changes[base]
+        runtime = name in (*RUNTIME, 'server-kit')
+        if not (runtime and shipping) and not relevant(name, old, current, changed):
+            continue
+        reasons = sorted(changed & (set(current['dependencies']) | set(old.get('dependencies', {}))))
+        if PACK in changed and current['harness'] != old.get('harness'):
+            reasons.append('pack harness')
+        if runtime and (shipping or current['distribution'] != old.get('distribution')):
+            reasons.append('distribution')
+        # Exact-artifact tiers are never launched implicitly, especially the soaks.
+        target = deferred if runtime else selected
+        target[name] = {'reference': base.name, 'reasons': reasons}
+    return {'selected': selected, 'explicit_runtime': deferred, 'new_candidate': shipping,
+            'full_cohort': any(m.get('full_cohort') for m in graph.values())}
+
+
 def providers(pack, report, item, cache, offline, register):
     # Use the ordinary source-aware dependency waves but stop BEFORE dist, PT stamping or ledger consumption.
     work = freeze(pack, report)

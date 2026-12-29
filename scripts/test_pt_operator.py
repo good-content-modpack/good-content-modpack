@@ -1,0 +1,103 @@
+"""Operator views use disposable signed records, never the operator's live ledger."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from pt_control import Control, brief, status
+import pt_operator as op
+from pt_plan import PACK
+from pt_records import Records
+from pt_retry import affected
+
+
+class OperatorTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.records = Records(self.root / 'state')
+        self.name = 'repo-example'
+
+    def result(self, base, state, **extras):
+        base = Path(base)
+        plan = dict(serial=14, order=[self.name], work=str(self.root), inputs={self.name: {}},
+                    offline=True, commits={PACK: base.name}, **extras)
+        self.records.put(base / 'plan.json', plan)
+        self.records.put(base / self.name / 'start.json', {'inputs': {}})
+        if state:
+            self.records.put(base / self.name / 'result.json', {'status': state, 'attempt': base.name})
+
+    def test_preparation_error_precedes_previous_pass(self):
+        self.result('diagnostics/1', 'passed')
+        self.records.put('diagnostics/1/summary.json', {'status': 'diagnostic-passed'})
+        control = Control(self.records.root / 'diagnostics', 'retry')
+        with self.assertRaisesRegex(ValueError, 'compile failure'):
+            with op.invocation(self.records, control, 'retry'), control.own():
+                control.boundary('preparing')
+                raise ValueError('compile failure')
+        report = status(self.records, diagnostics=True)
+        op.overview(self.records, self.root, report, True)
+        self.assertIn('compile failure', brief(report).splitlines()[0])
+        self.assertEqual(report['outcome'], 'diagnostic-passed')
+        self.assertEqual(report['launch']['phase'], 'preparing')
+
+    def test_start_without_end_reports_lost_owner(self):
+        self.records.put('invocations/attempts/1/start.json', {'pid': 1, 'birth': 'wrong'})
+        self.assertEqual(op.latest_launch(self.records, False)['status'], 'interrupted')
+
+    def test_worklist_keeps_rc_failure_until_later_actual_rc_pass(self):
+        self.result('attempts/10', 'passed')
+        self.result('attempts/11', 'failed')
+        self.result('attempts/12', 'failed')
+        self.result('diagnostics/13', 'passed')
+        self.records.put('diagnostics/13/summary.json', {'status': 'diagnostic-passed'})
+        row, = op.worklist(self.records)
+        self.assertEqual(row['occurrences'], ['12', '11'])
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(row['diagnostic']['status'], 'passed')
+        self.assertEqual(row['changed_since_pass'], {PACK: '12'})
+        self.assertIn('--attempt 13 --offline', row['retry'])
+        self.result('diagnostics/14', 'passed', tests='One.test')
+        self.assertEqual(op.worklist(self.records)[0]['diagnostic']['status'], 'filtered pass')
+        self.result('attempts/15', 'passed')
+        self.assertEqual(op.worklist(self.records), [])
+
+    def test_active_start_is_not_an_interruption(self):
+        self.result('attempts/1', None)
+        with Control(self.records.root, 'test').own() as owner:
+            owner.boundary('checking', attempt='1')
+            self.assertFalse(op.worklist(self.records))
+        self.assertEqual(op.worklist(self.records)[0]['status'], 'interrupted')
+
+    def test_watchdog_blocker_displayed_even_with_all_suite_passes(self):
+        self.result('attempts/1', 'passed', launched=100)
+        self.records.put('attempts/1/summary.json', {'status': 'failed', 'reproduced': {'xyz': {'signature': 'watchdog'}}})
+        report = status(self.records)
+        self.assertIn('Qualification blocked: watchdog', brief(report))
+        self.assertGreater(report['elapsed_s'], 60)
+        self.assertFalse(report['promoted'])
+
+    def test_storage_totals_separate_checkouts_and_orphan_gaps(self):
+        self.result('attempts/1', None)
+        summary = op.storage_summary(self.records, {str(self.root): 'retained unresolved fixture',
+            'cache': {'files': 2, 'bytes': 12}, 'clone': {'checkouts': 3,
+            'payloads': {'attempts/2': {'files': 1, 'bytes': 20}}}})
+        self.assertEqual(summary['eligible']['bytes'], 32)
+        self.assertEqual(summary['eligible']['checkouts'], 3)
+        self.assertIn('need fresh promoted passes: repo-example', op.storage_text(summary))
+
+    def test_diagnostics_choose_latest_per_suite_without_launching_runtime(self):
+        self.result('attempts/10', 'failed')
+        self.result('diagnostics/12', 'failed')
+        prior = {'components': {'example': {'sha256': 'abc'}}, 'pair': {'client_sha256': 'c', 'server_sha256': 's'}}
+        graph = {'example': {'modId': 'example', 'review_matches': True}}
+        policy = {'reviewed': {self.name: {'head': 'v', 'providers': []}}}
+        keys = dict(common='c', repository='r', verification='v')
+        with patch('pt_retry.changes_since_attempt', side_effect=lambda *a: {'example'} if a[-1] == '10' else set()), \
+                patch('pt_impact.harness_keys', return_value=keys):
+            report = affected(self.records, self.root, graph, {PACK: 'x', 'example': 'v'}, policy, prior, True)
+        self.assertNotIn(self.name, report['selected'])
+        self.assertIn('pack-unit', report['selected'])
+        self.assertIn('tele-soak', report['explicit_runtime'])
+        self.assertNotIn('tele-soak', report['selected'])

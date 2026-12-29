@@ -93,6 +93,7 @@ def main():
     parser.add_argument('--baseline', type=Path, help='last packaged component versions, including failed RCs')
     parser.add_argument('--freeze', action='store_true', help='isolate clean Git sources and verified bundled JARs under ~/.tmp')
     parser.add_argument('--explain', action='store_true', help='include verification dependencies, phase order and proposed build decisions')
+    parser.add_argument('--brief', action='store_true', help='show version decision, blockers and first checks')
     opts = parser.parse_args()
     pack = Path(__file__).resolve().parents[1]
     baseline = json.loads(opts.baseline.read_text()) if opts.baseline else None
@@ -112,7 +113,7 @@ def main():
             report['updates'] = [n for n, version in planned.items()
                                  if not baseline or version != baseline['components'][n]['version']]
             report['same_distribution'] = not report['updates']
-            if opts.explain:
+            if opts.explain or opts.brief:
                 from pt_candidate import contingent_versions, manifest
                 from pt_checks import suites
                 from pt_graph import dependencies, verification_graph
@@ -136,7 +137,19 @@ def main():
             report['snapshot'] = str(freeze(pack, report))
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             report['blockers']['snapshot'] = str(error)
-    print(json.dumps(report, indent=2, sort_keys=True))
+    if opts.brief:
+        if report['blockers']:
+            for name, why in report['blockers'].items():
+                print(f'Blocked: {name}: {why}')
+        else:
+            order = report['verification']['order']
+            decision = 'unchanged distribution' if report['same_distribution'] else 'new candidate required'
+            print(f"PT {planned[PACK]} | {decision} | {len(report['updates'])} proposed version updates (upper bound)")
+            print(f"{len(order)} checks | {policy['mode']} | first: {', '.join(order[:6])}")
+            if 'snapshot' in report:
+                print('Snapshot:', report['snapshot'])
+    else:
+        print(json.dumps(report, indent=2, sort_keys=True))
     return 2 if report['blockers'] else 0
 
 

@@ -2,6 +2,7 @@
 import argparse
 import pt_baseline
 import pt_retry
+import pt_operator
 import pt_storage
 import pt_retention
 from pt_control import (Control, StopRun, brief, capacity, failure_excerpt, mutex, recovery_commands,
@@ -134,8 +135,16 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
     work = pack.parent
     providers, source = item, None
     if diagnostic:
-        changes = pt_retry.changes_since_attempt(records, pack, commits, list(records.history()), options.attempt)
-        names, source = pt_retry.select(records, options, graph, names, inputs, changes)
+        if getattr(options, 'auto_select', False):
+            selection = pt_retry.affected(records, pack, graph, commits, policy, item, options.shipping)
+            source = {name: row['reference'] for name, row in selection['selected'].items()}
+            names = list(source)
+            if not names:
+                raise ValueError('no changed non-runtime checks; no diagnostic launched')
+            print(f'Executing {len(names)} affected diagnostic checks; runtime tiers excluded', flush=True)
+        else:
+            changes = pt_retry.changes_since_attempt(records, pack, commits, list(records.history()), options.attempt)
+            names, source = pt_retry.select(records, options, graph, names, inputs, changes)
         if options.shipping:
             if set(names).intersection((*RUNTIME, 'server-kit')):
                 raise ValueError('exact pair diagnostics require a packaged fix; build first')
@@ -146,7 +155,8 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
                     row[1] = providers['components'][owner]['sha256']
     materialize(work, cache)
     checks = Checks(work, providers, options.offline, options.tests)
-    reference = {'serial': item['serial'], 'work': str(work), 'owned': pt_storage.identity(work),
+    reference = {'launch_id': control.state['id'], 'launched': control.state['started'],
+                 'serial': item['serial'], 'work': str(work), 'owned': pt_storage.identity(work),
                  'order': names, 'graph': graph, 'inputs': inputs, 'commits': commits, 'policy': key(policy),
                  'action': options.action, 'baseline': baseline and baseline['attempt'], 'source': source,
                  'providers': providers['components'], 'typed': providers['typed'], 'tests': options.tests,
@@ -264,11 +274,14 @@ def dispatch(opts, pack, records, control):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['build', 'test', 'release', 'resume', 'recover', 'review',
-                                          'diff', 'full', 'retry', 'status', 'stop', 'storage'])
+                                          'diff', 'full', 'retry', 'status', 'stop', 'storage', 'failures', 'verify-changes'])
     parser.add_argument('serial', nargs='?', type=int)
     parser.add_argument('--attempt', type=int)
     parser.add_argument('--diagnostics', action='store_true')
-    parser.add_argument('--brief', action='store_true', help='compact human-readable status')
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument('--brief', action='store_true', help='human-readable view')
+    output.add_argument('--json', action='store_true', help='structured operator view')
+    parser.add_argument('--run', action='store_true', help='execute verify-changes diagnostics instead of preview')
     parser.add_argument('--apply', action='store_true', help='retire eligible PT workspaces (storage only)')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--suite', action='append')
@@ -282,8 +295,12 @@ def main():
     for flag in ('force-build', 'force-test', 'force-all', 'offline'):
         parser.add_argument('--' + flag, action='store_true')
     opts = parser.parse_args()
-    if opts.brief and opts.action != 'status':
-        parser.error('--brief is only valid for status')
+    if opts.run and opts.action != 'verify-changes':
+        parser.error('--run requires verify-changes')
+    if (opts.brief or opts.json) and (opts.action not in ('status', 'storage', 'failures', 'verify-changes') or opts.run):
+        parser.error('output selection requires a reporting command')
+    if opts.action in ('verify-changes', 'failures') and (opts.force_build or opts.force_test or opts.force_all):
+        parser.error('forcing is not supported here')
     if opts.apply and opts.action != 'storage':
         parser.error('--apply is only valid for storage')
     if opts.force_all:
@@ -304,16 +321,40 @@ def main():
         signal_run(state / 'diagnostics' if opts.diagnostics else state, 'stopped',
                    str(opts.attempt) if opts.attempt else None)
         return
-    if opts.action in ('status', 'storage'):
+    opts.auto_select = opts.action == 'verify-changes'
+    if opts.auto_select and opts.run:
+        opts.action = 'retry'
+    if opts.action in ('status', 'storage', 'failures', 'verify-changes'):
         if not (state / '.receipt-key').exists():
             raise ValueError('no PT state')
         records = Records(state)
+        human = opts.brief or (not opts.json and (sys.stdout.isatty() or opts.action in ('failures', 'verify-changes')))
+        if opts.action == 'failures':
+            rows = pt_operator.worklist(records)
+            print(pt_operator.failure_text(rows) if human else json.dumps(rows, indent=2))
+            return
+        if opts.action == 'verify-changes':
+            history = list(records.history())
+            if not history or history[-1].get('rejected') or (state / 'pending.json').exists():
+                raise ValueError('need an intact sealed candidate and no pending package')
+            prior = history[-1]
+            report = plan(pack, prior)
+            planned = versions(pack, report, prior)
+            commits = {n: row['commit'] for n, row in report['components'].items()}
+            policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
+            graph = verification_graph(pack, manifest(pack), commits, policy)
+            result = pt_retry.affected(records, pack, graph, commits, policy, prior,
+                                       planned[PACK] != prior['components'][PACK]['version'])
+            print(pt_operator.change_text(result) if human else json.dumps(result, indent=2))
+            return
         if opts.action == 'status':
             result = status(records, opts.attempt, diagnostics=opts.diagnostics)
+            if opts.attempt is None:
+                pt_operator.overview(records, pack, result, opts.diagnostics)
             if result.get('outcome') == 'incomplete' and not opts.diagnostics and opts.attempt is None:
                 policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
                 recovery = recovery_commands(records, result, policy)
-                if recovery:
+                if recovery and result.get('same_distribution'):
                     result['recovery'] = recovery
                     try:
                         harness = harness_keys(pack, 'HEAD')
@@ -325,12 +366,30 @@ def main():
                                                      if plan['inputs'][name].get('harness') != suite_harness(name, harness)]
         else:
             result = pt_retention.sweep(records, pack, apply=opts.apply)
-        print(brief(result) if opts.brief else json.dumps(result, indent=2))
+            if human or opts.json:
+                summary = pt_operator.storage_summary(records, result)
+                print(pt_operator.storage_text(summary, opts.apply) if human else
+                      json.dumps({'summary': summary, 'workspaces': result}, indent=2))
+                return
+        print(brief(result) if human else json.dumps(result, indent=2))
         return
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     replace = opts.action in ('build', 'release', 'full', 'diff')
     cleanup = opts.action not in ('recover', 'review')
-    if cleanup and (state / '.receipt-key').exists():
+    lane = state / 'diagnostics' if opts.action == 'retry' else state
+    if opts.action == 'retry' and not (state / '.receipt-key').is_file():
+        raise ValueError('diagnostics require a sealed package')
+    lane.mkdir(mode=0o700, exist_ok=True)
+    with mutex(state / 'init.lock'):
+        records = Records(state)
+    control = Control(lane, opts.action)
+    with pt_operator.invocation(records, control, 'verify-changes' if opts.auto_select else opts.action):
+        launch(opts, pack, records, control, replace, cleanup)
+
+
+def launch(opts, pack, records, control, replace, cleanup):
+    state = records.root
+    if cleanup:
         pt_retention.automatic(Records(state), pack)
     if replace:
         # Do not cancel a healthy run for a dirty checkout or missing prerequisites.
@@ -342,17 +401,8 @@ def main():
     # A diagnostic is a reader of an immutable sealed package, not a release writer.
     # Serialize diagnostics with one another, then queue at the actual Gradle and
     # runtime locks. Never hold the RC admission lock for an entire retry.
-    lane = state
-    if opts.action == 'retry':
-        if not (state / '.receipt-key').is_file():
-            raise ValueError('diagnostics require a sealed package')
-        lane = state / 'diagnostics'
-        lane.mkdir(mode=0o700, exist_ok=True)
-    # On first use, create the receipt key before active.json becomes visible.
-    with mutex(state / 'init.lock'):
-        records = Records(state)
     try:
-        with Control(lane, opts.action).own(replace=replace) as control:
+        with control.own(replace=replace):
             dispatch(opts, pack, records, control)
     finally:
         if cleanup:
