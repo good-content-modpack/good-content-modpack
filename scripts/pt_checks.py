@@ -113,6 +113,16 @@ def city_programs(repo, text):
             raise ValueError(f'missing executed Underwater City contract: {task}')
 
 
+def prepare_fission_fixture(repo):
+    # This isolated userdev classpath has Create and PowerGrid but not the pack's
+    # Registrate transaction mixin. Serialize only Forge's construction phase to
+    # keep pending callback registration and transfer from racing in this fixture.
+    config = repo / 'run/gameTestServer/config/fml.toml'
+    config.parent.mkdir(parents=True, exist_ok=True)
+    with config.open('x') as stream:
+        stream.write('maxThreads = 1\n')
+
+
 def can_share_unit(native, expected, definition):
     # Coverage guards inspect this invocation's :test outcome and JaCoCo data.
     # Prior XML cannot supply either, even for identical sources.
@@ -317,7 +327,9 @@ class Checks:
             props['artPython'] = art_python()
         if mid == 'underwater_city':
             env['ABYSSAL_WORK_ROOT'] = str(self.work / 'city-unit')
-        if mid == 'powered_chunk_loaders' and not unit:
+        if mid == 'fission_reactors' and not unit:
+            prepare_fission_fixture(repo)
+        if mid in ('powered_chunk_loaders', 'fission_reactors') and not unit:
             if self.solver_error:
                 raise PrerequisiteError(self.solver_error)
             pin = json.loads((self.pack / 'gradle/pt-inputs.json').read_text())['powergrid']['libpowergridNative7.so']
@@ -352,6 +364,11 @@ class Checks:
             raise ValueError('individual tests require a JVM test lane')
         run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys([*tasks, *expected])) + selection, repo, env, log)
         xml = results(repo, log, native, expected, compile_only=compile_only, unit_proofs=proofs)
+        if mid == 'fission_reactors' and not unit:
+            debug = repo / 'run/gameTestServer/logs/debug.log'
+            if 'Using 1 threads for parallel mod-loading' not in debug.read_text(errors='replace'):
+                raise ValueError('missing serialized Forge fixture startup witness')
+            xml.append(debug)
         if unit:
             # verifyFull may re-run :test. Keep the first lane's actual evidence immutable.
             copies = []

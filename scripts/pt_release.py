@@ -32,8 +32,9 @@ def environment_key(pack, offline):
     tools = {name: jar_hash(Path(path).resolve()) if (path := shutil.which(name)) else None
              for name in ('java', 'javac', 'jcmd', 'kotlin', 'python3', 'node', 'git', 'Xvfb')}
     pins = json.loads((pack / 'gradle/pt-inputs.json').read_text())
-    specific = {'repo-ore_deposits': art_profile(), 'repo-powered_chunk_loaders': key([
-        pins.pop('powergrid'), jar_hash(solver) if solver.is_file() and not solver.is_symlink() else None])}
+    solver_key = key([pins.pop('powergrid'), jar_hash(solver) if solver.is_file() and not solver.is_symlink() else None])
+    specific = {'repo-ore_deposits': art_profile(), 'repo-powered_chunk_loaders': solver_key,
+                'repo-fission_reactors': solver_key}
     common = key({'os': platform.platform(), 'arch': platform.machine(), 'java': java,
                 'tools': tools, 'python': sys.version,
                 'host': platform.node(), 'cpu': os.cpu_count(), 'offline': offline,

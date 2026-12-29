@@ -9,6 +9,7 @@ import pt_baseline
 import pt_retry
 import pt_storage
 from pt_control import Control, StopRun, active, capacity, signal_run, status
+from pt_checks import prepare_fission_fixture
 from pt_inputs import key
 from pt_plan import PACK
 from pt_records import Records
@@ -109,6 +110,16 @@ class Workflow(unittest.TestCase):
             space.return_value.free = 10 * 2**30
             with self.assertRaises(StopRun):
                 capacity(self.root, 18)
+
+    def test_fission_fixture_serializes_only_fresh_game_test_startup(self):
+        prepare_fission_fixture(self.root)
+        config = self.root / 'run/gameTestServer/config/fml.toml'
+        self.assertEqual(config.read_text(), 'maxThreads = 1\n')
+        self.assertFalse((self.root / 'config').exists())
+        config.write_text('existing')
+        with self.assertRaises(FileExistsError):
+            prepare_fission_fixture(self.root)
+        self.assertEqual(config.read_text(), 'existing')
 
     def test_retry_requires_relevant_committed_input(self):
         old = {'dependencies': {'a': [], 'provider': []}, 'harness': 'old'}
