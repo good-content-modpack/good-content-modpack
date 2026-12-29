@@ -89,6 +89,21 @@ class Workflow(unittest.TestCase):
                     owner.boundary('finalizing')
             self.assertIsNone(active(self.records.root))
 
+    def test_diagnostic_owner_cannot_overwrite_or_stop_rc(self):
+        root = self.records.root
+        lane = root / 'diagnostics'
+        lane.mkdir()
+        with Control(root, 'full').own() as rc, Control(lane, 'retry').own() as retry:
+            rc.boundary('checking', suite='pack-unit')
+            retry.boundary('preparing')
+            self.assertEqual(status(self.records)['active']['action'], 'full')
+            self.assertEqual(status(self.records, diagnostics=True)['active']['action'], 'retry')
+            signal_run(lane, 'stopped')
+            with self.assertRaises(StopRun):
+                retry.boundary('checking')
+            rc.boundary('checking', suite='recipes')
+            self.assertNotIn('request', active(root))
+
     def test_low_space_stops_before_launch(self):
         with patch('pt_control.shutil.disk_usage') as space:
             space.return_value.free = 10 * 2**30

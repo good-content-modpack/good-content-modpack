@@ -78,7 +78,9 @@ Use `--attempt ID` for the reference attempt, otherwise the most recent plan is 
 relevant fix first. Only use `--incident 'evidence ...'` for demonstrated infrastructure trouble
 or `--flake 'investigation ...'` for intentional flakiness diagnosis. Unpackaged shipping changes
 use a provider-only build; exact-pair diagnostics require a packaged fix. `diagnostics/` consumes
-no serial and confers no credit. Follow up with a clean Diff or Full.
+no serial and confers no credit. A diagnostic owns a separate lane and can run while an RC is
+qualifying; conflicting builds and sessions queue at the shared workload locks. Use `status
+--diagnostics` and `stop --diagnostics` to target it. Follow up with a clean Diff or Full.
 
 `--force-build` applies to build and release, `--force-test` to test, release and resume.
 `--offline` requests offline Gradle resolution for mod builds and repository tests. It is **not** a

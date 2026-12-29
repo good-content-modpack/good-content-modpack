@@ -263,7 +263,7 @@ def main():
         parser.error('retry requires --suite, --failed, --mod or --closure')
     if ((opts.action != 'retry' and any((opts.suite, opts.mod, opts.closure, opts.failed, opts.tests, opts.incident, opts.flake))) or
             (opts.action not in ('retry', 'status', 'stop') and opts.attempt) or
-            (opts.action != 'status' and opts.diagnostics)):
+            (opts.action not in ('status', 'stop') and opts.diagnostics)):
         parser.error('incompatible selector')
     if ((opts.serial is not None and (opts.action != 'resume' or opts.serial < 1)) or
             (opts.force_build and opts.action not in ('build', 'release')) or
@@ -271,7 +271,8 @@ def main():
         parser.error('incompatible PT arguments')
     state = Path.home() / '.local/state/good-content/pt'
     if opts.action == 'stop':
-        signal_run(state, 'stopped', str(opts.attempt) if opts.attempt else None)
+        signal_run(state / 'diagnostics' if opts.diagnostics else state, 'stopped',
+                   str(opts.attempt) if opts.attempt else None)
         return
     if opts.action in ('status', 'storage'):
         if not (state / '.receipt-key').exists():
@@ -291,7 +292,16 @@ def main():
         if admission['blockers']:
             raise ValueError(json.dumps(admission['blockers']))
         preflight(pack, Path.home() / '.cache/good-content/pt')
-    with Control(state, opts.action).own(replace=replace) as control:
+    # A diagnostic is a reader of an immutable sealed package, not a release writer.
+    # Serialize diagnostics with one another, then queue at the actual Gradle and
+    # runtime locks. Never hold the RC admission lock for an entire retry.
+    lane = state
+    if opts.action == 'retry':
+        if not (state / '.receipt-key').is_file():
+            raise ValueError('diagnostics require a sealed package')
+        lane = state / 'diagnostics'
+        lane.mkdir(mode=0o700, exist_ok=True)
+    with Control(lane, opts.action).own(replace=replace) as control:
         dispatch(opts, pack, Records(state), control)
 
 

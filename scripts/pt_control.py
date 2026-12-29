@@ -80,20 +80,7 @@ class Control:
 
     @contextmanager
     def own(self, replace=False):
-        if self.state['action'] == 'retry':
-            # Queue diagnostics without holding admission or blocking RC takeover.
-            while True:
-                try:
-                    with mutex(self.root / 'admission.lock', wait=False):
-                        with mutex(self.root / 'release.lock', wait=False) as owner:
-                            with mutex(self.root / 'control.lock'):
-                                atomic(self.path, self.state)
-                            held = os.dup(owner.fileno())
-                    break
-                except BlockingIOError:
-                    time.sleep(1)
-        else:
-            held = self.acquire(replace)
+        held = self.acquire(replace)
         try:
             yield self
         finally:
@@ -112,7 +99,8 @@ class Control:
                 except ValueError:
                     pass  # previous owner is exiting or finishing its atomic promotion
             with (self.root / 'release.lock').open('a') as owner:
-                fcntl.flock(owner, fcntl.LOCK_EX | (0 if replace else fcntl.LOCK_NB))
+                queue = replace or self.state['action'] == 'retry'
+                fcntl.flock(owner, fcntl.LOCK_EX | (0 if queue else fcntl.LOCK_NB))
                 with mutex(self.root / 'control.lock'):
                     atomic(self.path, self.state)
                 # Release admission while retaining ownership of the release lock.
@@ -140,16 +128,17 @@ def capacity(root, gib):
 
 def status(records, attempt=None, *, diagnostics=False):
     root = records.root
-    live = active(root)
-    if live and not attempt and live['action'] == 'retry':
-        diagnostics = True
+    diagnostic_run = active(root / 'diagnostics')
+    live = diagnostic_run if diagnostics else active(root)
     area = Path('diagnostics' if diagnostics else 'attempts')
     if not attempt:
-        if live and (not diagnostics or live['action'] == 'retry'):
+        if live:
             attempt = live.get('attempt')
         else:
             attempt = max((p.parent.name for p in (root / area).glob('*/plan.json') if p.parent.name.isdigit()), default=None)
     result = {'active': live, 'free_gib': round(shutil.disk_usage(root).free / 2**30, 1)}
+    if not diagnostics and diagnostic_run:
+        result['diagnostic'] = diagnostic_run
     if live:
         result.update(resources(live['pid']), run_elapsed_s=int(time.time() - live['started']))
         if live['phase'] == 'packaging' and (root / 'pending.json').exists():
