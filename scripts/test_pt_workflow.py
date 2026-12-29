@@ -390,7 +390,15 @@ class Workflow(unittest.TestCase):
                 (cache/name).write_text('changed' if name == 'kept.jar' else 'bytes')
         item = dict(work=str(work), serial=1, previous=None, proofs={str(inputs/'proof.jar'): 'hash'})
         self.records.put('packages/00000001.json', item)
-        self.assertEqual(pt_storage.discard_duplicate_inputs(self.records, item, cache), 5)
+        # The test itself lives under TMPDIR. Model both durable and disposable
+        # copies relative to the fixture's home, never the operator's real one.
+        with patch.object(Path, 'home', return_value=self.root):
+            transient = self.root / '.tmp/cache'
+            transient.mkdir(parents=True)
+            (transient / 'duplicate.jar').write_text('bytes')
+            self.assertEqual(pt_storage.discard_duplicate_inputs(self.records, item, transient), 0)
+            self.assertTrue((inputs / 'duplicate.jar').is_file())
+            self.assertEqual(pt_storage.discard_duplicate_inputs(self.records, item, cache), 5)
         self.assertEqual({f.name for f in inputs.iterdir()}, {'proof.jar', 'kept.jar', 'missing.jar'})
         self.assertEqual((cache/'duplicate.jar').read_text(), 'bytes')
 
