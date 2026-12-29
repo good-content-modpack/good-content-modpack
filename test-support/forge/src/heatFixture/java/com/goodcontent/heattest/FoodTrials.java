@@ -159,8 +159,38 @@ final class FoodTrials {
         final List<ItemStack> portions=new ArrayList<>();
         Serving(){super("spice_placed_bite",0);}
         int placements;
-        @SubscribeEvent public void placed(BlockEvent.EntityPlaceEvent event) {
-            if (event.getEntity()==player(level,0)) placements++;
+        net.minecraft.world.level.block.state.BlockState observed;
+        @SubscribeEvent(priority=net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void placed(BlockEvent.EntityPlaceEvent event) {
+            if (event.getEntity()!=player(level,0)) return;
+            placements++;
+            observed=event.getPlacedBlock();
+            // Read the provider's transaction only while Forge is dispatching. Never
+            // start a transaction or publish a row on the provider's behalf.
+            try {
+                var provider=com.goodcontent.heatpipes.food.PlacedFoodUse.class;
+                var enabled=provider.getDeclaredField("enabled");
+                var current=provider.getDeclaredField("CURRENT");
+                enabled.setAccessible(true);
+                current.setAccessible(true);
+                Object use=((ThreadLocal<?>)current.get(null)).get();
+                boolean queued=false, matches=false;
+                if (use!=null) {
+                    var publish=use.getClass().getDeclaredField("publish");
+                    var original=use.getClass().getDeclaredField("original");
+                    publish.setAccessible(true);
+                    original.setAccessible(true);
+                    queued=publish.get(use)!=null;
+                    matches=((ItemStack)original.get(use)).is(observed.getBlock().asItem());
+                }
+                sample("forge_dispatch","enabled",enabled.getBoolean(null),"transaction",use!=null,
+                    "queued",queued,"matches",matches,"sameLevel",event.getLevel()==level,
+                    "state",observed.toString(),"pos",event.getPos().asLong(),
+                    "remaining",KaleidoscopePlacedFood.remaining(observed),
+                    "placementScope",StackWalker.getInstance().walk(frames->frames.anyMatch(f->f.getClassName().equals(provider.getName()))));
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException("could not inspect placed age transaction",failure);
+            }
         }
         private int recordedPortions(BlockPos pos, double decay) {
             net.minecraft.world.level.saveddata.SavedData ledger=NativePlacedAgeData.get(level);
@@ -218,7 +248,8 @@ final class FoodTrials {
                     int after=KaleidoscopePlacedFood.remaining(level.getBlockState(p));
                     int debited=recordedPortions(p,expected);
                     sample(p.equals(A)?"older":"younger","before",before,"after",after,"events",portions.size(),
-                        "forgePlacements",placements,"recorded",recorded,"debited",debited,"edible",stack.isEdible());
+                        "forgePlacements",placements,"recorded",recorded,"debited",debited,"edible",stack.isEdible(),
+                        "sameState",observed==state,"installed",state.toString(),"pos",p.asLong());
                     require(before>0 && before-after==1 && portions.size()==1,"no single paid bite");
                     require(recorded==before && debited==after,"placed age ledger did not follow the native debit");
                     near(age(portions.remove(0)).getDouble("decay"),expected,1e-9,"bite age");
