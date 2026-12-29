@@ -2,6 +2,7 @@ package com.goodcontent.tests
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.CleanupMode
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -243,7 +244,7 @@ class SessionLifecycleTest {
             mapOf("TMPDIR" to root.toString()), Duration.ofSeconds(30))
     }
 
-    @Test fun worldAxiomSupervisorBoundaryChecks(@TempDir root: Path) {
+    @Test fun worldAxiomSupervisorBoundaryChecks(@TempDir(cleanup = CleanupMode.ON_SUCCESS) root: Path) {
         val repo = testRepoRoot()
         // Separate local shell-transaction suite, not part of the materializer's
         // 30-second budget and not a change to any runtime acceptance deadline.
@@ -266,8 +267,14 @@ class SessionLifecycleTest {
         val ids = java.nio.file.Files.readAllLines(inventory)
         check(ids.isNotEmpty() && ids.distinct().size == ids.size)
         ids.chunked(8).forEachIndexed { index, batch ->
-            Commands.run(listOf("python3", "-m", "unittest", "-v") + batch, tests,
-                root.resolve("supervisor-python-$index.log"), env, Duration.ofMinutes(3))
+            val log = root.resolve("supervisor-python-$index.log")
+            try {
+                Commands.run(listOf("python3", "-m", "unittest", "-v") + batch, tests, log, env, Duration.ofMinutes(3))
+            } catch (failure: Exception) {
+                // Preserve the actual failed case in the Gradle XML as well as the raw batch log.
+                if (Files.isRegularFile(log)) System.err.println(Files.readString(log).takeLast(8192))
+                throw failure
+            }
         }
     }
 }
