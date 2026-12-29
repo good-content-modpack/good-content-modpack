@@ -94,6 +94,20 @@ class ReleaseRuntimeInputUnitTest {
         assertNotEquals(production, productionFingerprint(city))
     }
 
+    @Test fun `seasonal chunk cleanup belongs only to the four separate fixture sources`() {
+        val repo = Files.createDirectories(root.resolve("dynamic-trees-and-serene-seasons-seasonal-foliage"))
+        val production = productionFingerprint(repo)
+        for ((tree, test) in listOf("chunk" to "Chunk", "chunk" to "InverseChunk", "native" to "Damage", "safety" to "Safety")) {
+            val before = sourceVerificationFingerprint(repo)
+            val folder = Files.createDirectories(repo.resolve("src/${tree}Fixture/java/com/goodcontent/seasonalfoliage/gametest"))
+            Files.writeString(folder.resolve("Seasonal${test}GameTests.java"), "fixture")
+            assertEquals(production, productionFingerprint(repo))
+            assertNotEquals(before, sourceVerificationFingerprint(repo))
+        }
+        Files.writeString(Files.createDirectories(repo.resolve("src/main/java")).resolve("SeasonalChunkGameTests.java"), "shipping")
+        assertNotEquals(production, productionFingerprint(repo))
+    }
+
     @Test fun `native lighting probes invalidate verification but not production or unrelated files`() {
         val spices = root.resolve("farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning")
         val fixture = Files.createDirectories(spices.resolve("src/nativeFixture/java/com/goodcontent/spicesandseasoning"))

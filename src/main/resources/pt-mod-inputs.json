@@ -2,6 +2,12 @@
   "testTrees": ["test", "tests", "gametest", "gameTest", "testFixtures"],
   "metadata": [".gitignore", ".gitattributes", "LICENSE", "LICENSE.txt"],
   "verificationOnly": {
+    "dynamic-trees-and-serene-seasons-seasonal-foliage": [
+      "src/chunkFixture/java/com/goodcontent/seasonalfoliage/gametest/SeasonalChunkGameTests.java",
+      "src/chunkFixture/java/com/goodcontent/seasonalfoliage/gametest/SeasonalInverseChunkGameTests.java",
+      "src/nativeFixture/java/com/goodcontent/seasonalfoliage/gametest/SeasonalDamageGameTests.java",
+      "src/safetyFixture/java/com/goodcontent/seasonalfoliage/gametest/SeasonalSafetyGameTests.java"
+    ],
     "underwater-city-dimension": [
       "scripts/gradle_isolated.sh", "scripts/locked_gradle.py",
       "harness/config/fml.toml", "scripts/test_evidence_retention.py"
