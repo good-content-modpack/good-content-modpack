@@ -160,13 +160,15 @@ final class FoodTrials {
         Serving(){super("spice_placed_bite",0);}
         int placements;
         net.minecraft.world.level.block.state.BlockState observed;
+        BlockPos observedPos;
+        boolean sameLevel;
         @SubscribeEvent(priority=net.minecraftforge.eventbus.api.EventPriority.LOWEST)
         public void placed(BlockEvent.EntityPlaceEvent event) {
             if (event.getEntity()!=player(level,0)) return;
             placements++;
             observed=event.getPlacedBlock();
-            sample("forge_dispatch","sameLevel",event.getLevel()==level,"state",observed.toString(),
-                "pos",event.getPos().asLong(),"remaining",KaleidoscopePlacedFood.remaining(observed));
+            observedPos=event.getPos().immutable();
+            sameLevel=event.getLevel()==level;
         }
         private int recordedPortions(BlockPos pos, double decay) {
             net.minecraft.world.level.saveddata.SavedData ledger=NativePlacedAgeData.get(level);
@@ -224,12 +226,16 @@ final class FoodTrials {
                     state.use(level,player,hand,new BlockHitResult(Vec3.atCenterOf(p),Direction.UP,p,false));
                     int after=KaleidoscopePlacedFood.remaining(level.getBlockState(p));
                     int debited=recordedPortions(p,expected);
-                    sample(p.equals(A)?"older":"younger","before",before,"after",after,"events",portions.size(),
-                        "forgePlacements",placements,"recorded",recorded,"debited",debited,"edible",stack.isEdible(),
-                        "sameState",observed==state,"installed",state.toString(),"pos",p.asLong());
-                    require(placements==priorPlacements+1 && observed.getBlock()==state.getBlock()
+                    require(placements==priorPlacements+1 && sameLevel && p.equals(observedPos)
+                            && observed.getBlock()==state.getBlock()
                             && KaleidoscopePlacedFood.remaining(observed)==before,"wrong native food placement event");
                     require(before>0 && before-after==1 && portions.size()==1,"no single paid bite");
+                    var tag=portions.get(0).getTagElement(KEY);
+                    sample(p.equals(A)?"older":"younger","before",before,"after",after,"events",portions.size(),
+                        "forgePlacements",placements,"recorded",recorded,"debited",debited,"edible",stack.isEdible(),
+                        "sameLevel",sameLevel,"observed",observed.toString(),"observedPos",observedPos.asLong(),
+                        "remaining",KaleidoscopePlacedFood.remaining(observed),"sameState",observed==state,
+                        "installed",state.toString(),"pos",p.asLong(),"decay",tag==null?null:tag.getDouble("decay"));
                     require(recorded==before && debited==after,"placed age ledger did not follow the native debit");
                     near(age(portions.remove(0)).getDouble("decay"),expected,1e-9,"bite age");
                 }

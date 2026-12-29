@@ -114,6 +114,17 @@ internal object HeatContract {
             samples.map { it.path("label").asText() }.toSet() == labels.split(' ').toSet()) { "$id missing control or tick evidence" }
         // Recheck the highest-risk ledgers from the raw measurements, independent of the fixture's verdict.
         when (id) {
+            "spice_placed_bite" -> {
+                require(samples.map { it.path("label").asText() } == listOf("older", "younger"))
+                samples.forEachIndexed { i, s ->
+                    val before = s.measure("before")
+                    val after = s.measure("after")
+                    val expected = if (i == 0) .375 else .125
+                    require(before > 0 && before - after == 1.0 && s.measure("events") == 1.0 &&
+                        s.measure("recorded") == before && s.measure("debited") == after &&
+                        kotlin.math.abs(s.measure("decay") - expected) <= 1e-9) { "incorrect paid bite ledger: $s" }
+                }
+            }
             "grid_ceiling" -> {
                 val calibration = requireNotNull(grid) { "Missing independent Power Grid calibration" }
                 require(samples.map { it.path("label").asText() } == listOf("linear", "saturated")) { "Power Grid requires exactly one sample per regime in trial order" }

@@ -29,6 +29,19 @@ class IndustrialHeatTest {
         }
     }
 
+    @Test fun placementEvidenceBelongsToEachPaidBiteNotAnExtraControl() {
+        val older = """{"tick":0,"label":"older","before":3,"after":2,"recorded":3,"debited":2,"events":1,"decay":0.375,"sameState":false}"""
+        val younger = older.replace("older", "younger").replace("0.375", "0.125")
+        fun check(samples: String) = HeatContract.verifyCase(mapper.readTree(
+            """{"id":"spice_placed_bite","start":7,"end":7,"status":"passed","samples":[$samples]}"""))
+        check("$older,$younger")
+        for (bad in listOf(older, "$older,$older,$younger", "$younger,$older",
+            older.replace("older", "forge_dispatch") + ",$older,$younger",
+            older.replace("0.375", "0.125") + ",$younger", older.replace("\"debited\":2", "\"debited\":3") + ",$younger")) {
+            assertThrows(IllegalArgumentException::class.java) { check(bad) }
+        }
+    }
+
     @Test fun greenStatusCannotHideTheKnownCeilingLossOrAMissingControl() {
         val good = """{"id":"grid_ceiling","start":20,"end":24,"status":"passed","samples":[
             {"tick":4,"label":"linear","beforeC":1100,"expectedC":1096.0733,"afterC":1096.0733,"debit":1},
