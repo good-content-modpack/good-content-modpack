@@ -222,6 +222,9 @@ def brief(report):
             idle = row['log_idle_s']
             age = 'no log yet' if idle is None else f'log idle {idle}s'
             lines.append(f"Running: {row['suite']} ({row['elapsed_s']}s, {age}) | {row['log']}")
+            if 'supervisor_log' in row:
+                lines.append(f"  Latest supervisor batch: {row['supervisor_batch']} "
+                             f"({row['supervisor_idle_s']}s idle) | {row['supervisor_log']}")
     if report['outcome'] and report['pending']:
         names = report['unrun']
         lines.append('Unrun: ' + ', '.join(names[:8]) + (f' and {len(names)-8} more' if len(names) > 8 else ''))
@@ -335,6 +338,25 @@ def status(records, attempt=None, *, diagnostics=False):
     terminal = stopped.get('reason') or summary.get('status') or (None if current else 'incomplete')
     last = max(p.stat().st_mtime for pattern in ('*.json', '*/*.json') for p in (root/base).glob(pattern))
     stamp = now if current else last
+    if current and not terminal and plan.get('work'):
+        for row in running:
+            if row['suite'] != 'pack-unit':
+                continue
+            # Gradle can stay silent for several minutes while the supervisor
+            # writes separate JUnit logs. Never scan worlds or read log contents.
+            tests = Path(plan['work']) / 'good-content-modpack/build/tmp/tests'
+            outer = Path(row['log'])
+            newest = outer.stat().st_mtime if outer.exists() else outer.with_name('start.json').stat().st_mtime
+            for log in tests.glob('junit-*/supervisor-python-*.log'):
+                batch = re.fullmatch(r'supervisor-python-(\d{1,6})\.log', log.name)
+                try:
+                    stamp_log = log.stat().st_mtime
+                except FileNotFoundError:  # JUnit removes successful batches.
+                    continue
+                if batch and stamp_log > newest:
+                    newest = stamp_log
+                    row.update(supervisor_log=str(log), supervisor_batch=int(batch[1]) + 1,
+                               supervisor_idle_s=max(0, int(now - newest)))
     if not current and running:
         counts['interrupted'] += len(running)
     if terminal:

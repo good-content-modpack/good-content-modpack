@@ -1,5 +1,6 @@
 """Control-plane regressions. No runtime or live PT state."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -224,6 +225,27 @@ class Workflow(unittest.TestCase):
                 with self.assertRaisesRegex(StopRun, reason):
                     owner.boundary('finalizing')
             self.assertIsNone(active(self.records.root))
+
+    def test_supervisor_activity_only_for_current_check_and_newer_batch_logs(self):
+        base = 'attempts/7'
+        self.records.put(f'{base}/plan.json', dict(self.plan, work=str(self.root)))
+        self.records.put(f'{base}/pack-unit/start.json', {'inputs': self.inputs['pack-unit']})
+        logs = self.root / PACK / 'build/tmp/tests/junit-71'
+        logs.mkdir(parents=True)
+        batch = logs / 'supervisor-python-5.log'
+        batch.write_text('never show this text')
+        outer = self.records.root / base / 'pack-unit/execution.log'
+        os.utime(outer.with_name('start.json'), (100, 100))
+        os.utime(batch, (110, 110))
+        with Control(self.records.root, 'test').own() as owner:
+            owner.boundary('checking', attempt='7', suite='pack-unit')
+            text = brief(status(self.records))
+            self.assertIn('Latest supervisor batch: 6', text)
+            self.assertNotIn('never show this text', text)
+            outer.write_text('Gradle resumed')
+            self.assertNotIn('Latest supervisor batch', brief(status(self.records)))
+            outer.unlink()
+        self.assertNotIn('supervisor_log', status(self.records, 7)['started_without_result'][0])
 
     def test_provider_progress_uses_only_current_signed_workspace_and_never_grants_passes(self):
         lane = self.records.root / 'diagnostics'
