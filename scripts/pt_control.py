@@ -164,17 +164,18 @@ def brief(report):
     live = report['active'] or {}
     phase = report.get('outcome') or live.get('phase', 'idle')
     lines = [f"PT {phase} | {report['free_gib']} GiB free"]
-    if live.get('request'):
+    if live.get('request') and not report.get('outcome'):
         lines.append(f"Requested: {live['request']}")
-    if 'build' in report:
-        lines.append(f"Build {report['build']} | mod logs started: {report['mod_logs_started']}")
-    if 'last_log' in report:
-        lines.append(f"Latest log ({report['log_idle_s']}s idle): {report['last_log']}")
     if 'attempt' not in report:
+        if 'build' in report:
+            lines.append(f"Build {report['build']} | mod logs started: {report['mod_logs_started']}")
+        if 'last_log' in report:
+            lines.append(f"Latest log ({report['log_idle_s']}s idle): {report['last_log']}")
         return '\n'.join(lines)
     counts = report['counts']
     parts = [f'{value} {name}' for name, value in counts.items() if value]
-    lines.append(f"Serial {report['serial']} | attempt {report['attempt']} | {report['total']} checks: " + ', '.join(parts))
+    lines.append(f"Serial {report['serial']} | attempt {report['attempt']} | {report['total']} checks: " +
+                 (', '.join(parts) or 'none completed') + f" | {report['elapsed_s']//60} min elapsed")
     for row in report['started_without_result']:
         if not report['outcome']:
             idle = row['log_idle_s']

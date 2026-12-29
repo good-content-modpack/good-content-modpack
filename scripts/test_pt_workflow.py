@@ -27,12 +27,12 @@ class Workflow(unittest.TestCase):
         self.order = ['server-kit', 'smoke', 'pack-unit', 'tele-soak']
         self.inputs = {n: {'test': n} for n in self.order}
         self.plan = {'serial': 1, 'order': self.order, 'inputs': self.inputs, 'commits': {'a': 'head'}}
-        self.fail = None
+        self.failing_suite = None
 
     def run_check(self, name, log):
         self.calls.append(name)
         log.write_text(name)
-        if self.fail == name:
+        if self.failing_suite == name:
             raise ValueError('fixture failure')
         return []
 
@@ -65,8 +65,8 @@ class Workflow(unittest.TestCase):
     def test_failure_hints_are_bounded_and_not_a_test_or_retry_override(self):
         self.records.put('attempts/7/plan.json', dict(self.plan, offline=True))
         def run(name, log):
-            log.write_text('[LogTestReporter]: echo.denied failed! archive not readable\\n' +
-                           'Execution failed for task :runGameTestServer\\n')
+            log.write_text('[LogTestReporter]: echo.denied failed! archive not readable\n' +
+                           'Execution failed for task :runGameTestServer\n')
             if name == 'pack-unit':
                 raise ValueError(f'command failed (1): {log}')
             return []
@@ -82,9 +82,9 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('--flake', text)
         log = self.root / 'example.log'
         self.assertEqual(failure_excerpt(log), [])
-        log.write_text('[industrial-heat] {"type":"heat_case","status":"failed","reason":"lost age"}\\n')
+        log.write_text('[industrial-heat] {"type":"heat_case","status":"failed","reason":"lost age"}\n')
         self.assertEqual(failure_excerpt(log), ['lost age'])
-        log.write_text(''.join(f'AssertionError: {i}\\x1b[31m' + 'x'*500 + '\\n' for i in range(10)))
+        log.write_text(''.join(f'AssertionError: {i}\x1b[31m' + 'x'*500 + '\n' for i in range(10)))
         hints = failure_excerpt(log)
         self.assertEqual(len(hints), 5)
         self.assertTrue(all(len(s) <= 300 and s.isprintable() for s in hints))
@@ -92,7 +92,7 @@ class Workflow(unittest.TestCase):
     def test_smoke_and_kit_hard_gates_leave_unrun_not_failed_or_passed(self):
         for i, name in enumerate(self.order[:2], 1):
             self.calls.clear()
-            self.fail = name
+            self.failing_suite = name
             checks = self.attempt(i)
             self.assertEqual(self.calls, self.order[:i])
             self.assertEqual(checks[name]['status'], 'failed')
