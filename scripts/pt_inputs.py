@@ -79,17 +79,25 @@ def art_python():
     return os.getenv('GC_PT_ART_PYTHON', str(local) if local.is_file() else shutil.which('python3'))
 
 
+# -B alone still reads shared caches. Redirect lookups to a non-directory
+# for both the probe and Ore's verifyBodyArt subprocess on the Linux PT host.
+ART_ENV = {'PYTHONPYCACHEPREFIX': os.devnull, 'PYTHONDONTWRITEBYTECODE': '1'}
+
+
 def art_profile():
     # Only Ore's verifyBodyArt uses Pillow. A missing tool must not prevent
     # independent GameTests (Gradle --continue) or qualify using an old pass.
     python = art_python()
     try:
-        location = subprocess.check_output([python, '-B', '-c', 'import PIL; print(PIL.__file__)'],
+        probe = 'import os, sys, PIL; assert sys.pycache_prefix == os.devnull; print(PIL.__file__)'
+        location = subprocess.check_output([python, '-B', '-c', probe], env={**os.environ, **ART_ENV},
                                            text=True, stderr=subprocess.PIPE, timeout=15).strip()
         package = Path(location).resolve().parent
         if package.name != 'PIL':
             raise ValueError('unexpected Pillow package path')
-        return key([python, jar_hash(Path(python).resolve()), tree(package), tree(package.parent / 'pillow.libs')])
+        files = {str(f.relative_to(package)): jar_hash(f) for f in package.rglob('*')
+                 if not (f.parent.name == '__pycache__' and f.suffix == '.pyc') and f.is_file()}
+        return key([python, jar_hash(Path(python).resolve()), ART_ENV, files, tree(package.parent / 'pillow.libs')])
     except (ValueError, OSError, subprocess.SubprocessError):
         print('Ore art dependency unavailable: set GC_PT_ART_PYTHON to a Python interpreter with Pillow', flush=True)
         return None

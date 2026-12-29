@@ -10,7 +10,7 @@ import pt_retry
 import pt_storage
 from pt_control import Control, StopRun, active, capacity, signal_run, status
 from pt_checks import prepare_fission_fixture
-from pt_inputs import key
+from pt_inputs import art_profile, key
 from pt_plan import PACK
 from pt_records import Records
 from pt_release import environment_key, execute_all
@@ -128,6 +128,27 @@ class Workflow(unittest.TestCase):
         self.assertTrue(pt_retry.relevant('unit-a', old, old, {'provider'}))
         self.assertTrue(pt_retry.relevant('unit-a', old, dict(old, harness='new'), {PACK}))
         self.assertFalse(pt_retry.relevant('smoke', old, old, {'a'}))
+
+    def test_ore_probe_bypasses_shared_bytecode_but_detects_source_and_library_drift(self):
+        import sys
+        package = self.root / 'PIL'
+        (package / '__pycache__').mkdir(parents=True)
+        source = package / '__init__.py'
+        source.write_text('import os\nassert __cached__.startswith(os.devnull + os.sep)\n')
+        native = self.root / 'pillow.libs/libfixture.so'
+        native.parent.mkdir()
+        native.write_bytes(b'library')
+        with patch.dict('os.environ', GC_PT_ART_PYTHON=sys.executable, PYTHONPATH=str(self.root)):
+            initial = art_profile()
+            self.assertIsNotNone(initial)
+            (package / '__pycache__/Image.cpython-313.pyc').write_bytes(b'unused')
+            self.assertEqual(initial, art_profile())
+            source.write_text('changed = True\n')
+            changed = art_profile()
+            self.assertIsNotNone(changed)
+            self.assertNotEqual(initial, changed)
+            native.write_bytes(b'changed library')
+            self.assertNotEqual(changed, art_profile())
 
     def test_checkout_edits_do_not_change_frozen_pins_but_real_tool_drift_does(self):
         live, frozen = self.root / 'live', self.root / 'snapshot'

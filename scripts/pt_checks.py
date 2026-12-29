@@ -12,7 +12,7 @@ from xml.etree import ElementTree
 from pt_candidate import manifest, MOD_INPUTS
 from pt_graph import dependencies
 from pt_installer import recipe, install
-from pt_inputs import art_python, environment, key, stage_solver, tree
+from pt_inputs import ART_ENV, art_python, environment, key, stage_solver, tree
 from pt_plan import PACK
 from pt_baseline import validate_inventory
 from pt_snapshot import jar_hash, pinned_jars
@@ -325,6 +325,7 @@ class Checks:
             props['acceptFixtureEula'] = 'true'
         if mid == 'ore_deposits' and not unit:
             props['artPython'] = art_python()
+            env.update(ART_ENV)
         if mid == 'underwater_city':
             env['ABYSSAL_WORK_ROOT'] = str(self.work / 'city-unit')
         if mid == 'fission_reactors' and not unit:
