@@ -248,8 +248,9 @@ class SessionLifecycleTest {
         val repo = testRepoRoot()
         // Separate local shell-transaction suite, not part of the materializer's
         // 30-second budget and not a change to any runtime acceptance deadline.
-        // Discovery now includes 31 process-heavy scenarios. Bound each batch separately,
-        // retaining the original watchdog and running every discovered case exactly once.
+        // Real filesystem-wide sync calls can exhaust one batch while later cases
+        // are still queued. Keep the three-minute watchdog and each fixture's own
+        // timeout, and run every discovered case exactly once in smaller batches.
         val tests = repo.resolve("src/test/python")
         val inventory = root.resolve("supervisor-cases.txt")
         val discover = """
@@ -266,7 +267,7 @@ class SessionLifecycleTest {
             root.resolve("supervisor-discovery.log"), env, Duration.ofSeconds(30))
         val ids = java.nio.file.Files.readAllLines(inventory)
         check(ids.isNotEmpty() && ids.distinct().size == ids.size)
-        ids.chunked(8).forEachIndexed { index, batch ->
+        ids.chunked(4).forEachIndexed { index, batch ->
             val log = root.resolve("supervisor-python-$index.log")
             try {
                 Commands.run(listOf("python3", "-m", "unittest", "-v") + batch, tests, log, env, Duration.ofMinutes(3))
