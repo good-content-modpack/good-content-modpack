@@ -161,7 +161,6 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private var teleDimension: String? = null
     private var lastDimensionReceipt: Long? = null
     private var lastFontRefill = -1L
-    private var dimensionProbeIndex = 0
     private var registeredTeleRoster: Set<String> = emptySet()
     private val port = freePort()
     private val displayNumber = freePort() - 6000
@@ -263,6 +262,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             readiness.ready && cursor.nextOffset == update.observedEnd
         }
         evidence.event("server_ready")
+        if (request.tier.isTeleSoak) captureDimensionRegistry()
     }
 
     override fun connectClient() {
@@ -516,25 +516,28 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     override fun registeredDimensions(progress: () -> Unit): List<String> {
         progress()
         ensureConnected()
-        if (dimensionProbeIndex > 0) {
-            // Do not rescan the recipe graph, and do not reconstruct the old
-            // roster by construction. Ask the live server for current level keys.
-            val nonce = UUID.randomUUID().toString().replace("-", "")
-            val response = LogCursor(serverLog, Files.size(serverLog))
-            server!!.send("runtimedata level-roster $nonce")
-            var fresh: List<String>? = null
-            server!!.waitUntil(responseTimeout, "fresh native level roster (requires candidate Recipe Exporter support)") {
-                progress()
-                ensureConnected()
-                fresh = TeleSoakProbes.levelReply(response.poll().lines, nonce)
-                fresh != null
-            }
-            dimensionProbeIndex++
-            val ids = requireNotNull(fresh)
-            evidence.event("live_dimension_probe", mapOf("dimensions" to ids, "nonce" to nonce,
-                "method" to "fresh_native_level_keys", "levels_verified" to ids.size))
-            return ids
+        // Both connected probes must independently confirm the pre-join registry.
+        val nonce = UUID.randomUUID().toString().replace("-", "")
+        val response = LogCursor(serverLog, Files.size(serverLog))
+        server!!.send("runtimedata level-roster $nonce")
+        var fresh: List<String>? = null
+        server!!.waitUntil(responseTimeout, "fresh native level roster (requires candidate Recipe Exporter support)") {
+            progress()
+            ensureConnected()
+            fresh = TeleSoakProbes.levelReply(response.poll().lines, nonce)
+            fresh != null
         }
+        val ids = requireNotNull(fresh)
+        require(ids.toSet() == registeredTeleRoster) { "connected level keys differ from the fresh dimension registry" }
+        evidence.event("live_dimension_probe", mapOf("dimensions" to ids, "nonce" to nonce,
+            "method" to "fresh_native_level_keys", "levels_verified" to ids.size))
+        return ids
+    }
+
+    private fun captureDimensionRegistry() {
+        // The full LevelStem snapshot also exports every recipe on the server
+        // thread. Do that before joining, never inside the client heartbeat window.
+        check(client == null && registeredTeleRoster.isEmpty())
         val output = serverRoot.resolve("generated/runtime-dumps")
         val completion = output.resolve("snapshot.json")
         val previous = if (Files.isRegularFile(completion))
@@ -543,24 +546,20 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         // including progression-gated dimensions. No hand-maintained destination whitelist.
         server!!.send("runtimedata dump")
         server!!.waitUntil(Duration.ofMinutes(3), "fresh live dimension registry snapshot") {
-            progress()
-            ensureConnected()
             Files.isRegularFile(completion) && runCatching {
                 jacksonObjectMapper().readTree(completion.toFile()).path("snapshot_id").asText() != previous &&
                     TeleSoakProbes.dimensions(output).isNotEmpty()
             }.getOrDefault(false)
         }
-        val index = dimensionProbeIndex++
-        val copy = evidence.directory.resolve("dimension-registry-$index")
+        val copy = evidence.directory.resolve("dimension-registry-0")
         copy.createDirectories()
         Files.copy(completion, copy.resolve("snapshot.json"))
         Files.copy(output.resolve("dimensions.json"), copy.resolve("dimensions.json"))
         val ids = TeleSoakProbes.dimensions(copy)
-        if (dimensionProbeIndex == 1) registeredTeleRoster = ids.toSet()
-        evidence.event("live_dimension_probe", mapOf("dimensions" to ids, "snapshot" to copy.toString(),
+        registeredTeleRoster = ids.toSet()
+        evidence.event("dimension_registry_snapshot", mapOf("dimensions" to ids, "snapshot" to copy.toString(),
             "snapshot_sha256" to Hashes.sha256(copy.resolve("snapshot.json")),
             "dimensions_sha256" to Hashes.sha256(copy.resolve("dimensions.json"))))
-        return ids
     }
 
     private val preparedLandings = mutableSetOf<String>()

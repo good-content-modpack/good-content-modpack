@@ -33,6 +33,15 @@ class TeleSoakClientEvidenceTest {
         assertThrows(IllegalArgumentException::class.java) { check(valid.map { it.replace("\"server_conditional\":true", "\"server_conditional\":false") }) }
     }
 
+    @Test fun initialRegistryExportCannotConsumeTheConnectedHeartbeatBudget() {
+        val delayed = valid.toMutableList().apply {
+            add(2, """{"time":"2026-01-01T00:00:41.518Z","type":"heartbeat","marker":"post-dump","client_received":true,"server_alive":true,"verified_dimension":null}""")
+            this[3] = this[3].replace("00:00:11Z", "00:00:41.900Z")
+        }
+        assertThrows(IllegalArgumentException::class.java) { check(delayed) }
+        check(listOf("""{"time":"2025-12-31T23:59:27Z","type":"dimension_registry_snapshot"}""") + valid)
+    }
+
     @Test fun delayedForgeProbeNeedsAnotherRealClientProofRatherThanWiderAcceptanceWindow() {
         val delayed = valid.map { it.replace("00:01:14Z", "00:01:21Z").replace("00:01:20Z", "00:01:25Z") }
         assertThrows(IllegalArgumentException::class.java) { check(delayed) } // 31 seconds after arrival is still rejected.
