@@ -361,9 +361,9 @@ def main():
                     except (OSError, subprocess.CalledProcessError):
                         pass  # Recovery status remains usable outside a Git checkout.
                     else:
-                        plan = records.get(f"attempts/{result['attempt']}/plan.json")
+                        prior_plan = records.get(f"attempts/{result['attempt']}/plan.json")
                         result['harness_changed'] = [name for name in result['prior_passes']
-                                                     if plan['inputs'][name].get('harness') != suite_harness(name, harness)]
+                                                     if prior_plan['inputs'][name].get('harness') != suite_harness(name, harness)]
         else:
             result = pt_retention.sweep(records, pack, apply=opts.apply)
             if human or opts.json:

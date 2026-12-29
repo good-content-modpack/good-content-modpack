@@ -1,4 +1,7 @@
 """Operator views use disposable signed records, never the operator's live ledger."""
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -6,6 +9,7 @@ from unittest.mock import patch
 
 from pt_control import Control, brief, status
 import pt_operator as op
+import pt_release
 from pt_plan import PACK
 from pt_records import Records
 from pt_retry import affected
@@ -86,6 +90,32 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(summary['eligible']['bytes'], 32)
         self.assertEqual(summary['eligible']['checkouts'], 3)
         self.assertIn('need fresh promoted passes: repo-example', op.storage_text(summary))
+
+    def test_verify_cli_preview_is_read_only_and_run_uses_diagnostic_lane(self):
+        state = self.root / '.local/state/good-content/pt'
+        records = Records(state)
+        records.put('packages/00000001.json', {'serial': 1, 'previous': None,
+                                               'components': {PACK: {'version': '0.0.0'}}})
+        report = {'components': {PACK: {'commit': 'head'}}}
+        output = io.StringIO()
+        with patch.object(Path, 'home', return_value=self.root), patch('pt_release.launch') as launch:
+            with patch('sys.argv', ['pt', 'verify-changes', '--json']), redirect_stdout(output), \
+                    patch('pt_release.plan', return_value=report), patch('pt_release.versions', return_value={PACK: '0.0.0'}), \
+                    patch('pt_release.verification_graph', return_value={}), patch('pt_retry.affected', return_value={'selected': {}}):
+                pt_release.main()
+            self.assertEqual(json.loads(output.getvalue()), {'selected': {}})
+            launch.assert_not_called()
+            self.assertFalse((state / 'invocations').exists())
+            with patch('sys.argv', ['pt', 'verify-changes', '--run', '--offline']):
+                pt_release.main()
+            opts, _, _, control, replace, _ = launch.call_args.args
+            self.assertTrue(opts.auto_select and opts.offline)
+            self.assertEqual(opts.action, 'retry')
+            self.assertEqual(control.root, state / 'diagnostics')
+            self.assertFalse(replace)
+            self.assertEqual(op.latest_launch(records, True)['action'], 'verify-changes')
+            self.assertIsNone(op.latest_launch(records, False))
+            self.assertEqual(len(list(records.history())), 1)
 
     def test_diagnostics_choose_latest_per_suite_without_launching_runtime(self):
         self.result('attempts/10', 'failed')
