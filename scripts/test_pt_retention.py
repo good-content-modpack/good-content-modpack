@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import pt_retention
+from pt_control import Control, mutex
 from pt_plan import PACK, git
 from pt_records import Records
 from pt_snapshot import jar_hash
@@ -58,6 +59,39 @@ class Retirement(unittest.TestCase):
     def sweep(self, apply=True):
         with patch('pathlib.Path.home', return_value=self.home), patch('pt_retention.busy', return_value=False):
             return pt_retention.sweep(self.records, self.live, apply=apply)
+
+    def test_sweeps_do_not_scan_during_either_lane_even_before_active_json(self):
+        root = self.records.root
+        (root / 'diagnostics').mkdir()
+        with patch('pt_retention._sweep') as scan:
+            for lane in (root, root / 'diagnostics'):
+                with mutex(lane / 'release.lock'):
+                    for apply in (False, True):
+                        with self.assertRaises(pt_retention.StorageBusy):
+                            self.sweep(apply)
+                    pt_retention.automatic(self.records, self.live)
+            scan.assert_not_called()
+            self.sweep(False)
+            scan.assert_called_once_with(self.records, self.live, False)
+
+    def test_per_run_cleanup_yields_to_peer_and_blocks_new_work_during_scan(self):
+        root = self.records.root
+        lane = root / 'diagnostics'
+        lane.mkdir()
+        with Control(root, 'test').own() as rc:
+            with Control(lane, 'retry').own() as retry:
+                for owner in (rc, retry):
+                    with self.assertRaises(pt_retention.StorageBusy):
+                        with pt_retention.maintenance(root, owner=owner):
+                            self.fail('cleanup overlapped another lane')
+            with pt_retention.maintenance(root, owner=rc):
+                with self.assertRaises(BlockingIOError):
+                    with mutex(lane / 'release.lock', wait=False):
+                        self.fail('peer admitted during cleanup')
+        with pt_retention.maintenance(root):
+            with self.assertRaises(BlockingIOError):
+                with Control(root, 'test').own():
+                    self.fail('test admitted during cleanup')
 
     def test_superseded_is_idempotent_preserves_logs_proofs_and_untracked_content(self):
         self.seal()

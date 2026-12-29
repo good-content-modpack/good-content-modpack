@@ -1,4 +1,5 @@
 """Retire disposable detached clones in place. Signed proof paths must never move."""
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import json
 import os
@@ -200,11 +201,31 @@ def completed(records, base, plan, resolved):
     return results
 
 
+class StorageBusy(BlockingIOError):
+    pass
+
+
+@contextmanager
+def maintenance(root, *, owner=None):
+    # An active.json check alone races admission. Hold the same flocks as the
+    # runners, including for dry runs: walking fixtures can stall world saves.
+    # Never queue for a peer while holding our own lane's release lock.
+    with ExitStack() as locks:
+        diagnostics = root / 'diagnostics'
+        diagnostics.mkdir(mode=0o700, exist_ok=True)
+        try:
+            locks.enter_context(mutex(root / 'retention.lock', wait=False))
+            for lane in (root, diagnostics):
+                if owner is None or lane != owner.root:
+                    locks.enter_context(mutex(lane / 'release.lock', wait=False))
+        except BlockingIOError as error:
+            raise StorageBusy('PT storage deferred: qualification, diagnostics or cleanup in progress') from error
+        yield
+
+
 def sweep(records, live, *, apply=False):
-    if not apply:
-        return _sweep(records, live, False)
-    with mutex(records.root / 'retention.lock'):
-        return _sweep(records, live, True)
+    with maintenance(records.root):
+        return _sweep(records, live, apply)
 
 
 def _sweep(records, live, apply):

@@ -70,6 +70,12 @@ Use `./release.main.kts status --brief` for a compact view (also accepts `--atte
 `--diagnostics`); omit `--brief` for JSON. Failed checks show a bounded local log excerpt when
 available and a suggested retry command. Excerpts are diagnostic clues, not pass/fail evidence.
 Retry only after committing a relevant fix and check for newer attempts first.
+After a crash, `status --brief` names checks with a signed start but no result separately from
+checks that never started. For the latest incomplete attempt on a sealed serial, with the same
+shadow policy, publication off, no pending package and neither lane active, it also shows the
+fresh-test and same-serial resume commands. These are suggestions, not reuse decisions. Check
+sources first. Resume may inherit matching verified passes; it is not a fresh Full run. Forced
+checks skip previous receipt lookups, not the final verification of the new proofs.
 
 Diff compares with the latest signed promotion, not the last packaged serial. It rebuilds changed
 providers and their build dependents. In shadow, **every** suite still executes; validated reuse
@@ -134,7 +140,10 @@ After a new package is sealed the runner discards only private dependency-cache 
 match an independent cache copy by SHA-256, never staged/proof JARs. After a completed attempt
 the runner removes allowlisted payloads and generated worlds only from
 successful owned PT sessions. Shared verification caches and build intermediates require overall
-success or verified retirement. At startup and exit, PT sweeps registered temporary clones and
+success or verified retirement. Both `storage` and `storage --apply` require both PT lanes to be
+idle, even for a dry run. Automatic sweeps defer rather than competing with an active lane;
+per-run disposal also defers if the other lane is occupied. Run bulk disk inventories and external
+cleanup only when both lanes are idle. At startup and exit, PT sweeps registered temporary clones and
 signed attempts with an authenticated workspace identity. Successful, superseded and abandoned
 snapshots are eligible when inactive. Outstanding failures need a later promoted fresh pass of
 those checks. In-flight or unbound fixtures, legacy directories without identity, and unexpected

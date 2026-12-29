@@ -8,7 +8,8 @@ from unittest.mock import patch
 import pt_baseline
 import pt_retry
 import pt_storage
-from pt_control import Control, StopRun, active, brief, capacity, failure_excerpt, signal_run, status
+from pt_control import (Control, StopRun, active, brief, capacity, failure_excerpt, recovery_commands,
+                        signal_run, status)
 from pt_checks import failure_first, prepare_fission_fixture, prepare_village_walls_fixture
 from pt_inputs import art_profile, key
 from pt_plan import PACK
@@ -98,6 +99,51 @@ class Workflow(unittest.TestCase):
             self.assertEqual(checks[name]['status'], 'failed')
             self.assertEqual(status(self.records, i)['counts']['unrun'], 4-i)
             self.assertNotIn('pack-unit', checks)
+
+    def test_crash_report_distinguishes_missing_result_from_unrun_and_preserves_offline(self):
+        policy = {'mode': 'shadow', 'publication': False}
+        self.records.put('packages/00000001.json', {'serial': 1, 'previous': None})
+        self.records.put('attempts/7/plan.json', dict(self.plan, policy=key(policy), offline=True))
+        self.records.put('attempts/7/server-kit/result.json', {'status': 'passed'})
+        self.records.put('attempts/7/smoke/start.json', {'inputs': self.inputs['smoke']})
+        with Control(self.records.root, 'test').own() as owner:
+            owner.boundary('checking', attempt='7')
+            live = status(self.records)
+            self.assertIn('Running: smoke', brief(live))
+            self.assertFalse(recovery_commands(self.records, live, policy))
+        report = status(self.records)
+        self.assertEqual(report['counts'], {'passed': 1, 'interrupted': 1, 'unrun': 2})
+        self.assertEqual(report['unrun'], ['pack-unit', 'tele-soak'])
+        report['recovery'] = recovery_commands(self.records, report, policy)
+        text = brief(report)
+        self.assertIn('Interrupted: smoke (no result)', text)
+        self.assertIn('Unrun: pack-unit, tele-soak', text)
+        self.assertNotIn('Running:', text)
+        self.assertIn('test --force-test --offline', text)
+        self.assertIn('not fresh): ./release.main.kts resume 1 --offline', text)
+        self.assertFalse(recovery_commands(self.records, report, dict(policy, publication=True)))
+        self.assertFalse(recovery_commands(self.records, report, dict(policy, revision=2)))
+        self.assertFalse(recovery_commands(self.records, dict(report, diagnostic={'id': '8'}), policy))
+        self.records.put('pending.json', {'work': 'unsealed'})
+        self.assertFalse(recovery_commands(self.records, report, policy))
+        (self.records.root / 'pending.json').unlink()
+        self.records.put('packages/00000002.json', {'serial': 2, 'previous': key({'serial': 1, 'previous': None})})
+        self.assertFalse(recovery_commands(self.records, report, policy))
+        start = self.records.root / 'attempts/7/smoke/start.json'
+        start.write_text(start.read_text().replace('smoke', 'other'))
+        with self.assertRaisesRegex(ValueError, 'changed record'):
+            status(self.records)
+
+    def test_forced_passes_do_not_read_old_proofs_but_still_create_fresh_receipts(self):
+        self.attempt(1)
+        self.calls.clear()
+        self.records.put('attempts/2/plan.json', self.plan)
+        with patch.object(self.records, 'receipt', side_effect=AssertionError('unexpected reuse lookup')):
+            execute_all(self.records, self.order, self.inputs, self.run_check, {'mode': 'shadow'}, True,
+                        '2', 1, gate=True)
+        self.assertEqual(self.calls, self.order)
+        for name in self.order:
+            self.assertEqual(self.records.receipt(name, key(self.inputs[name]))['attempt'], '2')
 
     def test_no_inherited_smoke_except_explicit_same_serial_resume(self):
         first = self.attempt(1)

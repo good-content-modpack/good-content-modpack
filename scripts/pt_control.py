@@ -10,6 +10,7 @@ import shlex
 import shutil
 import time
 
+from pt_inputs import key
 from pt_records import store
 
 
@@ -160,6 +161,23 @@ def retry_command(name, attempt, offline):
                       (['--offline'] if offline else []))
 
 
+def recovery_commands(records, report, policy):
+    """Advice only. Admission and proof verification remain the runner's job."""
+    if (report.get('outcome') != 'incomplete' or report.get('active') or report.get('diagnostic')
+            or policy.get('mode') != 'shadow' or policy.get('publication') is not False
+            or (records.root / 'pending.json').exists()):
+        return {}
+    plan = records.get(f"attempts/{report['attempt']}/plan.json")
+    if plan.get('policy') != key(policy) or not isinstance(plan.get('offline'), bool):
+        return {}
+    history = list(records.history())
+    if not history or history[-1].get('rejected') or history[-1]['serial'] != plan['serial']:
+        return {}
+    flags = ['--offline'] if plan['offline'] else []
+    return {'fresh': shlex.join(['./release.main.kts', 'test', '--force-test', *flags]),
+            'resume': shlex.join(['./release.main.kts', 'resume', str(plan['serial']), *flags])}
+
+
 def brief(report):
     live = report['active'] or {}
     phase = report.get('outcome') or live.get('phase', 'idle')
@@ -177,10 +195,15 @@ def brief(report):
     lines.append(f"Serial {report['serial']} | attempt {report['attempt']} | {report['total']} checks: " +
                  (', '.join(parts) or 'none completed') + f" | {report['elapsed_s']//60} min elapsed")
     for row in report['started_without_result']:
-        if not report['outcome']:
+        if report['outcome']:
+            lines.append(f"Interrupted: {row['suite']} (no result) | {row['log']}")
+        else:
             idle = row['log_idle_s']
             age = 'no log yet' if idle is None else f'log idle {idle}s'
             lines.append(f"Running: {row['suite']} ({row['elapsed_s']}s, {age}) | {row['log']}")
+    if report['outcome'] and report['pending']:
+        names = report['unrun']
+        lines.append('Unrun: ' + ', '.join(names[:8]) + (f' and {len(names)-8} more' if len(names) > 8 else ''))
     if not report['outcome'] and report['pending']:
         lines.append(f"Queued: {report['pending']} (~{report['pending_known_estimate_s']//60} min known + "
                      f"{report['pending_unknown']} untimed, excluding current); next: {', '.join(report['next'])}")
@@ -189,6 +212,10 @@ def brief(report):
             lines.append(f"{row['suite']}: {why} | {row['log']}")
             lines.extend('  ' + line for line in row['excerpt'])
             lines.append('  After a relevant committed fix: ' + row['retry'])
+    if commands := report.get('recovery'):
+        lines.append('After checking sources and fixing failures, choose one:')
+        lines.append('  Fresh tests on the packaged pair: ' + commands['fresh'])
+        lines.append('  Same-serial resume (may inherit verified passes; not fresh): ' + commands['resume'])
     return '\n'.join(lines)
 
 
@@ -236,6 +263,7 @@ def status(records, attempt=None, *, diagnostics=False):
         elif (root / base / 'inherited' / (name + '.json')).exists():
             row = records.get(base / 'inherited' / (name + '.json'))
         elif (path / 'start.json').exists():
+            records.get(suite / 'start.json')  # An orphaned start must still be authentic.
             running.append({'suite': name, 'log': str(log), 'elapsed_s': int(now-(path/'start.json').stat().st_mtime),
                             'log_idle_s': int(now-log.stat().st_mtime) if log.exists() else None})
             continue
@@ -270,5 +298,6 @@ def status(records, attempt=None, *, diagnostics=False):
         counts['unrun'] = len(pending)
     return dict(result, attempt=str(attempt), serial=plan['serial'], total=len(order), counts=dict(counts),
                 elapsed_s=int(stamp-(root/base/'plan.json').stat().st_mtime), outcome=terminal,
-                started_without_result=running, pending=len(pending), next=pending[:3], failures=dict(failures),
+                started_without_result=running, pending=len(pending), next=pending[:3], unrun=pending if terminal else [],
+                failures=dict(failures),
                 pending_known_estimate_s=int(estimate), pending_unknown=len(unknown), evidence=str(root/base))

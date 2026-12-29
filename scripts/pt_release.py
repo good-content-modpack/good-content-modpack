@@ -4,7 +4,8 @@ import pt_baseline
 import pt_retry
 import pt_storage
 import pt_retention
-from pt_control import Control, StopRun, brief, capacity, failure_excerpt, mutex, retry_command, signal_run, status
+from pt_control import (Control, StopRun, brief, capacity, failure_excerpt, mutex, recovery_commands,
+                        retry_command, signal_run, status)
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,9 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             capacity(records.root, 18 if name in RUNTIME else 12)
         inputs = fingerprints[name]
         fingerprint = key(inputs)
-        receipt = records.receipt(name, fingerprint) if area == 'attempts' else None
+        # A forced execution can neither inherit nor compare against an old pass.
+        # Promotion still authenticates every fresh result and rehashes its proofs.
+        receipt = records.receipt(name, fingerprint) if area == 'attempts' and not force else None
         same_serial = serial is not None and receipt and receipt.get('serial') == serial
         reusable = policy['mode'] == 'validated' and not resume
         if baseline is not None:
@@ -180,7 +183,11 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
         records.put(base / 'end.json', {'reason': str(exc) or 'interrupted', 'attempt': attempt})
         raise
     print(f'Attempt {attempt}: {summary["status"]}, {len(failed)} failures: {failed}; {len(unrun)} unrun', flush=True)
-    print('Disposable outputs reclaimed:', pt_storage.inventory(records, base, apply=True), flush=True)
+    try:
+        with pt_retention.maintenance(records.root, owner=control):
+            print('Disposable outputs reclaimed:', pt_storage.inventory(records, base, apply=True), flush=True)
+    except pt_retention.StorageBusy as error:
+        print(error, file=sys.stderr, flush=True)
     if failed or unrun:
         raise ValueError('checks failed; prior evidence preserved')
     return summary
@@ -237,8 +244,12 @@ def dispatch(opts, pack, records, control):
         control.boundary('packaging', work=str(pack.parent), proposed=planned[PACK])
         item = build(records, pack, report, cache, opts.force_build, opts.offline, rebuild)
         if not prior or prior['serial'] != item['serial']:
-            removed = pt_storage.discard_duplicate_inputs(records, item, cache)
-            print(f'Reclaimed {removed / 2**30:.2f} GiB of verified duplicate package dependencies', flush=True)
+            try:
+                with pt_retention.maintenance(records.root, owner=control):
+                    removed = pt_storage.discard_duplicate_inputs(records, item, cache)
+                    print(f'Reclaimed {removed / 2**30:.2f} GiB of verified duplicate package dependencies', flush=True)
+            except pt_retention.StorageBusy as error:
+                print(error, file=sys.stderr, flush=True)
     print('Packaged serial:', item['serial'], 'workspace:', item['work'], flush=True)
     if opts.action == 'build':
         control.boundary('finalizing', serial=item['serial'])
@@ -297,8 +308,15 @@ def main():
         if not (state / '.receipt-key').exists():
             raise ValueError('no PT state')
         records = Records(state)
-        result = (status(records, opts.attempt, diagnostics=opts.diagnostics) if opts.action == 'status'
-                  else pt_retention.sweep(records, pack, apply=opts.apply))
+        if opts.action == 'status':
+            result = status(records, opts.attempt, diagnostics=opts.diagnostics)
+            if result.get('outcome') == 'incomplete' and not opts.diagnostics and opts.attempt is None:
+                policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
+                recovery = recovery_commands(records, result, policy)
+                if recovery:
+                    result['recovery'] = recovery
+        else:
+            result = pt_retention.sweep(records, pack, apply=opts.apply)
         print(brief(result) if opts.brief else json.dumps(result, indent=2))
         return
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
