@@ -12,7 +12,7 @@ import pt_operator as op
 import pt_release
 from pt_plan import PACK
 from pt_records import Records
-from pt_retry import affected
+from pt_retry import affected, preview_cost
 
 
 class OperatorTests(unittest.TestCase):
@@ -101,9 +101,10 @@ class OperatorTests(unittest.TestCase):
         with patch.object(Path, 'home', return_value=self.root), patch('pt_release.launch') as launch:
             with patch('sys.argv', ['pt', 'verify-changes', '--json']), redirect_stdout(output), \
                     patch('pt_release.plan', return_value=report), patch('pt_release.versions', return_value={PACK: '0.0.0'}), \
-                    patch('pt_release.verification_graph', return_value={}), patch('pt_retry.affected', return_value={'selected': {}}):
+                    patch('pt_release.verification_graph', return_value={}), patch('pt_retry.affected', return_value={'selected': {}, 'new_candidate': False}):
                 pt_release.main()
-            self.assertEqual(json.loads(output.getvalue()), {'selected': {}})
+            self.assertEqual(json.loads(output.getvalue()), {'selected': {}, 'new_candidate': False,
+                             'estimated_suite_s': 0, 'unknown_duration': [], 'provider_rebuild': []})
             launch.assert_not_called()
             self.assertFalse((state / 'invocations').exists())
             with patch('sys.argv', ['pt', 'verify-changes', '--run', '--offline']):
@@ -116,6 +117,18 @@ class OperatorTests(unittest.TestCase):
             self.assertEqual(op.latest_launch(records, True)['action'], 'verify-changes')
             self.assertIsNone(op.latest_launch(records, False))
             self.assertEqual(len(list(records.history())), 1)
+
+    def test_cost_projects_dependents_and_only_times_passing_attempts(self):
+        self.result('attempts/1', 'failed')
+        report = {'new_candidate': True, 'selected': {self.name: {}}}
+        graph = {'a': {'modId': 'a'}, 'b': {'modId': 'b', 'dependsOn': ['a']}}
+        prior = {'components': {n: {'compiled_commit': 'old'} for n in graph}}
+        preview_cost(self.records, report, graph, {'a': 'new', 'b': 'old'}, prior)
+        self.assertEqual(report['provider_rebuild'], ['a', 'b'])
+        self.assertEqual(report['unknown_duration'], [self.name])
+        self.result('attempts/2', 'passed')
+        preview_cost(self.records, report, graph, {'a': 'new', 'b': 'old'}, prior)
+        self.assertEqual(report['unknown_duration'], [])
 
     def test_diagnostics_choose_latest_per_suite_without_launching_runtime(self):
         self.result('attempts/10', 'failed')

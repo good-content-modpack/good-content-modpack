@@ -342,9 +342,11 @@ def main():
             planned = versions(pack, report, prior)
             commits = {n: row['commit'] for n, row in report['components'].items()}
             policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
-            graph = verification_graph(pack, manifest(pack), commits, policy)
+            source_graph = manifest(pack)
+            graph = verification_graph(pack, source_graph, commits, policy)
             result = pt_retry.affected(records, pack, graph, commits, policy, prior,
                                        planned[PACK] != prior['components'][PACK]['version'])
+            pt_retry.preview_cost(records, result, source_graph, commits, prior)
             print(pt_operator.change_text(result) if human else json.dumps(result, indent=2))
             return
         if opts.action == 'status':

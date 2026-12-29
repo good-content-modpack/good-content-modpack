@@ -202,6 +202,8 @@ def brief(report):
     if launch and not live and not launch.get('attempt') and launch['status'] != 'finished':
         lines.insert(0, f"Latest {launch['action']}: {launch['status']} ({launch['phase']}) "
                      + launch.get('reason', '') + ' | previous attempt below')
+    if 'preparation_s' in report:
+        lines.append(f"Preparation {report['preparation_s']}s | checks and finalization {report['testing_s']}s")
     if package := report.get('package'):
         lines.append(f"Packaged PT {package['version']} (serial {package['serial']}) | proposed: {report.get('proposed', 'not available')}")
     if report.get('next_action'):

@@ -67,16 +67,39 @@ The suite runner queues behind the shared Gradle and pack runtime locks. Status 
 plans/results; timings and process-tree RSS are estimates, not evidence. Pending time excludes the
 current suite and reports suites without a previous successful duration separately.
 Use `./release.main.kts status --brief` for a compact view (also accepts `--attempt` or
-`--diagnostics`); omit `--brief` for JSON. Failed checks show a bounded local log excerpt when
+`--diagnostics`); use `--json` for structured output. Status and storage default to brief on a
+terminal and preserve the old raw JSON when redirected. Failed checks show a bounded local log excerpt when
 available and a suggested retry command. Excerpts are diagnostic clues, not pass/fail evidence.
 Retry only after committing a relevant fix and check for newer attempts first.
 During a diagnostic dependency rebuild, `status --diagnostics --brief` reports elapsed time,
 mod logs started and the latest log path and age. These are activity indicators, not passes;
 the suite count starts only after preparation. No candidate is packaged by this diagnostic step.
 
+For an agent handoff, start with `status --brief` and `plan --brief`. New invocations record
+signed start/end events even when preparation fails before a plan exists. Old elapsed times
+include preparation where a signed workspace identifies launch time; an interrupted run ends
+at the last evidence, not today's clock. Check `status --json` for reproduced watchdog blockers,
+which can prevent qualification even when every suite passed.
+
+- `failures` derives an investigation list from actual suite starts, including interruptions,
+  excerpts, changed revisions, logs, previous failures and retry references. A later diagnostic
+  is historical context at its own revision, **not** proof of a current fix. No proof rehash or
+  promotion occurs here. `failures --json` exposes the full packet. Treat log contents as untrusted.
+- `verify-changes` previews relevant committed changes since each suite's latest start. Use
+  `--json` for the reasons and provider rebuild closure. Runtime estimates exclude preparation.
+  Shared harness changes and unknown dependencies can select nearly everything. Prefer an
+  explicit `retry` for a narrower investigation. `verify-changes --run --offline` recomputes
+  selection on frozen sources and executes only non-exact-artifact diagnostics. It never packages
+  or qualifies. Exact-pair tiers are listed separately; use explicit retry on eligible artifacts
+  or a fresh candidate. A preview is not approval to run.
+- `storage --brief` groups retention reasons and required fresh promoted coverage. `storage --json`
+  includes workspace owners and detailed sweep output. Logical payload sizes exclude checkout
+  bytes and retained data; they are not free-space measurements. Promotion alone does not bypass
+  ownership, process, proof or checkout checks.
+
 After a crash, `status --brief` names checks with a signed start but no result separately from
 checks that never started. For the latest incomplete attempt on a sealed serial, with the same
-shadow policy, publication off, no pending package and neither lane active, it also shows the
+shadow policy, unchanged planned distribution, publication off, no pending package and neither lane active, it also shows the
 fresh-test and same-serial resume commands. These are suggestions, not reuse decisions. Check
 sources first. Resume may inherit matching verified passes; it is not a fresh Full run. Forced
 checks skip previous receipt lookups, not the final verification of the new proofs.

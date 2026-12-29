@@ -125,6 +125,30 @@ def affected(records, pack, graph, commits, policy, prior, shipping):
             'full_cohort': any(m.get('full_cohort') for m in graph.values())}
 
 
+def provider_changes(graph, commits, item):
+    changed = {n for n in graph if commits[n] != item['components'][n]['compiled_commit']}
+    changed.update(n for n, row in graph.items() if row['modId'] in MOD_INPUTS['typedProviders'])
+    return changed
+
+
+def preview_cost(records, report, graph, commits, item):
+    changed = provider_changes(graph, commits, item) if report['new_candidate'] and report['selected'] else set()
+    report['provider_rebuild'] = sorted(closure(graph, changed))
+    missing = set(report['selected'])
+    seconds = 0
+    from pt_operator import attempts
+    for base in attempts(records, 'attempts'):
+        if not missing:
+            break
+        for name in list(missing):
+            path = base / name / 'result.json'
+            start = records.root / base / name / 'start.json'
+            if start.is_file() and (records.root / path).is_file() and records.get(path)['status'] == 'passed':
+                seconds += max(0, (records.root / path).stat().st_mtime - start.stat().st_mtime)
+                missing.remove(name)
+    report.update(estimated_suite_s=int(seconds), unknown_duration=sorted(missing))
+
+
 def providers(pack, report, item, cache, offline, register):
     # Use the ordinary source-aware dependency waves but stop BEFORE dist, PT stamping or ledger consumption.
     work = freeze(pack, report)
@@ -138,8 +162,7 @@ def providers(pack, report, item, cache, offline, register):
         shutil.copy2(old['artifact'], target)
         if jar_hash(target) != old['sha256']:
             raise ValueError(f'provider changed: {name}')
-    changed = {n for n in graph if report['components'][n]['commit'] != item['components'][n]['compiled_commit']}
-    changed.update(n for n, row in graph.items() if row['modId'] in MOD_INPUTS['typedProviders'])
+    changed = provider_changes(graph, {n: row['commit'] for n, row in report['components'].items()}, item)
     env.update(GC_PT_REBUILD=','.join(sorted(closure(graph, changed))), GC_PT_PROVIDER_ONLY='1',
                GC_PT_OFFLINE=str(int(offline)))
     subprocess.run(['./release.main.kts', '--runtime-tiers', 'none'], cwd=root, env=env, check=True)

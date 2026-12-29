@@ -146,6 +146,8 @@ def failure_text(rows):
 def change_text(report):
     selected = report['selected']
     lines = [f"{len(selected)} affected diagnostics | new candidate required: {report['new_candidate']}"]
+    lines.append(f"{len(report['provider_rebuild'])} provider rebuilds | ~{report['estimated_suite_s']/60:.0f} min of checks "
+                 f"excluding preparation and {len(report['unknown_duration'])} unknown durations")
     if report['full_cohort']:
         lines.append('Conservative selection: full-cohort dependencies present; unrelated checks may be included.')
     for kind in ('pack', 'recipes', 'unit', 'compile', 'repo', 'city'):
@@ -170,13 +172,18 @@ def overview(records, pack, result, diagnostics):
         area = 'diagnostics' if diagnostics else 'attempts'
         base = Path(area) / result['attempt']
         signed = records.get(base / 'plan.json')
-        if 'launched' not in signed and signed.get('work'):
+        plan_stamp = (records.root / base / 'plan.json').stat().st_mtime
+        if 'launched' in signed:
+            result['preparation_s'] = max(0, int(plan_stamp - signed['launched']))
+        elif signed.get('work'):
             for marker in sorted((records.root / 'workspaces').glob('*/verification.json'), reverse=True):
                 owner = records.get(marker.relative_to(records.root))
                 if owner['work'] == signed['work'] and owner['id'].isdigit():
-                    delta = (records.root / base / 'plan.json').stat().st_mtime - int(owner['id']) / 1e9
-                    result['elapsed_s'] += max(0, int(delta))
+                    result['preparation_s'] = max(0, int(plan_stamp - int(owner['id']) / 1e9))
+                    result['elapsed_s'] += result['preparation_s']
                     break
+        if 'preparation_s' in result:
+            result['testing_s'] = max(0, result['elapsed_s'] - result['preparation_s'])
     if diagnostics:
         return
     result['diagnostic_launch'] = latest_launch(records, True)
@@ -230,12 +237,14 @@ def overview(records, pack, result, diagnostics):
 
 
 def storage_summary(records, report):
-    totals = Counter(files=0, bytes=0, checkouts=0, tracked_files=0)
+    totals = Counter(files=0, bytes=0, checkouts=0, tracked_files=0, cache_bytes=0, fixture_bytes=0)
     retained, skipped = {}, Counter()
     for work, row in report.items():
         if isinstance(row, str):
             retained[work] = {'reason': row}
             continue
+        totals['cache_bytes'] += row.get('bytes', 0)
+        totals['fixture_bytes'] += sum(v['bytes'] for v in row.get('payloads', {}).values())
         for part in (row, *row.get('payloads', {}).values()):
             for field in totals:
                 totals[field] += part.get(field, 0)
@@ -266,6 +275,7 @@ def storage_text(summary, applied=False):
     label = 'Removed' if applied else 'Eligible'
     lines = [f"{label}: {t['bytes']/2**30:.2f} GiB logical payloads ({t['files']} files), "
              f"plus {t['checkouts']} checkouts ({t['tracked_files']} tracked files); not physical savings"]
+    lines.append(f"Cache duplicates: {t['cache_bytes']:,} bytes | disposable fixtures: {t['fixture_bytes']:,} bytes")
     for reason, count in Counter(v['reason'] for v in summary['retained'].values()).items():
         lines.append(f'{count} × {reason}')
     groups = Counter(tuple(sorted(v['needs_fresh_promotion'])) for v in summary['retained'].values()
