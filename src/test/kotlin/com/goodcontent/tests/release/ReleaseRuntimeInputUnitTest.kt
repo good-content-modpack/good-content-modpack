@@ -79,6 +79,21 @@ class ReleaseRuntimeInputUnitTest {
         assertNotEquals(production, productionFingerprint(city))
     }
 
+    @Test fun `City fixture startup settings and their test are not shipping Forge settings`() {
+        val city = Files.createDirectories(root.resolve("underwater-city-dimension"))
+        val production = productionFingerprint(city)
+        for (path in listOf("harness/config/fml.toml", "scripts/test_evidence_retention.py")) {
+            val verification = sourceVerificationFingerprint(city)
+            Files.createDirectories(city.resolve(path).parent)
+            Files.writeString(city.resolve(path), "fixture only")
+            assertNotEquals(verification, sourceVerificationFingerprint(city))
+            assertEquals(production, productionFingerprint(city))
+        }
+        Files.createDirectories(city.resolve("src/main/resources/config"))
+        Files.writeString(city.resolve("src/main/resources/config/fml.toml"), "maxThreads = 1")
+        assertNotEquals(production, productionFingerprint(city))
+    }
+
     @Test fun `native lighting probes invalidate verification but not production or unrelated files`() {
         val spices = root.resolve("farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning")
         val fixture = Files.createDirectories(spices.resolve("src/nativeFixture/java/com/goodcontent/spicesandseasoning"))

@@ -2,7 +2,10 @@
   "testTrees": ["test", "tests", "gametest", "gameTest", "testFixtures"],
   "metadata": [".gitignore", ".gitattributes", "LICENSE", "LICENSE.txt"],
   "verificationOnly": {
-    "underwater-city-dimension": ["scripts/gradle_isolated.sh", "scripts/locked_gradle.py"],
+    "underwater-city-dimension": [
+      "scripts/gradle_isolated.sh", "scripts/locked_gradle.py",
+      "harness/config/fml.toml", "scripts/test_evidence_retention.py"
+    ],
     "cross-mod-fixes-and-tweaks": ["gradle/native-gametest-fixture.gradle", "scripts/verify-village-animal-pool-abi.groovy"],
     "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning": [
       "src/nativeFixture/java/com/goodcontent/spicesandseasoning/cultivation/CultivationGameTests.java",
