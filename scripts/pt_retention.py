@@ -8,10 +8,12 @@ import shutil
 import subprocess
 import sys
 
+from pt_candidate import validate_files
 from pt_control import active, birth, mutex
+from pt_inputs import key
 from pt_plan import PACK, git
 from pt_snapshot import jar_hash, pinned_jars
-from pt_storage import identity, inventory
+from pt_storage import duplicate_inputs, identity, inventory
 
 
 def register(records, control, work, role):
@@ -19,6 +21,20 @@ def register(records, control, work, role):
     row = {k: state[k] for k in ('id', 'pid', 'birth', 'action')}
     row.update(work=str(work), owned=identity(work), role=role, sources=jar_hash(work / 'sources.json'))
     records.put(f"workspaces/{state['id']}/{role}.json", row)
+
+
+def session_keeper(proc):
+    # A reboot replaces the user manager even when old PT checkouts survive.
+    # Verify the protected PAM helper's parent and scope, not its age or name alone.
+    pid = (proc / 'stat').read_text().rsplit(')', 1)[1].split()[1]
+    parent = proc.parent / pid
+    uid = os.getuid()
+    scope = f'0::/user.slice/user-{uid}.slice/user@{uid}.service/init.scope'
+    return ((proc / 'comm').read_text().strip() == '(sd-pam)' and
+            (proc / 'cmdline').read_bytes().rstrip(b'\0') == b'(sd-pam)' and
+            parent.stat().st_uid == uid and (parent / 'exe').readlink() == Path('/usr/lib/systemd/systemd') and
+            (parent / 'cmdline').read_bytes() == b'/usr/lib/systemd/systemd\0--user\0' and
+            (parent / 'cgroup').read_text().strip() == (proc / 'cgroup').read_text().strip() == scope)
 
 
 def busy(work, owner):
@@ -42,13 +58,9 @@ def busy(work, owner):
         except (FileNotFoundError, ProcessLookupError):
             continue
         except PermissionError:
-            # systemd's protected PAM session keeper predates the workspace and
-            # never runs PT workloads. Unknown unreadable processes block cleanup.
+            # Unknown unreadable processes still block cleanup.
             try:
-                parent = (proc / 'stat').read_text().rsplit(')', 1)[1].split()[1]
-                if ((proc / 'comm').read_text().strip() == '(sd-pam)' and
-                        (Path('/proc') / parent / 'comm').read_text().strip() == 'systemd' and
-                        proc.stat().st_ctime < work.stat().st_ctime):
+                if session_keeper(proc):
                     continue
             except (OSError, IndexError):
                 pass
@@ -155,8 +167,12 @@ def candidates(records):
             if 'owned' not in plan:
                 continue  # no authenticated inode: never infer ownership from a directory name
             owners.setdefault(plan['work'], dict(work=plan['work'], owned=plan['owned'], role='verification'))
+            if plan['work'] in plans or owners[plan['work']]['owned'] != plan['owned']:
+                raise ValueError('ambiguous verification workspace')
             plans[plan['work']] = (base, plan)
             if plan.get('provider_work'):
+                if plan['provider_work'] in plans:
+                    raise ValueError('shared provider workspace')
                 plans[plan['provider_work']] = (base, plan)
             elif not (records.root / 'retired' / (Path(plan['work']).name + '.json')).exists():
                 try:
@@ -174,11 +190,31 @@ def candidates(records):
     return owners, plans, protected
 
 
-def completed(records, base, plan, resolved):
+def fresh_passes(records, last, required):
+    """Only actual executions bound to the latest promotion can close an incident."""
+    attempt = last['attempt']
+    base = Path('attempts') / attempt
+    plan = records.get(base / 'plan.json')
+    summary = records.get(base / 'summary.json')
+    if (summary['schema'] != 'gc.pt.qualification.v1' or summary['status'] not in ('shadow', 'qualified')
+            or summary['attempt'] != attempt or summary['serial'] != last['serial'] or plan['serial'] != last['serial']
+            or summary['identity'] != last['identity'] or summary['failures'] or summary['unrun']
+            or plan['commits'] != last['commits'] or set(plan['order']) != set(summary['results'])):
+        return False
+    for name in required:
+        result = summary['results'].get(name)
+        if (not result or result['status'] != 'passed' or result['attempt'] != attempt
+                or result['serial'] != last['serial'] or plan['inputs'][name]['suite'] != name
+                or records.receipt(name, key(plan['inputs'][name])) != result):
+            return False
+    return True
+
+
+def completed(records, base, plan, last):
     path = records.root / base
     summary = records.get(base / 'summary.json') if (path / 'summary.json').exists() else None
     end = records.get(base / 'end.json') if (path / 'end.json').exists() else {}
-    results = {}
+    results, orphaned = {}, set()
     for name in plan['order']:
         suite = base / name
         if (records.root / suite / 'result.json').exists():
@@ -187,18 +223,37 @@ def completed(records, base, plan, resolved):
                 raise ValueError('mismatched suite identity')
             results[name] = result
         elif (records.root / suite / 'start.json').exists():
-            return None
+            start = records.get(suite / 'start.json')
+            if (summary or end or not start.get('inputs') or start['inputs'] != plan.get('inputs', {}).get(name)
+                    or start['inputs'].get('suite') != name):
+                return None
+            orphaned.add(name)
     if summary and (summary['attempt'] != base.name or summary['serial'] != plan['serial']):
         raise ValueError('mismatched terminal receipt')
-    failures = {n for n, r in results.items() if r['status'] != 'passed'}
-    if failures or (summary and summary['status'] == 'failed'):
-        if not failures or not failures <= resolved:
+    required = {n for n, r in results.items() if r['status'] != 'passed'}
+    if orphaned:
+        # No invented terminal receipt. Keep every generated file, and require
+        # fresh coverage for unrun work too, not just the interrupted suite.
+        required.update(set(plan['order']) - results.keys())
+    elif not summary and not end:
+        return None  # insufficient evidence to distinguish a missing start from an abandoned plan
+    if required or (summary and summary['status'] == 'failed'):
+        if (not required or not last or int(last['attempt']) <= int(base.name) or last['serial'] < plan['serial']
+                or not fresh_passes(records, last, required)):
             return None
     elif end.get('reason') not in (None, 'superseded', 'stopped'):
         return None
     elif summary and summary['status'] not in ('shadow', 'qualified', 'diagnostic-passed'):
         return None
-    return results
+    if orphaned:
+        # Never hash an abandoned cohort's proofs until promotion covers its gaps.
+        for name, result in results.items():
+            inputs = records.get(base / name / 'start.json')['inputs']
+            if (inputs != plan['inputs'][name] or inputs['suite'] != name or key(inputs) != result['fingerprint']
+                    or (result['status'] == 'passed' and not result['proofs'])
+                    or any(jar_hash(Path(p)) != digest for p, digest in result['proofs'].items())):
+                return None
+    return results, bool(orphaned)
 
 
 class StorageBusy(BlockingIOError):
@@ -228,30 +283,82 @@ def sweep(records, live, *, apply=False):
         return _sweep(records, live, apply)
 
 
+def package_inputs(records, item, protected, *, apply):
+    work = Path(item['work'])
+    if (item.get('schema') != 'gc.pt.packaged.v1' or not re.fullmatch(r'pt-sources-[\w-]+', work.name)
+            or not work.is_dir() or work.stat().st_uid != os.getuid() or work.stat().st_mode & 0o077):
+        raise ValueError('unrecognized package workspace')
+    # Package records predate inode registration. Bind the private root to its
+    # signed package marker and both signed indexes, not just a directory name.
+    marker = Path(item['pair']['client']).parent.parent / 'package-ready.json'
+    if marker.parent.parent != work / PACK / 'dist':
+        raise ValueError('wrong package marker root')
+    if busy(work, {}):
+        raise StorageBusy('package in use')
+
+    def recheck():
+        # Empty historical caches need no package proof reads (in particular no ZIP scans).
+        for path in (marker, work / PACK / 'pack.toml', work / PACK / 'index.toml'):
+            if path.resolve() != path or str(path) not in item['proofs']:
+                raise ValueError('changed package identity')
+        for side in ('client', 'server'):
+            archive = marker.parent / side / 'good-content.zip'
+            if str(archive) != item['pair'][side] or item['proofs'][str(archive)] != item['pair'][side + '_sha256']:
+                raise ValueError('wrong package archive')
+        validate_files(item)
+        if busy(work, {}):
+            raise StorageBusy('package became active')
+
+    return duplicate_inputs(records, item, Path.home() / '.cache/good-content/pt',
+                            apply=apply, protected=protected, check=recheck)
+
+
+def package_proofs(history, protected):
+    seen = set()
+    for item in history:
+        if item['work'] in seen:
+            raise ValueError('shared package workspace')
+        seen.add(item['work'])
+        protected.update(Path(p) for p in item['proofs'])
+
+
+def new_package_inputs(records, item):
+    _, _, protected = candidates(records)
+    package_proofs(records.history(), protected)
+    return package_inputs(records, item, protected, apply=True)['bytes']
+
+
 def _sweep(records, live, apply):
+    if (records.root / 'pending.json').exists():
+        return {'pending': 'retained: recover pending package first'}
+    running = [state for lane in (records.root, records.root / 'diagnostics') if (state := active(lane))]
+    if running:
+        return {state.get('work') or state['id']: 'active' for state in running}
     owners, plans, protected = candidates(records)
     history = list(records.history())
-    for item in history:
-        protected.update(Path(p) for p in item['proofs'])
+    package_proofs(history, protected)
     from pt_baseline import latest
     last = latest(records, history)
-    passed = set()
-    if last:
-        summary = records.get(f"attempts/{last['attempt']}/summary.json")
-        passed = {n for n, result in summary['results'].items() if result['status'] == 'passed'}
-    running = [state for lane in (records.root, records.root / 'diagnostics') if (state := active(lane))]
-    active_work = {state.get('work') for state in running}
-    active_ids = {state['id'] for state in running}
+    if last and (not last['attempt'].isdigit() or records.get(f"promotions/{last['attempt']}.json") != key(last)):
+        raise ValueError('promotion attempt mismatch')
     report = {}
+    for item in history:
+        location = item['work']
+        if Path(location).parent != records.root / 'candidates':
+            continue  # never adopt legacy roots
+        try:
+            if item.get('rejected'):
+                report[location] = 'retained: rejected candidate'
+                continue
+            report[location] = package_inputs(records, item, protected, apply=apply)
+        except (ValueError, KeyError, OSError) as error:
+            report[location] = f'retained: {error}'
     for location, owner in owners.items():
         work = Path(location)
         marker = Path('retired') / (work.name + '.json')
         if (records.root / marker).exists():
             continue
         base, plan = plans.get(location, (None, None))
-        if location in active_work or owner.get('id') in active_ids:
-            report[location] = 'active'
-            continue
         try:
             check_root(work, owner)
             if busy(work, owner):
@@ -259,12 +366,14 @@ def _sweep(records, live, apply):
                 continue
             metadata = {}
             if plan:
-                resolved = passed if last and int(last['attempt']) > int(base.name) and last['serial'] >= plan['serial'] else set()
-                results = completed(records, base, plan, resolved)
-                if results is None:
+                completion = completed(records, base, plan, last)
+                if completion is None:
                     report[location] = 'retained unresolved fixture'
                     continue
+                results, orphaned = completion
                 commits = plan['commits']
+                if not 1 <= plan['serial'] <= len(history):
+                    raise ValueError('unknown package serial')
                 item = history[plan['serial'] - 1]
                 for name in ('index.toml', 'pack.toml'):
                     metadata[work / PACK / name] = plan.get('metadata', {}).get(name) or item['proofs'][str(Path(item['work']) / PACK / name)]
@@ -282,7 +391,7 @@ def _sweep(records, live, apply):
                 repo = work / rel
                 clones[repo] = inspect_clone(repo, live.parent / rel, commit, metadata, protected)
             row = {'checkouts': len(clones), 'tracked_files': sum(map(len, clones.values()))}
-            if plan and owner['role'] == 'verification':
+            if plan and not orphaned and owner['role'] == 'verification':
                 row['payloads'] = inventory(records, base, apply=apply, completed_results=results, protected=protected)
             if apply:
                 check_root(work, owner)

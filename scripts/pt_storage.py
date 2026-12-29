@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import stat
 
+from pt_inputs import key
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 
@@ -14,26 +15,67 @@ def identity(work):
 
 
 def discard_duplicate_inputs(records, item, cache):
-    """Drop only private package downloads still reproducible byte-for-byte in the original cache."""
+    return duplicate_inputs(records, item, cache, apply=True)['bytes']
+
+
+def duplicate_inputs(records, item, cache, *, apply=False, protected=(), check=None):
+    """Preview or drop only private JARs still reproducible in an independent cache."""
     work = Path(item['work'])
     if (work.parent != records.root / 'candidates' or work.resolve() != work or item.get('rejected')
             or item != records.get(f"packages/{item['serial']:08}.json")):
         raise ValueError('not a sealed candidate')
     downloads = Path(os.getenv('BC_PACKAGE_ARTIFACT_CACHE', Path.home() / '.cache/bc/packwiz-downloads'))
-    removed = 0
+    if records.get(f"consumed/{item['serial']:08}.json") != key(item):
+        raise ValueError('package consumption mismatch')
+    protected = set(protected) | {Path(p) for p in item['proofs']}
+    report = {'files': 0, 'bytes': 0, 'skipped': {}}
+
+    def skip(reason):
+        counts = report['skipped']
+        counts[reason] = counts.get(reason, 0) + 1
+
+    def unchanged(before, after):
+        # Reading for SHA-256 can legitimately update atime.
+        return (before.st_dev == after.st_dev and before.st_ino == after.st_ino
+                and before.st_ctime_ns == after.st_ctime_ns and before.st_size == after.st_size)
+
+    checked = False
     for local, original in ((work / '.cache/bc/packwiz-downloads', downloads), (work / 'inputs', cache)):
         if local.resolve() != local:
             raise ValueError('linked package cache')
-        for path in local.rglob('*'):
-            if (path.suffix != '.jar' or path.is_symlink() or not path.is_file()
-                    or str(path) in item['proofs'] or path.resolve() != path):
-                continue
+        for path in local.rglob('*.jar'):
             source = original / path.relative_to(local)
-            if (source.is_file() and not source.is_symlink() and not source.resolve().is_relative_to(work)
-                    and jar_hash(source) == jar_hash(path)):
-                removed += path.stat().st_size
+            if path in protected:
+                skip('protected')
+                continue
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.resolve() != path
+                    or info.st_uid != os.getuid() or info.st_dev != work.stat().st_dev):
+                skip('shared or unsafe input')
+                continue
+            if not source.is_file():
+                skip('cache missing')
+                continue
+            if (source.resolve() != source or source.is_relative_to(records.root)
+                    or source.is_relative_to(Path.home() / '.tmp') or source.samefile(path)):
+                skip('not an independent cache')
+                continue
+            cached = source.stat()
+            if cached.st_size != info.st_size or jar_hash(source) != jar_hash(path):
+                skip('cache differs')
+                continue
+            if not checked:
+                if check:
+                    check()
+                checked = True
+            if apply:
+                if (not unchanged(info, path.lstat()) or not unchanged(cached, source.stat())
+                        or path.resolve() != path or source.resolve() != source):
+                    raise ValueError('dependency changed during cleanup')
                 path.unlink()
-    return removed
+            report['files'] += 1
+            report['bytes'] += info.st_size
+    return report
 
 
 def reclaimable(records, base, *, completed_results=None, protected=()):

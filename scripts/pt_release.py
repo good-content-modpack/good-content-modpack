@@ -246,7 +246,7 @@ def dispatch(opts, pack, records, control):
         if not prior or prior['serial'] != item['serial']:
             try:
                 with pt_retention.maintenance(records.root, owner=control):
-                    removed = pt_storage.discard_duplicate_inputs(records, item, cache)
+                    removed = pt_retention.new_package_inputs(records, item)
                     print(f'Reclaimed {removed / 2**30:.2f} GiB of verified duplicate package dependencies', flush=True)
             except pt_retention.StorageBusy as error:
                 print(error, file=sys.stderr, flush=True)

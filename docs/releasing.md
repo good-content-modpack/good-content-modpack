@@ -145,7 +145,9 @@ shadow run and an ordinary `package-ready.json` confer **no** PT publication rig
 Free-space admission reserves 48 GiB for packaging or 32 GiB for verification, then rechecks
 18 GiB before runtime and 12 GiB before other checks. These are operating floors, not quotas.
 After a new package is sealed the runner discards only private dependency-cache JARs that still
-match an independent cache copy by SHA-256, never staged/proof JARs. After a completed attempt
+match an independent cache copy by SHA-256, never staged/proof JARs. Idle sweeps retry missed
+package cleanup from signed history. The `storage` preview reports eligible file counts, logical
+bytes and skip reasons, not measured disk savings. After a completed attempt
 the runner removes allowlisted payloads and generated worlds only from
 successful owned PT sessions. Shared verification caches and build intermediates require overall
 success or verified retirement. Both `storage` and `storage --apply` require both PT lanes to be
@@ -154,7 +156,10 @@ per-run disposal also defers if the other lane is occupied. Run bulk disk invent
 cleanup only when both lanes are idle. At startup and exit, PT sweeps registered temporary clones and
 signed attempts with an authenticated workspace identity. Successful, superseded and abandoned
 snapshots are eligible when inactive. Outstanding failures need a later promoted fresh pass of
-those checks. In-flight or unbound fixtures, legacy directories without identity, and unexpected
+those checks. An authenticated start orphaned by a crash additionally needs promoted fresh
+passes covering all interrupted and unrun checks. Only reproducible checkout files may then be
+retired; the orphan's generated payloads and original evidence remain. In-flight or unbound
+fixtures, legacy directories without identity, and unexpected
 Git edits are retained. The sweep checks detached commits against the original repositories,
 removes Git metadata and reproducible tracked inputs but leaves evidence at its absolute paths.
 A remaining directory is not necessarily a checkout. Signed retirement receipts, logs, proofs,
