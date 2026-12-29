@@ -41,6 +41,16 @@ def busy(work, owner):
         except (FileNotFoundError, ProcessLookupError):
             continue
         except PermissionError:
+            # systemd's protected PAM session keeper predates the workspace and
+            # never runs PT workloads. Unknown unreadable processes block cleanup.
+            try:
+                parent = (proc / 'stat').read_text().rsplit(')', 1)[1].split()[1]
+                if ((proc / 'comm').read_text().strip() == '(sd-pam)' and
+                        (Path('/proc') / parent / 'comm').read_text().strip() == 'systemd' and
+                        proc.stat().st_ctime < work.stat().st_ctime):
+                    continue
+            except (OSError, IndexError):
+                pass
             return True
     return False
 

@@ -110,6 +110,8 @@ class Retirement(unittest.TestCase):
         owner = dict(id='99', pid=os.getpid(), birth='fixture', action='build', work=str(self.work),
                      owned=identity(self.work), sources=jar_hash(self.work / 'sources.json'), role='verification')
         self.records.put('workspaces/99/verification.json', owner)
+        self.assertEqual(self.sweep()[str(self.work)], 'retained incomplete preparation')
+        (self.clone / 'generated').rename(self.home / 'other-fixture')
         self.assertEqual(self.sweep()[str(self.work)]['checkouts'], 1)
 
     def test_open_file_blocks_sweep(self):
