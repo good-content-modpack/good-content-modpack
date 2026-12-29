@@ -36,7 +36,7 @@ def discard_duplicate_inputs(records, item, cache):
     return removed
 
 
-def reclaimable(records, base):
+def reclaimable(records, base, *, completed_results=None, protected=()):
     plan = records.get(base / 'plan.json')
     work = Path(plan['work'])
     if 'owned' not in plan or not work.is_dir():
@@ -44,14 +44,17 @@ def reclaimable(records, base):
     if (work.parent != Path.home() / '.tmp' or not re.fullmatch(r'pt-sources-[\w-]+', work.name)
             or work.resolve() != work or identity(work) != plan['owned']):
         raise ValueError('unrecognized PT fixture root')
-    if not (records.root / base / 'summary.json').exists():
-        return
-    summary = records.get(base / 'summary.json')
-    if summary['attempt'] != base.name or summary['serial'] != plan['serial']:
-        raise ValueError('wrong fixture receipt')
-    protected = set()
+    retired = completed_results is not None
+    if not retired:
+        if not (records.root / base / 'summary.json').exists():
+            return
+        summary = records.get(base / 'summary.json')
+        if summary['attempt'] != base.name or summary['serial'] != plan['serial']:
+            raise ValueError('wrong fixture receipt')
+        completed_results = summary['results']
+    protected = set(protected)
     folders = []
-    for name, result in summary['results'].items():
+    for name, result in completed_results.items():
         proofs = {Path(p) for p in result['proofs']}
         protected.update(proofs)
         if result['status'] != 'passed' or result['attempt'] != base.name:
@@ -68,7 +71,7 @@ def reclaimable(records, base):
                 folders.extend(install / target for target in ('mods', 'libraries', 'tacz', 'kubejs', 'world',
                                                                'Distant_Horizons_server_data'))
     # Keep all shared inputs on a failed attempt for incident diagnosis.
-    if summary['status'] in ('qualified', 'shadow', 'diagnostic-passed'):
+    if retired or summary['status'] in ('qualified', 'shadow', 'diagnostic-passed'):
         folders += [work / '.cache/bc/packwiz-downloads', work / 'inputs', work / 'celestial-compile-only']
         for repo in [work / PACK, *(work / 'mod_source').iterdir()]:
             folders.extend(repo / 'build' / sub for sub in ('classes', 'kotlin', 'tmp', 'generated'))
@@ -87,7 +90,7 @@ def reclaimable(records, base):
                 yield path
 
 
-def inventory(records, base=None, *, apply=False):
+def inventory(records, base=None, *, apply=False, completed_results=None, protected=()):
     if apply and base is None:
         raise ValueError('cleanup requires a completed owned attempt')
     bases = [base] if base else [p.parent.relative_to(records.root) for kind in ('attempts', 'diagnostics')
@@ -95,7 +98,7 @@ def inventory(records, base=None, *, apply=False):
     rows = {}
     for location in bases:
         count = size = 0
-        for file in reclaimable(records, location):
+        for file in reclaimable(records, location, completed_results=completed_results, protected=protected):
             size += file.stat().st_size
             count += 1
             if apply:

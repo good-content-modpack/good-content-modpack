@@ -47,7 +47,8 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 ./release.main.kts diff --offline         # last passing baseline, Full if none; no publishing
 ./release.main.kts status                 # also --attempt ID, --diagnostics
 ./release.main.kts stop --attempt ID      # graceful stop at next workload boundary
-./release.main.kts storage                # dry-run inventory of eligible disposable files
+./release.main.kts storage                # dry run of checkout retirement
+./release.main.kts storage --apply        # same guarded sweep as automatic retirement
 ./release.main.kts retry --failed --attempt ID --offline
 ./release.main.kts retry --suite unit-heat_pipes --tests package.Class.method --offline
 ./release.main.kts build                  # package or return an identical candidate
@@ -125,8 +126,15 @@ After a new package is sealed the runner discards only private dependency-cache 
 match an independent cache copy by SHA-256, never staged/proof JARs. After a completed attempt
 the runner removes allowlisted payloads and generated worlds only from
 successful owned PT sessions. Shared verification caches and build intermediates require overall
-success. Failed fixtures, legacy trees, candidate distributions, logs, proofs and receipts remain.
-Never manually prune a referenced checkout or share writable live fixtures via hardlinks.
+success or verified retirement. At startup and exit, PT sweeps registered temporary clones and
+signed attempts with an authenticated workspace identity. Successful, superseded and abandoned
+snapshots are eligible when inactive. Outstanding failures need a later promoted fresh pass of
+those checks. In-flight or unbound fixtures, legacy directories without identity, and unexpected
+Git edits are retained. The sweep checks detached commits against the original repositories,
+removes Git metadata and reproducible tracked inputs but leaves evidence at its absolute paths.
+A remaining directory is not necessarily a checkout. Signed retirement receipts, logs, proofs,
+player saves and candidate distributions remain. Never manually prune a referenced checkout or
+share writable live fixtures via hardlinks.
 
 Smoke captures connected client and server registries, tags and loaded mods. The server also records
 resolved recipes as Base64 vanilla recipe packet entries using the live serializers (not inferred

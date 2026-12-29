@@ -85,9 +85,10 @@ def changes_since_attempt(records, pack, commits, history, attempt):
     return changed
 
 
-def providers(pack, report, item, cache, offline):
+def providers(pack, report, item, cache, offline, register):
     # Use the ordinary source-aware dependency waves but stop BEFORE dist, PT stamping or ledger consumption.
     work = freeze(pack, report)
+    register(work)
     root = work / PACK
     env = materialize(work, cache)
     graph = manifest(root)

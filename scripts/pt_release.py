@@ -3,7 +3,8 @@ import argparse
 import pt_baseline
 import pt_retry
 import pt_storage
-from pt_control import Control, StopRun, capacity, signal_run, status
+import pt_retention
+from pt_control import Control, StopRun, capacity, mutex, signal_run, status
 import json
 import os
 from pathlib import Path
@@ -128,7 +129,8 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
         if options.shipping:
             if set(names).intersection((*RUNTIME, 'server-kit')):
                 raise ValueError('exact pair diagnostics require a packaged fix; build first')
-            providers = pt_retry.providers(pack, report, item, cache, options.offline)
+            providers = pt_retry.providers(pack, report, item, cache, options.offline,
+                                           lambda path: pt_retention.register(records, control, path, 'provider'))
             for data in inputs.values():
                 for owner, row in data.get('dependencies', {}).items():
                     row[1] = providers['components'][owner]['sha256']
@@ -138,6 +140,8 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
                  'order': names, 'graph': graph, 'inputs': inputs, 'commits': commits, 'policy': key(policy),
                  'action': options.action, 'baseline': baseline and baseline['attempt'], 'source': source,
                  'providers': providers['components'], 'typed': providers['typed'], 'tests': options.tests,
+                 'provider_work': providers['work'] if providers is not item else None,
+                 'metadata': {name: jar_hash(pack / name) for name in ('index.toml', 'pack.toml')},
                  'incident': options.incident, 'flake': options.flake}
     records.put(base / 'plan.json', reference)
     previous = records.get(f"attempts/{baseline['attempt']}/summary.json")['results'] if baseline else {}
@@ -199,6 +203,7 @@ def dispatch(opts, pack, records, control):
         raise ValueError(json.dumps(report['blockers']))
     control.boundary('freezing')
     pack = freeze(pack, report) / PACK
+    pt_retention.register(records, control, pack.parent, 'verification')
     planned = versions(pack, report, prior)
     opts.shipping = not prior or planned[PACK] != prior['components'][PACK]['version']
     policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
@@ -245,6 +250,7 @@ def main():
     parser.add_argument('serial', nargs='?', type=int)
     parser.add_argument('--attempt', type=int)
     parser.add_argument('--diagnostics', action='store_true')
+    parser.add_argument('--apply', action='store_true', help='retire eligible PT workspaces (storage only)')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--suite', action='append')
     selection.add_argument('--mod')
@@ -257,6 +263,8 @@ def main():
     for flag in ('force-build', 'force-test', 'force-all', 'offline'):
         parser.add_argument('--' + flag, action='store_true')
     opts = parser.parse_args()
+    if opts.apply and opts.action != 'storage':
+        parser.error('--apply is only valid for storage')
     if opts.force_all:
         opts.force_build = opts.force_test = True
     if opts.action == 'retry' and not any((opts.suite, opts.mod, opts.closure, opts.failed)):
@@ -270,6 +278,7 @@ def main():
             (opts.force_test and opts.action in ('build', 'recover', 'review'))):
         parser.error('incompatible PT arguments')
     state = Path.home() / '.local/state/good-content/pt'
+    pack = Path(__file__).resolve().parents[1]
     if opts.action == 'stop':
         signal_run(state / 'diagnostics' if opts.diagnostics else state, 'stopped',
                    str(opts.attempt) if opts.attempt else None)
@@ -279,12 +288,14 @@ def main():
             raise ValueError('no PT state')
         records = Records(state)
         result = (status(records, opts.attempt, diagnostics=opts.diagnostics) if opts.action == 'status'
-                  else pt_storage.inventory(records))
+                  else pt_retention.sweep(records, pack, apply=opts.apply))
         print(json.dumps(result, indent=2))
         return
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    pack = Path(__file__).resolve().parents[1]
     replace = opts.action in ('build', 'release', 'full', 'diff')
+    cleanup = opts.action not in ('recover', 'review')
+    if cleanup and (state / '.receipt-key').exists():
+        pt_retention.automatic(Records(state), pack)
     if replace:
         # Do not cancel a healthy run for a dirty checkout or missing prerequisites.
         capacity(state, 48)
@@ -301,8 +312,15 @@ def main():
             raise ValueError('diagnostics require a sealed package')
         lane = state / 'diagnostics'
         lane.mkdir(mode=0o700, exist_ok=True)
-    with Control(lane, opts.action).own(replace=replace) as control:
-        dispatch(opts, pack, Records(state), control)
+    # On first use, create the receipt key before active.json becomes visible.
+    with mutex(state / 'init.lock'):
+        records = Records(state)
+    try:
+        with Control(lane, opts.action).own(replace=replace) as control:
+            dispatch(opts, pack, records, control)
+    finally:
+        if cleanup:
+            pt_retention.automatic(records, pack)
 
 
 if __name__ == '__main__':
