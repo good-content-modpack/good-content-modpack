@@ -5,6 +5,8 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import time
 
@@ -126,6 +128,69 @@ def capacity(root, gib):
         raise StopRun(f'low space: {available:.1f} GiB free, need {gib} GiB before next workload')
 
 
+def failure_excerpt(log):
+    """Bounded local diagnostic hint. Never use a log match to decide pass/fail."""
+    try:
+        if log.is_symlink() or not log.is_file():
+            return []
+        with log.open('rb') as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 512 * 1024))
+            lines = stream.read(512 * 1024).decode(errors='replace').splitlines()
+    except OSError:
+        return []
+    hints, fallback = [], []
+    for line in lines:
+        line = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', line).strip()
+        if '"type":"heat_case"' in line and '"status":"failed"' in line:
+            try:
+                line = str(json.loads(line[line.index('{'):])['reason'])
+            except (ValueError, KeyError, TypeError, RecursionError):
+                continue
+        elif not re.search(r'failed! |AssertionError:|AssertionFailedError:|^Exception in thread |^Caused by: | > .* FAILED$|^e: |: error: ', line):
+            if line.startswith(('Execution failed for task ', 'E       ', 'ERROR: ')):
+                fallback.append(line)
+            continue
+        hints.append(line)
+    return list(dict.fromkeys(''.join(c for c in line if c.isprintable())[:300]
+                              for line in (hints or fallback)))[-5:]
+
+
+def retry_command(name, attempt, offline):
+    return shlex.join(['./release.main.kts', 'retry', '--suite', name, '--attempt', str(attempt)] +
+                      (['--offline'] if offline else []))
+
+
+def brief(report):
+    live = report['active'] or {}
+    phase = report.get('outcome') or live.get('phase', 'idle')
+    lines = [f"PT {phase} | {report['free_gib']} GiB free"]
+    if live.get('request'):
+        lines.append(f"Requested: {live['request']}")
+    if 'build' in report:
+        lines.append(f"Build {report['build']} | mod logs started: {report['mod_logs_started']}")
+    if 'last_log' in report:
+        lines.append(f"Latest log ({report['log_idle_s']}s idle): {report['last_log']}")
+    if 'attempt' not in report:
+        return '\n'.join(lines)
+    counts = report['counts']
+    parts = [f'{value} {name}' for name, value in counts.items() if value]
+    lines.append(f"Serial {report['serial']} | attempt {report['attempt']} | {report['total']} checks: " + ', '.join(parts))
+    for row in report['started_without_result']:
+        if not report['outcome']:
+            idle = row['log_idle_s']
+            age = 'no log yet' if idle is None else f'log idle {idle}s'
+            lines.append(f"Running: {row['suite']} ({row['elapsed_s']}s, {age}) | {row['log']}")
+    if not report['outcome'] and report['pending']:
+        lines.append(f"Queued: {report['pending']} (~{report['pending_known_estimate_s']//60} min known + "
+                     f"{report['pending_unknown']} untimed, excluding current); next: {', '.join(report['next'])}")
+    for why, rows in report['failures'].items():
+        for row in rows:
+            lines.append(f"{row['suite']}: {why} | {row['log']}")
+            lines.extend('  ' + line for line in row['excerpt'])
+            lines.append('  After a relevant committed fix: ' + row['retry'])
+    return '\n'.join(lines)
+
+
 def status(records, attempt=None, *, diagnostics=False):
     root = records.root
     diagnostic_run = active(root / 'diagnostics')
@@ -180,7 +245,9 @@ def status(records, attempt=None, *, diagnostics=False):
         counts[state] += 1
         if state not in ('passed', 'inherited'):
             why = (row.get('incident') or {}).get('signature') or row.get('reason') or state
-            failures[why.replace(str(log), '<log>')].append({'suite': name, 'log': str(log)})
+            failures[why.replace(str(log), '<log>')].append({
+                'suite': name, 'log': str(log), 'excerpt': row.get('excerpt') or failure_excerpt(log),
+                'retry': retry_command(name, attempt, plan.get('offline', False))})
     # Do not extrapolate fast failures into expected runtimes for long soaks.
     unknown = set(pending)
     estimate = 0

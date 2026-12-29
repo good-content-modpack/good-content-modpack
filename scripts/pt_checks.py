@@ -35,15 +35,44 @@ class ArtifactDrift(Exception):
     """Unsafe to continue executing; keep completed receipts and interrupt the attempt."""
 
 
-def suites(graph, policy=None):
+def failure_first(records, order):
+    """Use only the latest actual RC result per suite, never diagnostic credit."""
+    if order[:2] != ['server-kit', 'smoke'] or len(set(order)) != len(order):
+        raise ValueError('invalid PT gate order or duplicate suite')
+    pending = set(order[2:])
+    priority = set()
+    attempts = (p for p in (records.root / 'attempts').glob('[0-9]*') if p.name.isdigit())
+    for attempt in sorted(attempts, key=lambda p: int(p.name), reverse=True):
+        if not pending:
+            break
+        for name in list(pending):
+            path = attempt / name / 'result.json'
+            if not path.is_file():
+                continue
+            state = records.get(path.relative_to(records.root))['status']
+            if state in ('interrupted', 'inherited'):
+                continue
+            pending.remove(name)
+            if state != 'passed':
+                priority.add(name)
+                if name.startswith('repo-'):
+                    priority.update(prefix + name[5:] for prefix in ('unit-', 'compile-'))
+                if name in CITY:
+                    priority.add('city-bootstrap')
+    # Stable partition retains the unit-before-native and city startup prerequisites.
+    return order[:2] + sorted(order[2:], key=lambda name: name not in priority)
+
+
+def suites(graph, policy=None, records=None):
     reviews = policy['reviewed'] if policy else {}
     repositories = ['repo-' + m['modId'] for m in graph.values()]
     native = [n for n in repositories if reviews.get(n, {}).get('native')]
     # Native aggregate tasks can depend on the JVM tests. Run an independent unit
     # lane first so a failed fixture never erases the completed deterministic evidence.
     early = [('compile-' if reviews[n].get('pre_native') == 'compileJava' else 'unit-') + n[5:] for n in native]
-    return (['server-kit', 'smoke', 'pack-unit', 'recipes'] + early +
-            [n for n in repositories if n not in native] + native + list(CITY) + list(RUNTIME[1:]))
+    order = (['server-kit', 'smoke', 'pack-unit', 'recipes'] + early +
+             [n for n in repositories if n not in native] + native + list(CITY) + list(RUNTIME[1:]))
+    return failure_first(records, order) if records else order
 
 
 def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):

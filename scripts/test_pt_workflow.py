@@ -8,8 +8,8 @@ from unittest.mock import patch
 import pt_baseline
 import pt_retry
 import pt_storage
-from pt_control import Control, StopRun, active, capacity, signal_run, status
-from pt_checks import prepare_fission_fixture
+from pt_control import Control, StopRun, active, brief, capacity, failure_excerpt, signal_run, status
+from pt_checks import failure_first, prepare_fission_fixture
 from pt_inputs import art_profile, key
 from pt_plan import PACK
 from pt_records import Records
@@ -40,6 +40,54 @@ class Workflow(unittest.TestCase):
         self.records.put(f'{area}/{number}/plan.json', self.plan)
         return execute_all(self.records, self.order, self.inputs, self.run_check, {'mode': 'validated'},
                            False, str(number), 1, area=area, gate=True, **kwargs)
+
+    def test_failure_first_uses_last_observed_rc_not_diagnostics_or_unrun(self):
+        order = ['server-kit', 'smoke', 'pack-unit', 'recipes', 'unit-a', 'compile-b',
+                 'repo-a', 'repo-b', 'city-bootstrap', 'city-restart', 'industrial-heat', 'tele-soak']
+        self.assertEqual(failure_first(self.records, order), order)
+        for name in ('pack-unit', 'repo-a', 'repo-b', 'city-restart', 'industrial-heat'):
+            self.records.put(f'attempts/9/{name}/result.json', {'status': 'failed'})
+        self.records.put('attempts/10/pack-unit/result.json', {'status': 'passed'})
+        self.records.put('attempts/10/repo-b/result.json', {'status': 'interrupted'})
+        self.records.put('diagnostics/11/repo-a/result.json', {'status': 'passed'})
+        self.records.put('diagnostics/11/recipes/result.json', {'status': 'failed'})
+        self.assertEqual(failure_first(self.records, order), ['server-kit', 'smoke', 'unit-a', 'compile-b',
+            'repo-a', 'repo-b', 'city-bootstrap', 'city-restart', 'industrial-heat', 'pack-unit', 'recipes', 'tele-soak'])
+        with self.assertRaises(ValueError):
+            failure_first(self.records, order + ['repo-a'])
+        with self.assertRaises(ValueError):
+            failure_first(self.records, order[1:])
+        path = self.records.root / 'attempts/9/repo-a/result.json'
+        path.write_text(path.read_text().replace('failed', 'passed'))
+        with self.assertRaisesRegex(ValueError, 'changed record'):
+            failure_first(self.records, order)
+
+    def test_failure_hints_are_bounded_and_not_a_test_or_retry_override(self):
+        self.records.put('attempts/7/plan.json', dict(self.plan, offline=True))
+        def run(name, log):
+            log.write_text('[LogTestReporter]: echo.denied failed! archive not readable\\n' +
+                           'Execution failed for task :runGameTestServer\\n')
+            if name == 'pack-unit':
+                raise ValueError(f'command failed (1): {log}')
+            return []
+        results = execute_all(self.records, self.order, self.inputs, run, {'mode': 'shadow'}, True,
+                              '7', 1, gate=True, offline=True)
+        self.assertEqual(results['tele-soak']['status'], 'passed')
+        self.assertEqual(results['pack-unit']['status'], 'failed')
+        report = status(self.records, 7)
+        text = brief(report)
+        self.assertIn('echo.denied failed! archive not readable', text)
+        self.assertIn('./release.main.kts retry --suite pack-unit --attempt 7 --offline', text)
+        self.assertNotIn('--incident', text)
+        self.assertNotIn('--flake', text)
+        log = self.root / 'example.log'
+        self.assertEqual(failure_excerpt(log), [])
+        log.write_text('[industrial-heat] {"type":"heat_case","status":"failed","reason":"lost age"}\\n')
+        self.assertEqual(failure_excerpt(log), ['lost age'])
+        log.write_text(''.join(f'AssertionError: {i}\\x1b[31m' + 'x'*500 + '\\n' for i in range(10)))
+        hints = failure_excerpt(log)
+        self.assertEqual(len(hints), 5)
+        self.assertTrue(all(len(s) <= 300 and s.isprintable() for s in hints))
 
     def test_smoke_and_kit_hard_gates_leave_unrun_not_failed_or_passed(self):
         for i, name in enumerate(self.order[:2], 1):

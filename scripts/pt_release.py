@@ -4,7 +4,7 @@ import pt_baseline
 import pt_retry
 import pt_storage
 import pt_retention
-from pt_control import Control, StopRun, capacity, mutex, signal_run, status
+from pt_control import Control, StopRun, brief, capacity, failure_excerpt, mutex, retry_command, signal_run, status
 import json
 import os
 from pathlib import Path
@@ -46,7 +46,7 @@ def environment_key(pack, offline):
 
 
 def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None, resume=False,
-                *, control=None, area='attempts', baseline=None, gate=False):
+                *, control=None, area='attempts', baseline=None, gate=False, offline=False):
     outcomes = {}
     for name in names:
         if control:
@@ -90,8 +90,14 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             if receipt and not force:
                 outcome['shadow_disagreement'] = receipt['attempt']
             print(f'{name}: FAILED {error}', file=sys.stderr, flush=True)
+        if outcome['status'] != 'passed':
+            outcome['excerpt'] = failure_excerpt(log)
         records.put(base / 'result.json', outcome)
         outcomes[name] = outcome
+        if outcome['status'] != 'passed':
+            for line in outcome['excerpt']:
+                print(f'  {line}', file=sys.stderr)
+            print('  After a relevant committed fix:', retry_command(name, attempt, offline), file=sys.stderr, flush=True)
         if gate and name in ('server-kit', 'smoke') and outcome['status'] != 'passed':
             break
     return outcomes
@@ -107,7 +113,7 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
     commits = {n: c['commit'] for n, c in report['components'].items()}
     graph = verification_graph(pack, manifest(pack), commits, policy)
     hashes = {n: item['components'][n]['sha256'] for n in graph}
-    names = suites(graph, policy)
+    names = suites(graph, policy, None if diagnostic else records)
     if len(set(names)) != len(names):
         raise ValueError('duplicate suite')
     profile = environment_key(pack, options.offline)
@@ -143,14 +149,14 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
                  'providers': providers['components'], 'typed': providers['typed'], 'tests': options.tests,
                  'provider_work': providers['work'] if providers is not item else None,
                  'metadata': {name: jar_hash(pack / name) for name in ('index.toml', 'pack.toml')},
-                 'incident': options.incident, 'flake': options.flake}
+                 'incident': options.incident, 'flake': options.flake, 'offline': options.offline}
     records.put(base / 'plan.json', reference)
     previous = records.get(f"attempts/{baseline['attempt']}/summary.json")['results'] if baseline else {}
     try:
         control.boundary('ready', attempt=attempt, area=area)
         outcomes = execute_all(records, names, inputs, checks.execute, policy, options.force_test or diagnostic,
                                attempt, item['serial'], resume=options.action == 'resume', control=control,
-                               area=area, baseline=previous, gate=True)
+                               area=area, baseline=previous, gate=True, offline=options.offline)
         control.boundary('validating', suite=None)
         if profile != environment_key(pack, options.offline):
             raise ArtifactDrift('verification environment changed during execution')
@@ -251,6 +257,7 @@ def main():
     parser.add_argument('serial', nargs='?', type=int)
     parser.add_argument('--attempt', type=int)
     parser.add_argument('--diagnostics', action='store_true')
+    parser.add_argument('--brief', action='store_true', help='compact human-readable status')
     parser.add_argument('--apply', action='store_true', help='retire eligible PT workspaces (storage only)')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--suite', action='append')
@@ -264,6 +271,8 @@ def main():
     for flag in ('force-build', 'force-test', 'force-all', 'offline'):
         parser.add_argument('--' + flag, action='store_true')
     opts = parser.parse_args()
+    if opts.brief and opts.action != 'status':
+        parser.error('--brief is only valid for status')
     if opts.apply and opts.action != 'storage':
         parser.error('--apply is only valid for storage')
     if opts.force_all:
@@ -290,7 +299,7 @@ def main():
         records = Records(state)
         result = (status(records, opts.attempt, diagnostics=opts.diagnostics) if opts.action == 'status'
                   else pt_retention.sweep(records, pack, apply=opts.apply))
-        print(json.dumps(result, indent=2))
+        print(brief(result) if opts.brief else json.dumps(result, indent=2))
         return
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     replace = opts.action in ('build', 'release', 'full', 'diff')

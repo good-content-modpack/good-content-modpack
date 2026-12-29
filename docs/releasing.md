@@ -66,12 +66,20 @@ uses detached committed sources, including the operative policy, harness and dep
 The suite runner queues behind the shared Gradle and pack runtime locks. Status uses authenticated
 plans/results; timings and process-tree RSS are estimates, not evidence. Pending time excludes the
 current suite and reports suites without a previous successful duration separately.
+Use `./release.main.kts status --brief` for a compact view (also accepts `--attempt` or
+`--diagnostics`); omit `--brief` for JSON. Failed checks show a bounded local log excerpt when
+available and a suggested retry command. Excerpts are diagnostic clues, not pass/fail evidence.
+Retry only after committing a relevant fix and check for newer attempts first.
 
 Diff compares with the latest signed promotion, not the last packaged serial. It rebuilds changed
 providers and their build dependents. In shadow, **every** suite still executes; validated reuse
 would additionally require the baseline's exact receipt and intact current proofs. Full forces all
 builds and checks. Both start with server-kit then fresh Smoke; failure of either stops the run and
-leaves remaining suites unrun. Independent failures after Smoke do not cancel unrelated checks.
+leaves remaining suites unrun. After these gates, the planner moves suites whose latest
+completed RC result was unsuccessful to the front, including their unit/compile or City startup
+prerequisites. A stopped run that never reached a suite and a passing diagnostic do not erase
+that priority. `plan --explain` previews the order. This changes no suite selection, eligibility
+or evidence requirements. Independent failures after Smoke do not cancel unrelated checks.
 
 Retry selects `--suite NAME` (repeatable), `--mod ID`, `--closure ID` (affected repository lanes),
 or `--failed` from a recorded attempt. `--tests` selects a JVM test within a single unit lane.

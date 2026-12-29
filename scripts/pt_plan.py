@@ -97,9 +97,11 @@ def main():
     pack = Path(__file__).resolve().parents[1]
     baseline = json.loads(opts.baseline.read_text()) if opts.baseline else None
     state = Path.home() / '.local/state/good-content/pt'
+    records = None
     if baseline is None and any((state / name).exists() for name in ('packages', 'consumed')):
         from pt_records import Records
-        history = list(Records(state).history())
+        records = Records(state)
+        history = list(records.history())
         baseline = history[-1] if history else None
     report = plan(pack, baseline)
     if not report['blockers']:
@@ -118,7 +120,7 @@ def main():
                 commits = {n: row['commit'] for n, row in report['components'].items()}
                 graph = verification_graph(pack, manifest(pack), commits, policy)
                 report['contingent_versions'] = sorted(contingent_versions(graph, report, planned, baseline))
-                report['verification'] = {'mode': policy['mode'], 'order': suites(graph, policy), 'components': {
+                report['verification'] = {'mode': policy['mode'], 'order': suites(graph, policy, records), 'components': {
                     n: {'review_matches': row['review_matches'], 'build_dependencies': row.get('dependsOn', []),
                         'verification_dependencies': sorted(dependencies(n, graph, commits, policy)),
                         'build': 'initial' if not baseline else 'unchanged' if n not in report['updates'] else
