@@ -19,7 +19,7 @@ from pt_candidate import build, closure, manifest, recover, validate_files, vers
 from pt_checks import ArtifactDrift, Checks, PrerequisiteError, RUNTIME, inputs_for, suites
 from pt_inputs import art_profile, key, materialize, preflight, tree
 from pt_graph import verification_graph
-from pt_impact import gameplay_key, harness_keys, runtime_inputs
+from pt_impact import gameplay_key, harness_keys, runtime_inputs, suite_harness
 from pt_incidents import blockers, incident
 from pt_plan import PACK, plan
 from pt_publish import review_inventory, publish
@@ -130,7 +130,7 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
             inputs[name] = runtime_inputs(name, inputs[name], item, harness, gameplay,
                                           dict(policy, reviewed_language_only=projected))
         else:
-            inputs[name]['harness'] = harness['verification']
+            inputs[name]['harness'] = suite_harness(name, harness)
     work = pack.parent
     providers, source = item, None
     if diagnostic:
@@ -315,6 +315,14 @@ def main():
                 recovery = recovery_commands(records, result, policy)
                 if recovery:
                     result['recovery'] = recovery
+                    try:
+                        harness = harness_keys(pack, 'HEAD')
+                    except (OSError, subprocess.CalledProcessError):
+                        pass  # Recovery status remains usable outside a Git checkout.
+                    else:
+                        plan = records.get(f"attempts/{result['attempt']}/plan.json")
+                        result['harness_changed'] = [name for name in result['prior_passes']
+                                                     if plan['inputs'][name].get('harness') != suite_harness(name, harness)]
         else:
             result = pt_retention.sweep(records, pack, apply=opts.apply)
         print(brief(result) if opts.brief else json.dumps(result, indent=2))

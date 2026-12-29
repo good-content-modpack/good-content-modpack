@@ -12,6 +12,7 @@ from pt_control import (Control, StopRun, active, brief, capacity, failure_excer
                         signal_run, status)
 from pt_checks import failure_first, prepare_fission_fixture, prepare_village_walls_fixture
 from pt_inputs import art_profile, key
+from pt_impact import harness_keys, suite_harness
 from pt_plan import PACK
 from pt_records import Records
 from pt_release import environment_key, execute_all
@@ -115,7 +116,11 @@ class Workflow(unittest.TestCase):
         self.assertEqual(report['counts'], {'passed': 1, 'interrupted': 1, 'unrun': 2})
         self.assertEqual(report['unrun'], ['pack-unit', 'tele-soak'])
         report['recovery'] = recovery_commands(self.records, report, policy)
+        self.assertEqual(report['prior_passes'], ['server-kit'])
+        report['harness_changed'] = ['server-kit']
         text = brief(report)
+        self.assertIn('1/1 prior passes have changed harness inputs', text)
+        self.assertIn('Other inputs and proofs not checked', text)
         self.assertIn('Interrupted: smoke (no result)', text)
         self.assertIn('Unrun: pack-unit, tele-soak', text)
         self.assertNotIn('Running:', text)
@@ -133,6 +138,35 @@ class Workflow(unittest.TestCase):
         start.write_text(start.read_text().replace('smoke', 'other'))
         with self.assertRaisesRegex(ValueError, 'changed record'):
             status(self.records)
+
+    def test_pack_tests_do_not_reset_isolated_mod_checks_on_resume(self):
+        names = ['unit-a', 'compile-b', 'repo-a', 'pack-unit', 'smoke', 'industrial-heat']
+        def inputs(path):
+            with patch('pt_impact.subprocess.check_output', return_value=b'100644 blob abc\t' + path + b'\0'):
+                keys = harness_keys(self.root, 'HEAD')
+            return {n: {'harness': suite_harness(n, keys)} for n in names}
+        before = inputs(b'src/test/kotlin/Old.kt')
+        after = inputs(b'src/test/kotlin/New.kt')
+        self.assertEqual([n for n in names if before[n] != after[n]], ['pack-unit'])
+        heat = inputs(b'test-support/forge/src/heatFixture/java/Case.java')
+        self.assertEqual([n for n in names if after[n] != heat[n]], ['pack-unit', 'industrial-heat'])
+        for path in (b'unknown', b'scripts/pt_checks.py', b'build.gradle.kts', b'src/main/kotlin/Runner.kt'):
+            changed = inputs(path)
+            self.assertTrue(all(after[n] != changed[n] for n in names))
+
+        def attempt(number, data, force=False):
+            def run(name, log):
+                log.write_text(name)
+                return []
+            rows = execute_all(self.records, names, data, run, {'mode': 'shadow'}, force,
+                               str(number), serial=14, resume=True)
+            return [n for n in names if rows[n]['status'] == 'passed']
+        self.assertEqual(attempt(1, before), names)
+        self.records.put('attempts/2/unit-a/start.json', {'inputs': before['unit-a']})
+        (self.records.root / 'attempts/1/repo-a/execution.log').write_text('changed')
+        self.assertEqual(attempt(3, after), ['unit-a', 'repo-a', 'pack-unit'])
+        self.assertEqual(attempt(4, after), [])
+        self.assertEqual(attempt(5, after, True), names)
 
     def test_forced_passes_do_not_read_old_proofs_but_still_create_fresh_receipts(self):
         self.attempt(1)

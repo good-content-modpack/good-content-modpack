@@ -213,6 +213,9 @@ def brief(report):
             lines.extend('  ' + line for line in row['excerpt'])
             lines.append('  After a relevant committed fix: ' + row['retry'])
     if commands := report.get('recovery'):
+        if 'harness_changed' in report and report['prior_passes']:
+            lines.append(f"Resume preview at pack HEAD: {len(report['harness_changed'])}/{len(report['prior_passes'])} "
+                         'prior passes have changed harness inputs. Other inputs and proofs not checked.')
         lines.append('After checking sources and fixing failures, choose one:')
         lines.append('  Fresh tests on the packaged pair: ' + commands['fresh'])
         lines.append('  Same-serial resume (may inherit verified passes; not fresh): ' + commands['resume'])
@@ -248,7 +251,7 @@ def status(records, attempt=None, *, diagnostics=False):
     base = area / str(int(attempt))
     plan = records.get(base / 'plan.json')
     order = plan['order']
-    counts, failures, running, pending = Counter(), defaultdict(list), [], []
+    counts, failures, running, pending, prior_passes = Counter(), defaultdict(list), [], [], []
     now = time.time()
     summary = records.get(base / 'summary.json') if (root / base / 'summary.json').exists() else {}
     stopped = records.get(base / 'end.json') if (root / base / 'end.json').exists() else {}
@@ -272,7 +275,9 @@ def status(records, attempt=None, *, diagnostics=False):
             continue
         state = row['status']
         counts[state] += 1
-        if state not in ('passed', 'inherited'):
+        if state in ('passed', 'inherited'):
+            prior_passes.append(name)
+        else:
             why = (row.get('incident') or {}).get('signature') or row.get('reason') or state
             failures[why.replace(str(log), '<log>')].append({
                 'suite': name, 'log': str(log), 'excerpt': row.get('excerpt') or failure_excerpt(log),
@@ -299,5 +304,5 @@ def status(records, attempt=None, *, diagnostics=False):
     return dict(result, attempt=str(attempt), serial=plan['serial'], total=len(order), counts=dict(counts),
                 elapsed_s=int(stamp-(root/base/'plan.json').stat().st_mtime), outcome=terminal,
                 started_without_result=running, pending=len(pending), next=pending[:3], unrun=pending if terminal else [],
-                failures=dict(failures),
+                failures=dict(failures), prior_passes=prior_passes,
                 pending_known_estimate_s=int(estimate), pending_unknown=len(unknown), evidence=str(root/base))

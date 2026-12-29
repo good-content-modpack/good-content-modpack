@@ -6,6 +6,7 @@ import re
 import subprocess
 import zipfile
 
+from pt_checks import RUNTIME
 from pt_inputs import key
 from pt_plan import PACK
 
@@ -30,7 +31,20 @@ def harness_keys(pack, head):
             heat[path] = record
         else:
             common[path] = record
-    return {'common': key(common), 'industrial-heat': key(heat), 'verification': key(verification)}
+    # Repository Gradle invocations run in the mod checkout. They use the pack
+    # init scripts and pins, not pack JVM test classes or the Heat fixture.
+    repository = {path: record for path, record in verification.items()
+                  if not path.startswith('src/test/kotlin/') and path not in heat}
+    return {'common': key(common), 'industrial-heat': key(heat), 'verification': key(verification),
+            'repository': key(['repository-v1', repository])}
+
+
+def suite_harness(name, harness):
+    if name in RUNTIME:
+        return [harness['common'], harness.get(name)]
+    if name.startswith(('repo-', 'unit-', 'compile-')):
+        return harness['repository']
+    return harness['verification']
 
 
 def gameplay_descriptor(data, mod_id, version):
@@ -102,7 +116,7 @@ def gameplay_key(item, graph):
 def runtime_inputs(name, inputs, item, harness, gameplay, policy):
     # Smoke always retains the exact pair. Heat fixture changes never affect another
     # suite. Source-only test edits cannot affect an already packaged distribution.
-    result = dict(inputs, harness=[harness['common'], harness.get(name)])
+    result = dict(inputs, harness=suite_harness(name, harness))
     result.pop('dependencies')
     if name in SOAKS and policy.get('reviewed_language_only') is True:
         result['distribution'] = {'gameplay': gameplay}

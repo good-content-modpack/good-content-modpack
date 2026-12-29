@@ -77,6 +77,14 @@ fresh-test and same-serial resume commands. These are suggestions, not reuse dec
 sources first. Resume may inherit matching verified passes; it is not a fresh Full run. Forced
 checks skip previous receipt lookups, not the final verification of the new proofs.
 
+The resume preview compares the interrupted attempt's signed harness inputs with the pack's
+committed HEAD, not working edits. JSON status lists `prior_passes` and `harness_changed`.
+A match is not a reusable pass: the runner still checks the latest start/result, serial,
+dependencies, policy, environment, distribution where applicable and proof hashes. A new
+repository fingerprint intentionally invalidates older keys once. Thereafter pack-only
+`src/test/kotlin/` and Heat fixture edits no longer reset mod unit, compile or repository
+checks. Shared runner changes still invalidate all of them. Full always runs fresh.
+
 Diff compares with the latest signed promotion, not the last packaged serial. It rebuilds changed
 providers and their build dependents. In shadow, **every** suite still executes; validated reuse
 would additionally require the baseline's exact receipt and intact current proofs. Full forces all
