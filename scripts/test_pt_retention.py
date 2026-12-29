@@ -114,6 +114,29 @@ class Retirement(unittest.TestCase):
         (self.clone / 'generated').rename(self.home / 'other-fixture')
         self.assertEqual(self.sweep()[str(self.work)]['checkouts'], 1)
 
+    def test_pre_registration_diagnostic_requires_matching_snapshots_and_all_provider_bytes(self):
+        base = Path('diagnostics/1')
+        self.records.put(base / 'summary.json', {'status': 'diagnostic-passed', 'attempt': '1', 'serial': 1})
+        peer = self.home / '.tmp/pt-sources-peer'
+        peer.mkdir(mode=0o700)
+        folder = peer / PACK / 'mods'
+        folder.mkdir(parents=True)
+        jar = folder / 'fixture.jar'
+        jar.write_bytes(b'fixture')
+        for name in ('sources.json', f'{PACK}/pack.toml', f'{PACK}/index.toml'):
+            (peer / name).write_bytes((self.work / name).read_bytes())
+        plan = dict(self.plan, commits={PACK: 'head', 'fixture': 'mod'},
+                    providers={'fixture': dict(artifact=str(jar), sha256=jar_hash(jar), commit='mod')})
+        del plan['metadata']
+        with patch('pathlib.Path.home', return_value=self.home), patch('pt_retention.pinned_jars',
+                return_value={'mods/fixture.jar': jar_hash(jar)}):
+            self.assertEqual(pt_retention.paired_diagnostic(self.records, base, plan)['work'], str(peer))
+            jar.write_bytes(b'different')
+            self.assertIsNone(pt_retention.paired_diagnostic(self.records, base, plan))
+            jar.write_bytes(b'fixture')
+            (peer / PACK / 'index.toml').write_text('unrelated changes')
+            self.assertIsNone(pt_retention.paired_diagnostic(self.records, base, plan))
+
     def test_open_file_blocks_sweep(self):
         with self.log.open():
             self.assertTrue(pt_retention.busy(self.work, {}))

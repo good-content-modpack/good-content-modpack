@@ -9,7 +9,7 @@ import sys
 
 from pt_control import active, birth, mutex
 from pt_plan import PACK, git
-from pt_snapshot import jar_hash
+from pt_snapshot import jar_hash, pinned_jars
 from pt_storage import identity, inventory
 
 
@@ -106,6 +106,39 @@ def inspect_clone(repo, live, commit, metadata, protected):
     return files
 
 
+def paired_diagnostic(records, base, plan):
+    # The first provider-only run predates dual workspace registration. Its
+    # signed plan nevertheless pins every provider path, commit and SHA-256.
+    # Require *both* original snapshots, their identical refreshed indexes and
+    # the full signed provider population. Never adopt a root from its name.
+    if (base.parts[0] != 'diagnostics' or 'metadata' in plan or not plan.get('providers') or
+            not (records.root / base / 'summary.json').is_file() or
+            records.get(base / 'summary.json')['status'] != 'diagnostic-passed'):
+        return None
+    paths = {Path(row['artifact']).parent for row in plan['providers'].values()}
+    if len(paths) != 1 or set(plan['providers']) != set(plan['commits']) - {PACK}:
+        return None
+    folder = paths.pop()
+    source, test = folder.parent.parent, Path(plan['work'])
+    if (source.parent != Path.home() / '.tmp' or folder != source / PACK / 'mods' or source == test or
+            not source.is_dir() or folder.resolve() != folder):
+        return None
+    check_root(test, plan)
+    owner = dict(work=str(source), role='provider', owned=identity(source), sources=jar_hash(test / 'sources.json'))
+    check_root(source, owner)
+    if any(jar_hash(source / PACK / name) != jar_hash(test / PACK / name) for name in ('index.toml', 'pack.toml')):
+        return None
+    expected = {}
+    for name, row in plan['providers'].items():
+        file = Path(row['artifact'])
+        if row['commit'] != plan['commits'][name] or jar_hash(file) != row['sha256']:
+            return None
+        expected['mods/' + file.name] = row['sha256']
+    if expected != pinned_jars(source / PACK):
+        return None
+    return owner
+
+
 def candidates(records):
     owners, plans, protected = {}, {}, set()
     for path in (records.root / 'workspaces').glob('*/*.json'):
@@ -124,6 +157,18 @@ def candidates(records):
             plans[plan['work']] = (base, plan)
             if plan.get('provider_work'):
                 plans[plan['provider_work']] = (base, plan)
+            elif not (records.root / 'retired' / (Path(plan['work']).name + '.json')).exists():
+                try:
+                    peer = paired_diagnostic(records, base, plan)
+                except (OSError, ValueError, KeyError):
+                    peer = None
+                if peer:
+                    owners[peer['work']] = peer
+                    plans[peer['work']] = (base, plan)
+                    plan['metadata'] = {}
+                    for name in ('pack.toml', 'index.toml'):
+                        plan['metadata'][name] = jar_hash(Path(plan['work']) / PACK / name)
+                        protected.update(Path(p) / PACK / name for p in (plan['work'], peer['work']))
             protected.update(Path(row['artifact']) for row in plan.get('providers', {}).values() if 'artifact' in row)
     return owners, plans, protected
 
