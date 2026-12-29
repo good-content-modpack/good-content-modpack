@@ -1,6 +1,7 @@
 package com.goodcontent.heattest;
 
 import com.goodcontent.heatpipes.ColdSweatAmbientSampler;
+import com.goodcontent.heatpipes.PipeThermalMath;
 import com.goodcontent.heatpipes.api.event.BodyTemperatureEpisodeEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -69,7 +70,14 @@ final class EnvironmentTrials {
             double actual=h(full);
             require(Math.abs(expected-neutral)>.05,"indistinguishable ambient control");
             near(actual,expected,.05,"Cold Sweat ambient input");
-            near(h(A),neutral,.01,"Weather2 fallback");
+            // An available neutral reading blends toward the offset. Unavailable
+            // Weather2 data must skip the blend, not pretend the remote air is 0 MC.
+            near(PipeThermalMath.INSTANCE.step(200,CFG.absoluteZeroOffset(),null,null),neutral,.01,"neutral blend");
+            require(!level.hasChunk(A.getX(),A.getZ()),"thermal round forced a remote chunk");
+            require(ColdSweatAmbientSampler.INSTANCE.samplePipeHeat(level,A)==null,"incomplete probe returned ambient heat");
+            double lossOnly=200-CFG.pipeLossPerTick();
+            require(Math.abs(lossOnly-neutral)>.05,"indistinguishable missing and neutral controls");
+            near(h(A),lossOnly,.01,"Weather2 fallback");
             require(!level.hasChunk(A.getX(),A.getZ()),"guard forced a remote chunk");
             return true;
         }

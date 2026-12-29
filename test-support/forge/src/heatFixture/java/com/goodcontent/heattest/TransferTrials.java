@@ -66,8 +66,15 @@ final class TransferTrials {
                     pg.setTemperature(sign > 0 ? 800 : 22);
                     pn.setTemperature(sign > 0 ? 295.15 : 850);
                 }
+                // Above ambient the configured HU/K applies. Below it the pipe's full
+                // usable cold range must fit between the ambient point and absolute zero.
+                double hu = h(p.east(3)), ambient = CFG.pneumaticAmbientHeat();
+                double capacity = CFG.pneumaticHeatPerKelvin();
+                if (hu < ambient) capacity = Math.max(capacity,
+                    (ambient-CFG.pipeMinHeat())/CFG.pneumaticAmbientTemperature());
+                near(ih.getThermalCapacity(),capacity,1e-8,"pipe HU/K view");
                 near(ih.getTemperature(), Math.max(0,CFG.pneumaticAmbientTemperature() +
-                    (h(p.east(3))-CFG.pneumaticAmbientHeat())/CFG.pneumaticHeatPerKelvin()), .01,"pipe Kelvin view");
+                    (hu-ambient)/capacity), .01,"pipe Kelvin view");
                 near(h(p), CFG.powerGridAmbientHeat()+(pg.getTemperature()-CFG.powerGridAmbientTemperature())*
                     CFG.powerGridHeatPerDegree(), .01,"coil heat view");
                 sample(p.equals(A) ? "connected" : "cut", "coilC",pg.getTemperature(),"coilHeat",h(p),

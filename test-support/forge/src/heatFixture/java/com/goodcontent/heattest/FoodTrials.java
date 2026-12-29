@@ -2,6 +2,8 @@ package com.goodcontent.heattest;
 
 import com.goodcontent.watercollection.NativeDrinkProduction;
 import com.goodcontent.heatpipes.food.FoodThermalService;
+import com.goodcontent.heatpipes.food.NativePlacedAgeData;
+import net.minecraftforge.event.level.BlockEvent;
 import com.goodcontent.spicesandseasoning.api.event.NativePlacedServingEvent;
 import com.goodcontent.spicesandseasoning.seasoning.KaleidoscopePlacedFood;
 import com.chefmooon.ubesdelight.common.crafting.forge.BakingMatRecipeImpl;
@@ -156,6 +158,22 @@ final class FoodTrials {
     public static final class Serving extends Trial {
         final List<ItemStack> portions=new ArrayList<>();
         Serving(){super("spice_placed_bite",0);}
+        int placements;
+        @SubscribeEvent public void placed(BlockEvent.EntityPlaceEvent event) {
+            if (event.getEntity()==player(level,0)) placements++;
+        }
+        private int recordedPortions(BlockPos pos, double decay) {
+            net.minecraft.world.level.saveddata.SavedData ledger=NativePlacedAgeData.get(level);
+            var rows=ledger.save(new CompoundTag()).getList("entries",Tag.TAG_COMPOUND);
+            for (int i=0;i<rows.size();i++) {
+                var row=rows.getCompound(i);
+                if (row.getLong("pos")!=pos.asLong()) continue;
+                var paid=ItemStack.of(row.getCompound("original"));
+                near(age(paid).getDouble("decay"),decay,1e-9,"placed original age");
+                return row.getInt("remaining");
+            }
+            return -1;
+        }
         @SubscribeEvent public void bite(NativePlacedServingEvent event) {
             if (event.player()==player(level,0)) portions.add(event.serving());
         }
@@ -195,10 +213,14 @@ final class FoodTrials {
                     player.getFoodData().setFoodLevel(8);
                     var state=level.getBlockState(p);
                     int before=KaleidoscopePlacedFood.remaining(state);
+                    int recorded=recordedPortions(p,expected);
                     state.use(level,player,hand,new BlockHitResult(Vec3.atCenterOf(p),Direction.UP,p,false));
                     int after=KaleidoscopePlacedFood.remaining(level.getBlockState(p));
-                    sample(p.equals(A)?"older":"younger","before",before,"after",after,"events",portions.size());
+                    int debited=recordedPortions(p,expected);
+                    sample(p.equals(A)?"older":"younger","before",before,"after",after,"events",portions.size(),
+                        "forgePlacements",placements,"recorded",recorded,"debited",debited,"edible",stack.isEdible());
                     require(before>0 && before-after==1 && portions.size()==1,"no single paid bite");
+                    require(recorded==before && debited==after,"placed age ledger did not follow the native debit");
                     near(age(portions.remove(0)).getDouble("decay"),expected,1e-9,"bite age");
                 }
             }
@@ -209,13 +231,20 @@ final class FoodTrials {
     static final class Carried extends Trial {
         IDynamicStackHandler slot;
         int index;
-        ItemStack equippedOwned, nestedOwned;
+        ItemStack equippedOwned;
+        final UUID bagId=UUID.randomUUID(), nestedId=UUID.randomUUID();
+        static final String OWNER="bc_heat_fixture_owner";
+        private static boolean owned(ItemStack stack, UUID id) {
+            var tag=stack.getTag();
+            return tag!=null && tag.hasUUID(OWNER) && id.equals(tag.getUUID(OWNER));
+        }
         Carried(){super("curios_carried",205);}
         boolean observe() {
             var player=player(level,0);
             var inventory=player.getInventory();
             if (tick==0) {
                 var bag=item("sophisticatedbackpacks:backpack");
+                bag.getOrCreateTag().putUUID(OWNER,bagId);
                 var curios=CuriosApi.getCuriosInventory(player).resolve().orElseThrow();
                 slot=curios.getCurios().values().stream().map(s->s.getStacks())
                     .filter(s->s.getSlots()>0 && s.getStackInSlot(0).isEmpty() && s.isItemValid(0,bag)).findFirst().orElseThrow();
@@ -224,8 +253,10 @@ final class FoodTrials {
                 var food=seed(new ItemStack(Items.BEEF),level.getGameTime(),.25);
                 var inner=bag.getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow();
                 require(inner.getSlots()>0 && inner.getStackInSlot(0).isEmpty(),"native bag payload slot not empty");
-                require(inner.insertItem(0,food.copy(),false).isEmpty(),"bag insert");
-                nestedOwned=inner.getStackInSlot(0);
+                var payload=food.copy();
+                payload.getOrCreateTag().putUUID(OWNER,nestedId);
+                require(inner.insertItem(0,payload,false).isEmpty(),"bag insert");
+                require(owned(inner.getStackInSlot(0),nestedId),"bag did not retain owned payload");
                 onClose(() -> {
                     var actual=inventory.getItem(index);
                     if(actual==food && actual.is(Items.BEEF) && actual.getCount()==1)inventory.setItem(index,ItemStack.EMPTY);
@@ -256,15 +287,22 @@ final class FoodTrials {
         }
         private void cleanupBag(ItemStack authored) {
             var equipped=slot.getStackInSlot(0);
-            if(!equipped.isEmpty())require(equipped==equippedOwned,"foreign equipped stack preserved during cleanup");
-            var bag=equippedOwned==null?authored:equippedOwned;
+            // FoodInventorySlots deliberately publishes copies of both stacks.
+            // Follow only our individually tagged owners, never a lookalike bag or beef.
+            if(!equipped.isEmpty())require(equippedOwned!=null && equipped.is(authored.getItem()) &&
+                equipped.getCount()==1 && owned(equipped,bagId),"foreign equipped stack preserved during cleanup");
+            var bag=equipped.isEmpty()?authored:equipped;
             var inner=bag.getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().orElseThrow();
             var nested=inner.getStackInSlot(0);
-            require(nested==nestedOwned && nested.is(Items.BEEF) && nested.getCount()==1,"foreign nested stack preserved during cleanup");
+            require(owned(nested,nestedId) && nested.is(Items.BEEF) && nested.getCount()==1,"foreign nested stack preserved during cleanup");
             for(int i=1;i<inner.getSlots();i++)require(inner.getStackInSlot(i).isEmpty(),"foreign bag payload preserved during cleanup");
             var removed=inner.extractItem(0,1,false);
-            require(removed.is(Items.BEEF)&&removed.getCount()==1&&inner.getStackInSlot(0).isEmpty(),"native nested cleanup rejected");
-            if(equipped==equippedOwned)slot.setStackInSlot(0,ItemStack.EMPTY);
+            require(owned(removed,nestedId)&&removed.is(Items.BEEF)&&removed.getCount()==1&&inner.getStackInSlot(0).isEmpty(),"native nested cleanup rejected");
+            if(!equipped.isEmpty()) {
+                require(slot.getStackInSlot(0)==equipped && owned(equipped,bagId),"equipped stack changed during cleanup");
+                slot.setStackInSlot(0,ItemStack.EMPTY);
+                require(slot.getStackInSlot(0).isEmpty(),"native bag cleanup rejected");
+            }
         }
     }
 }
