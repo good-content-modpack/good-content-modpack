@@ -142,6 +142,21 @@ def city_programs(repo, text):
             raise ValueError(f'missing executed Underwater City contract: {task}')
 
 
+def prepare_village_walls_fixture(repo):
+    # These native cases require dry columns and an empty village search area.
+    # A random ocean skips wall placement; its failure lectern then becomes a POI.
+    settings = {'biome': 'minecraft:plains', 'lakes': False, 'features': False,
+                'structure_overrides': [], 'layers': [
+                    {'block': 'minecraft:bedrock', 'height': 1},
+                    {'block': 'minecraft:dirt', 'height': 2},
+                    {'block': 'minecraft:grass_block', 'height': 1}]}
+    directory = repo / 'run-gametest'
+    directory.mkdir(exist_ok=True)
+    with (directory / 'server.properties').open('x') as stream:
+        stream.write('level-type=minecraft:flat\ngenerate-structures=false\nlevel-seed=0\n')
+        stream.write('generator-settings=' + json.dumps(settings, separators=(',', ':')) + '\n')
+
+
 def prepare_fission_fixture(repo):
     # This isolated userdev classpath has Create and PowerGrid but not the pack's
     # Registrate transaction mixin. Serialize only Forge's construction phase to
@@ -357,6 +372,8 @@ class Checks:
             env.update(ART_ENV)
         if mid == 'underwater_city':
             env['ABYSSAL_WORK_ROOT'] = str(self.work / 'city-unit')
+        if mid == 'village_walls' and not unit:
+            prepare_village_walls_fixture(repo)
         if mid == 'fission_reactors' and not unit:
             prepare_fission_fixture(repo)
         if mid in ('powered_chunk_loaders', 'fission_reactors') and not unit:

@@ -9,7 +9,7 @@ import pt_baseline
 import pt_retry
 import pt_storage
 from pt_control import Control, StopRun, active, brief, capacity, failure_excerpt, signal_run, status
-from pt_checks import failure_first, prepare_fission_fixture
+from pt_checks import failure_first, prepare_fission_fixture, prepare_village_walls_fixture
 from pt_inputs import art_profile, key
 from pt_plan import PACK
 from pt_records import Records
@@ -158,6 +158,23 @@ class Workflow(unittest.TestCase):
             space.return_value.free = 10 * 2**30
             with self.assertRaises(StopRun):
                 capacity(self.root, 18)
+
+    def test_village_wall_arena_is_dry_structure_free_and_fresh_only(self):
+        prepare_village_walls_fixture(self.root)
+        path = self.root / 'run-gametest/server.properties'
+        properties = dict(line.split('=', 1) for line in path.read_text().splitlines())
+        settings = json.loads(properties.pop('generator-settings'))
+        self.assertEqual(properties, {'level-type': 'minecraft:flat', 'generate-structures': 'false', 'level-seed': '0'})
+        self.assertEqual(settings, {'biome': 'minecraft:plains', 'features': False, 'lakes': False,
+                                    'structure_overrides': [], 'layers': [
+                                        {'block': 'minecraft:bedrock', 'height': 1},
+                                        {'block': 'minecraft:dirt', 'height': 2},
+                                        {'block': 'minecraft:grass_block', 'height': 1}]})
+        self.assertFalse((self.root / 'server.properties').exists())
+        path.write_text('existing')
+        with self.assertRaises(FileExistsError):
+            prepare_village_walls_fixture(self.root)
+        self.assertEqual(path.read_text(), 'existing')
 
     def test_fission_fixture_serializes_only_fresh_game_test_startup(self):
         prepare_fission_fixture(self.root)
