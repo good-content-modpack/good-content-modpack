@@ -70,6 +70,10 @@ Use `./release.main.kts status --brief` for a compact view (also accepts `--atte
 `--diagnostics`); omit `--brief` for JSON. Failed checks show a bounded local log excerpt when
 available and a suggested retry command. Excerpts are diagnostic clues, not pass/fail evidence.
 Retry only after committing a relevant fix and check for newer attempts first.
+During a diagnostic dependency rebuild, `status --diagnostics --brief` reports elapsed time,
+mod logs started and the latest log path and age. These are activity indicators, not passes;
+the suite count starts only after preparation. No candidate is packaged by this diagnostic step.
+
 After a crash, `status --brief` names checks with a signed start but no result separately from
 checks that never started. For the latest incomplete attempt on a sealed serial, with the same
 shadow policy, publication off, no pending package and neither lane active, it also shows the

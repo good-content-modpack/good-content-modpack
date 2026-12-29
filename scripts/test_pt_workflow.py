@@ -225,6 +225,32 @@ class Workflow(unittest.TestCase):
                     owner.boundary('finalizing')
             self.assertIsNone(active(self.records.root))
 
+    def test_provider_progress_uses_only_current_signed_workspace_and_never_grants_passes(self):
+        lane = self.records.root / 'diagnostics'
+        lane.mkdir(exist_ok=True)
+        with Control(lane, 'retry').own() as control:
+            control.boundary('preparing', serial=14)
+            self.assertNotIn('provider_workspace', status(self.records, diagnostics=True))
+            work = self.root / 'provider'
+            logs = work / PACK / 'generated/test-evidence/run/release'
+            logs.mkdir(parents=True)
+            (logs / 'mod-one.log').write_text('started')
+            (logs / 'mod-two.log').write_text('started')
+            (logs / 'other.log').write_text('not a mod')
+            ref = f"workspaces/{control.state['id']}/provider.json"
+            row = dict(control.state, role='provider', work=str(work))
+            self.records.put(ref, row)
+            report = status(self.records, diagnostics=True)
+            self.assertEqual(report['mod_logs_started'], 2)
+            self.assertNotIn('counts', report)
+            self.assertIn('suites not started', brief(report))
+            self.assertIn(str(logs), brief(report))
+            self.records.put('diagnostics/1/plan.json', self.plan)
+            self.assertNotIn('provider_workspace', status(self.records, 1, diagnostics=True))
+            self.records.put(ref, dict(row, birth='wrong'))
+            with self.assertRaisesRegex(ValueError, 'provider owner mismatch'):
+                status(self.records, diagnostics=True)
+
     def test_diagnostic_owner_cannot_overwrite_or_stop_rc(self):
         root = self.records.root
         lane = root / 'diagnostics'

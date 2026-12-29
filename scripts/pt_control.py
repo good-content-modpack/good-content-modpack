@@ -201,8 +201,13 @@ def brief(report):
     if live.get('request') and not report.get('outcome'):
         lines.append(f"Requested: {live['request']}")
     if 'attempt' not in report:
-        if 'build' in report:
+        if 'provider_workspace' in report:
+            lines.append(f"Diagnostic dependency build | {report['mod_logs_started']} mod logs started | "
+                         f"{report['run_elapsed_s']//60} min since launch | suites not started")
+        elif 'build' in report:
             lines.append(f"Build {report['build']} | mod logs started: {report['mod_logs_started']}")
+        elif live:
+            lines.append(f"{report['run_elapsed_s']//60} min since launch | checks not started")
         if 'last_log' in report:
             lines.append(f"Latest log ({report['log_idle_s']}s idle): {report['last_log']}")
         return '\n'.join(lines)
@@ -232,7 +237,7 @@ def brief(report):
         if 'harness_changed' in report and report['prior_passes']:
             lines.append(f"Resume preview at pack HEAD: {len(report['harness_changed'])}/{len(report['prior_passes'])} "
                          'prior passes have changed harness inputs. Other inputs and proofs not checked.')
-        lines.append('After checking sources and fixing failures, choose one:')
+        lines.append('Only for unchanged shipping inputs (check plan --explain first):')
         lines.append('  Fresh tests on the packaged pair: ' + commands['fresh'])
         lines.append('  Same-serial resume (may inherit verified passes; not fresh): ' + commands['resume'])
     return '\n'.join(lines)
@@ -253,15 +258,32 @@ def status(records, attempt=None, *, diagnostics=False):
         result['diagnostic'] = diagnostic_run
     if live:
         result.update(resources(live['pid']), run_elapsed_s=int(time.time() - live['started']))
-        if live['phase'] == 'packaging' and (root / 'pending.json').exists():
+        work = None
+        if not attempt and live['phase'] == 'packaging' and (root / 'pending.json').exists():
             request = records.get('pending.json')
             work = Path(request['work'])
-            logs = list((work / 'good-content-modpack/generated/test-evidence').glob('*/release/*.log'))
-            result.update(build=request['build'], package_workspace=str(work),
-                          mod_logs_started=sum(p.name.startswith('mod-') for p in logs))
+            result.update(build=request['build'], package_workspace=str(work))
+        elif not attempt and diagnostics and live['phase'] == 'preparing':
+            reference = Path('workspaces') / live['id'] / 'provider.json'
+            if (root / reference).is_file():
+                provider = records.get(reference)
+                if (provider['role'] != 'provider' or
+                        any(provider[k] != live[k] for k in ('id', 'pid', 'birth', 'action'))):
+                    raise ValueError('diagnostic provider owner mismatch')
+                work = Path(provider['work'])
+                result['provider_workspace'] = str(work)
+        if work:
+            # Only stat the active build's logs. Started logs are not passing results.
+            logs = {}
+            for log in (work / 'good-content-modpack/generated/test-evidence').glob('*/release/*.log'):
+                try:
+                    logs[log] = log.stat().st_mtime
+                except FileNotFoundError:
+                    continue
+            result['mod_logs_started'] = sum(p.name.startswith('mod-') for p in logs)
             if logs:
-                latest = max(logs, key=lambda p: p.stat().st_mtime)
-                result.update(last_log=str(latest), log_idle_s=int(time.time()-latest.stat().st_mtime))
+                latest = max(logs, key=logs.get)
+                result.update(last_log=str(latest), log_idle_s=max(0, int(time.time()-logs[latest])))
     if not attempt:
         return result
     base = area / str(int(attempt))
