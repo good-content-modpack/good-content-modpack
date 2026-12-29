@@ -118,11 +118,26 @@ done
 exec 9>"$STATE_DIR/supervisor.lock"
 flock -n 9 || die "another prestige supervisor owns $STATE_DIR/supervisor.lock"
 
+missing_writer_contract() {
+  die "successor writer status unknown: missing active process contract; preserving the world and launch evidence"
+}
+
+require_contract_file() {
+  local path="$1"
+  if [[ -f "$path" && ! -L "$path" ]]; then return 0; fi
+  if [[ "$path" == "$ACTIVE_PROCESS_FILE" && ! -e "$path" && ! -L "$path" ]]; then missing_writer_contract; fi
+  die "contract is not a regular file: $path"
+}
+
 declare -a CONTRACT_LINES=()
 load_contract() {
   local path="$1" magic="$2" count="$3"
-  [[ -f "$path" && ! -L "$path" ]] || die "contract is not a regular file: $path"
-  mapfile -t CONTRACT_LINES < "$path"
+  require_contract_file "$path"
+  # Liveness checks run in shell conditionals, where errexit cannot protect
+  # us from a failed redirection leaving the previous writer's lines intact.
+  CONTRACT_LINES=()
+  mapfile -t CONTRACT_LINES < "$path" || { require_contract_file "$path"; die "cannot read contract: $path"; }
+  if [[ "$path" == "$ACTIVE_PROCESS_FILE" ]]; then require_contract_file "$path"; fi
   [[ "${#CONTRACT_LINES[@]}" -eq "$count" ]] || die "contract has the wrong line count: $path"
   [[ "${CONTRACT_LINES[0]}" == "$magic" ]] || die "contract has an unsupported version: $path"
 }
@@ -525,7 +540,7 @@ process_contract_is_live() {
     [[ -z "${WRITER_PID:-}" && ! -e "$LAUNCH_INTENT_FILE" && ! -L "$LAUNCH_INTENT_FILE" \
        && ! -e "$LAUNCH_INTENT_FILE.partial" && ! -L "$LAUNCH_INTENT_FILE.partial" \
        && ! -e "$path.partial" && ! -L "$path.partial" ]] \
-      || die "successor writer status unknown: missing active process contract; preserving the world and launch evidence"
+      || missing_writer_contract
     return 1
   fi
   load_process_contract "$path"

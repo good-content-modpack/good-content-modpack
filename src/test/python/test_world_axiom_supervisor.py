@@ -490,6 +490,30 @@ os.execv(os.environ['FIXTURE_REAL_MV'], ['mv', *sys.argv[1:]])
                 self.assertFalse((fixture.control / 'successor-launch-intent-v1.tsv').exists())
                 self.assertEqual(b'MOCK OLD LEVEL DATA', (fixture.tx / 'archive-input/world/level.dat').read_bytes())
 
+    def test_writer_contract_lost_after_open_never_authorizes_recovery(self):
+        fixture = SupervisorFixture()
+        self.addCleanup(shutil.rmtree, fixture.root)
+        contract = fixture.control / 'active-successor-process-v2.tsv'
+        intent = fixture.control / 'successor-launch-intent-v1.tsv'
+        intent.write_bytes(b'retain launch evidence')
+        fixture.tsv(contract, 'BC_PRESTIGE_ACTIVE_SUCCESSOR_V2', pid=999999999, start_ticks=1,
+                    lineage='lineage-test', transaction='tx-test', attempt=1)
+        # Delete only the disposable fixture's path after Bash has opened it.
+        # mapfile can still read the complete, now stale, process identity.
+        hook = fixture.root / 'unlink-open-contract.bash'
+        hook.write_text('''mapfile() {
+  if [[ "${path:-}" == "$FIXTURE_CONTRACT" ]]; then rm -- "$FIXTURE_CONTRACT" || exit 93; fi
+  builtin mapfile "$@"
+}
+''')
+        result = fixture.run(BASH_ENV=str(hook), FIXTURE_CONTRACT=str(contract))
+        self.assertFalse(contract.exists())
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn('successor writer status unknown: missing active process contract', result.stderr)
+        self.assertEqual(b'retain launch evidence', intent.read_bytes())
+        self.assertEqual(b'MOCK OLD LEVEL DATA', (fixture.root / 'world/level.dat').read_bytes())
+        self.assertFalse((fixture.root / 'boots.jsonl').exists())
+
     def test_lost_successor_contract_keeps_candidate_and_blocks_resume(self):
         for fault in ('health-missing', 'shutdown-missing', 'shutdown-wrong-type'):
             with self.subTest(fault=fault):
