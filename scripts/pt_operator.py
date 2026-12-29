@@ -62,8 +62,8 @@ def result_at(records, base, name):
     records.get(location / 'start.json')
     if not (records.root / location / 'result.json').exists():
         lane = records.root / 'diagnostics' if base.parts[0] == 'diagnostics' else records.root
-    live = active(lane)
-    return {'status': 'running' if live and live.get('attempt') == base.name else 'interrupted'}
+        live = active(lane)
+        return {'status': 'running' if live and live.get('attempt') == base.name else 'interrupted'}
     return records.get(location / 'result.json')
 
 
