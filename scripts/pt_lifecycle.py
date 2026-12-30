@@ -114,6 +114,26 @@ def review(records, reference, reason, *, unreproducible=False, apply=False):
     return row
 
 
+def storage_proof(records, path, digest):
+    """Only for rechecking existing storage decisions, never suite credit or a new review."""
+    path = Path(path)
+    if path.resolve() != path:
+        return False
+    if os.path.lexists(path):
+        return jar_hash(path) == digest
+    temp = Path.home() / '.tmp'
+    if not path.is_relative_to(temp) or not re.fullmatch('[0-9a-f]{64}', digest):
+        return False
+    work = temp / path.relative_to(temp).parts[0]
+    if not re.fullmatch(r'pt-sources-[\w-]+', work.name) or os.path.lexists(work):
+        return False
+    retired = optional(records, Path('workspace-disposals') / (work.name + '.json'))
+    if not retired or retired['work'] != str(work) or retired['proofs'].get(str(path)) != digest:
+        return False
+    blob = records.root / 'storage-proofs' / digest
+    return blob.resolve() == blob and blob.is_file() and jar_hash(blob) == digest
+
+
 def reviewed(records, base, plan):
     row = optional(records, Path('storage-decisions') / base / 'review.json')
     if not row:
@@ -132,7 +152,7 @@ def reviewed(records, base, plan):
         result = records.get(other / name / 'result.json')
         if (key(records.get(other / 'plan.json')) != proof['plan'] or key(result) != proof['result']
                 or records.get(other / 'summary.json')['results'][name] != result
-                or any(Path(p).resolve() != Path(p) or jar_hash(Path(p)) != sha for p, sha in result['proofs'].items())):
+                or any(not storage_proof(records, p, sha) for p, sha in result['proofs'].items())):
             raise ValueError('changed repair evidence')
     return True
 

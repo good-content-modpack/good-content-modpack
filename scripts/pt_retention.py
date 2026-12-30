@@ -527,6 +527,11 @@ def _sweep(records, live, apply, *, report_unmanaged=False):
             report[location] = f'retained: {error}'
     for location, owner in owners.items():
         work = Path(location)
+        disposal = pt_lifecycle.optional(records, Path('workspace-disposals') / (work.name + '.json'))
+        if disposal:
+            if (disposal['work'] != location or disposal['owned'] != owner['owned'] or os.path.lexists(work)):
+                report[location] = 'retained: disposed workspace identity conflict'
+            continue
         marker = Path('retired') / (work.name + '.json')
         rollover = Path('iteration-cleanup') / marker.name
         retired = (records.root / marker).exists()

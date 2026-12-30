@@ -57,6 +57,25 @@ class StorageLifecycle(unittest.TestCase):
         with self.assertRaises(ValueError):
             lifecycle.reviewed(self.records, base, plan)
 
+    def test_disposed_proof_only_verifies_prior_storage_decisions(self):
+        work = self.root / '.tmp/pt-sources-reviewed'
+        path = work / 'test.xml'
+        store = self.records.root / 'storage-proofs'
+        store.mkdir()
+        blob = store / jar_hash(self.records.root / 'attempts/1/repo-example/execution.log')
+        blob.write_text('evidence')
+        with patch('pathlib.Path.home', return_value=self.root):
+            self.assertFalse(lifecycle.storage_proof(self.records, path, blob.name))
+            self.records.put('workspace-disposals/pt-sources-reviewed.json',
+                             dict(work=str(work), proofs={str(path): blob.name}))
+            self.assertTrue(lifecycle.storage_proof(self.records, path, blob.name))
+            self.assertFalse(lifecycle.storage_proof(self.records, work / 'other.xml', blob.name))
+            work.mkdir(parents=True)
+            self.assertFalse(lifecycle.storage_proof(self.records, path, blob.name))
+            work.rmdir()
+            blob.write_text('tampered')
+            self.assertFalse(lifecycle.storage_proof(self.records, path, blob.name))
+
     def test_no_search_past_failed_partial_filtered_interrupted_or_unchanged_execution(self):
         self.attempt('diagnostics/2')
         for n, options in enumerate([dict(status='failed'), dict(finalized=False), dict(tests='one'),

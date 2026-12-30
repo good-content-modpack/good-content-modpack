@@ -299,6 +299,13 @@ A remaining directory is not necessarily a checkout. Signed retirement receipts,
 player saves and retained distributions remain. Never manually prune a referenced checkout or
 share writable live fixtures via hardlinks.
 
+The explicit operator-directed purge of historical temporary snapshots is separate from
+routine retention. `workspace-disposals/` binds removed roots and original proof paths to
+hashes. `storage-proofs/` contains only deduplicated evidence, not runnable workspaces. Only
+an existing storage decision may recheck an archived proof, with its signed path and digest
+and the original workspace absent. The archive is not a source of new reviews, qualification
+credit, repair confirmations or resume passes. Recreated paths are not disposal authority.
+
 Smoke captures connected client and server registries, tags and loaded mods. The server also records
 resolved recipes as Base64 vanilla recipe packet entries using the live serializers (not inferred
 static output graphs), effective loot, dimensions and world-generation codec data. The separate

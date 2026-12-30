@@ -607,6 +607,15 @@ class Retirement(unittest.TestCase):
         self.assertTrue(self.proof.exists())
         self.assertFalse(self.sweep())
 
+    def test_disposed_root_is_not_reclaimed_if_recreated(self):
+        self.seal()
+        self.records.put('workspace-disposals/pt-sources-control.json',
+                         dict(work=str(self.work), owned=identity(self.work), proofs={}))
+        self.assertIn('conflict', self.sweep()[str(self.work)])
+        self.assertTrue((self.clone / '.git').is_dir())
+        self.work.rename(self.home / 'elsewhere')
+        self.assertFalse(self.sweep())
+
     def test_unmanaged_is_visible_to_operator_but_never_adopted(self):
         with patch('pathlib.Path.home', return_value=self.home):
             report = pt_retention.sweep(self.records, self.live, apply=True, report_unmanaged=True)
