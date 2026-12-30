@@ -279,6 +279,30 @@ class ProfileChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'executed JUnit'):
             results(self.root, log, True, [])
 
+    def test_rail_witness_requires_own_execution_before_native_and_distinct_proofs(self):
+        expected = ['nativeWitnessTest', 'runGameTestServer']
+        unit = self.root/'TEST-unit.xml'
+        unit.write_text('<testsuite/>')
+        proofs = {unit: jar_hash(unit)}
+        log = self.root/'rail.log'
+        def run(order):
+            log.write_text('> Task :test SKIPPED\n' + ''.join(f'> Task :{task}\n' for task in order) +
+                           'All 43 required tests passed\nBUILD SUCCESSFUL\n')
+            return results(self.root, log, {'minimum': 43}, expected, unit_proofs=proofs)
+        with self.assertRaisesRegex(ValueError, 'incomplete Rail'):
+            run(expected)
+        xml = self.root/'build/test-results/nativeWitnessTest/TEST-rail.xml'
+        xml.parent.mkdir(parents=True)
+        cases = ''.join(f'<testcase classname="Witness" name="test{i}"/>' for i in range(59))
+        xml.write_text(f'<testsuite>{cases}</testsuite>')
+        self.assertEqual(run(expected), [unit, xml])
+        with self.assertRaisesRegex(ValueError, 'before the native'):
+            run(reversed(expected))
+        for bad in (cases.replace('test58', 'test57'), cases.replace('/>', '><skipped/></testcase>', 1)):
+            xml.write_text(f'<testsuite>{bad}</testsuite>')
+            with self.assertRaisesRegex(ValueError, 'incomplete Rail'):
+                run(expected)
+
     def test_celestial_compile_fixture_never_enters_runtime_stage(self):
         name = 'better-celestial-events-0.1.0.jar'
         stage = self.root / 'providers'

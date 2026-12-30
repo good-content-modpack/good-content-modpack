@@ -201,6 +201,17 @@ def results(repo, log, native, expected, *, compile_only=False, unit_proofs=None
         raise ValueError('invalid JUnit evidence') from error
     if any(case.find('failure') is not None or case.find('error') is not None for case in cases):
         raise ValueError('JUnit failure in retained test evidence')
+    witnesses = []
+    if 'nativeWitnessTest' in expected:
+        # The root :test reports can be from the earlier unit lane. They cannot
+        # establish that the separate witness JVM started or ran its controls.
+        if text.index('> Task :nativeWitnessTest\n') > text.index('> Task :runGameTestServer\n'):
+            raise ValueError('Rail Beetle witness JVM must run before the native server')
+        witnesses = [p for p in xml if p.parent.name == 'nativeWitnessTest']
+        witness_cases = [case for path in witnesses for case in ElementTree.parse(path).iter('testcase')]
+        executed = {(c.get('classname'), c.get('name')) for c in witness_cases if c.find('skipped') is None}
+        if len(executed) < 59 or len(executed) != len(witness_cases):
+            raise ValueError('incomplete Rail Beetle witness tests')
     if repo.name == 'underwater-city-dimension' and 'verifyGeneration' in expected:
         city_programs(repo, text)
     elif compile_only:
@@ -213,7 +224,7 @@ def results(repo, log, native, expected, *, compile_only=False, unit_proofs=None
             raise ValueError('native aggregate did not preserve the split unit task boundary')
         if any(not p.is_file() or jar_hash(p) != sha for p, sha in unit_proofs.items()):
             raise ArtifactDrift('unit evidence changed during native verification')
-        return list(unit_proofs)
+        return [*unit_proofs, *witnesses]
     elif (repo / 'src/test').is_dir() and (not re.search(r'^> Task :test\s*$', text, re.M)
             or not any(case.find('skipped') is None for case in cases)):
         raise ValueError('test sources present without executed JUnit evidence')
@@ -403,6 +414,10 @@ class Checks:
         if native:
             # verifyFull is not guaranteed to run native tests (e.g. Ore Deposits).
             expected.append(native['task'])
+            if mid == 'rail_beetle':
+                # Start the independent witness JVM before the large world save,
+                # not immediately after shutdown with all its writeback pending.
+                expected.insert(0, 'nativeWitnessTest')
             args.extend(['-I', str(self.pack / 'scripts/pt-verification.gradle')])
         elif not unit and mid not in ('auto_fading_survival_hud', 'underwater_city') and any(
                 word in definition for word in ('runGameTestServer', 'headlessGameTest')):

@@ -115,6 +115,19 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(list(rows), names)
         self.assertEqual([k for k, v in rows.items() if v['status'] != 'passed'], ['repo-a'])
 
+    def test_rail_witness_suite_drains_peers_and_blocks_next_launch(self):
+        coordinator = threading.get_ident()
+        events = []
+        def execute(name):
+            events.append((name, threading.get_ident() == coordinator))
+        def before(name):
+            if name == 'repo-rail_beetle':
+                self.assertEqual(events, [('repo-a', False)])
+            if name == 'repo-b':
+                self.assertEqual(events[-1], ('repo-rail_beetle', True))
+        workers.schedule(['repo-a', 'repo-rail_beetle', 'repo-b'], 3, execute, before)
+        self.assertEqual(events[-1], ('repo-b', False))
+
     def test_stop_drains_in_flight_and_no_later_admission(self):
         stopped = threading.Event()
         finished = []

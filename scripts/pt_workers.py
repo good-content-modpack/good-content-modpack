@@ -175,7 +175,9 @@ def schedule(names, width, execute, before):
     running = {}
     with ThreadPoolExecutor(max_workers=width) as pool:
         for name in names:
-            mod = name.startswith(('unit-', 'compile-', 'repo-'))
+            # Rail's extra witness JVM timed out connecting under concurrent
+            # GameTest writeback. Drain peers for that suite, not ordinary units.
+            mod = name.startswith(('unit-', 'compile-', 'repo-')) and name != 'repo-rail_beetle'
             repo = name.split('-', 1)[1] if mod else None
             while running and (not mod or len(running) >= width or repo in running.values()):
                 done, _ = wait(running, return_when=FIRST_COMPLETED)
