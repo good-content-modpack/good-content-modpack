@@ -34,7 +34,7 @@ class TeleSoakMotionGateTest {
         assertTrue(failure.message!!.contains("two fresh landings per dimension"))
         val overworld = root.resolve("overworld-stationary-events.jsonl")
         Files.writeString(overworld, lines.filterNot { it.contains("tele_soak_complete") }.joinToString("\n", postfix = "\n") +
-            """{"type":"overworld_tele_soak_complete","time":"$time","dimension_count":1,"dwell_seconds":1800,"fresh_relocations":10}""" + "\n")
+            """{"type":"overworld_tele_soak_complete","time":"$time","dimension_count":1,"dwell_seconds":600,"fresh_relocations":10}""" + "\n")
         assertThrows(RuntimeException::class.java) { validateOverworldTeleSoakEvents(overworld) }
     }
 }

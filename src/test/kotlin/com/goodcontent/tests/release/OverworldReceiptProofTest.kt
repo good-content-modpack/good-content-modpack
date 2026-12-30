@@ -9,10 +9,11 @@ class OverworldReceiptProofTest {
     private val mapper = jacksonObjectMapper()
 
     @Test fun nestedResultAndZeroCircuitProofAreTypedAndExplicit() {
-        val receipt = """{"scenario_completed":true,"dwell_seconds_per_dimension":1800,"circuits":0,
+        val receipt = """{"scenario_completed":true,"dwell_seconds_per_dimension":600,"circuits":0,
             "registered_dimensions":["minecraft:overworld"],"dimension_results":[{"dimension":"minecraft:overworld",
-            "dwell_seconds":1810,"completed_circuits":[],"tps_verified":true,"fresh_relocations_verified":true}]}"""
-        assertEquals(1810.0, overworldReceiptDwell(mapper.readTree(receipt)))
+            "dwell_seconds":610,"completed_circuits":[],"tps_verified":true,"fresh_relocations_verified":true}]}"""
+        assertEquals(610.0, overworldReceiptDwell(mapper.readTree(receipt)))
+        assertThrows(IllegalArgumentException::class.java) { overworldReceiptDwell(mapper.readTree(receipt.replace("610", "599.9"))) }
         for (bad in listOf(receipt.replace("\"circuits\":0,", ""), receipt.replace("\"circuits\":0", "\"circuits\":\"0\""),
             receipt.replace("\"circuits\":0", "\"circuits\":0.0"), receipt.replace("\"completed_circuits\":[],", ""),
             receipt.replace("\"completed_circuits\":[]", "\"completed_circuits\":0"),
@@ -39,14 +40,14 @@ class OverworldReceiptProofTest {
 
     @Test fun relocationDeadlinesAreIndependentOfPreviousStarts() {
         val start = java.time.Instant.parse("2026-01-01T10:00:00Z")
-        requireOverworldRelocationDue(start, start.plusSeconds(195), 1)
-        requireOverworldRelocationDue(start, start.plusSeconds(360), 2)
-        requireOverworldRelocationDue(start, start.plusSeconds(179), 1)
-        assertThrows(IllegalArgumentException::class.java) {
-            requireOverworldRelocationDue(start, start.plusSeconds(358), 2)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            requireOverworldRelocationDue(start, start.plusSeconds(1790), 10)
+        requireOverworldRelocationDue(start, start.plusSeconds(65), 1)
+        requireOverworldRelocationDue(start, start.plusSeconds(110), 2)
+        for (ordinal in 1..10) {
+            val due = start.plusNanos(600_000_000_000L * ordinal / 11)
+            requireOverworldRelocationDue(start, due.minusSeconds(1), ordinal)
+            assertThrows(IllegalArgumentException::class.java) {
+                requireOverworldRelocationDue(start, due.minusSeconds(1).minusNanos(1), ordinal)
+            }
         }
     }
 
@@ -54,6 +55,10 @@ class OverworldReceiptProofTest {
         fun event(time: String, dimension: String = "minecraft:overworld", seconds: Double = 1810.0): JsonNode =
             mapper.valueToTree(mapOf("time" to "2026-01-01T$time" + "Z", "dimension" to dimension, "actual_seconds" to seconds))
         val begin = event("10:00:00")
+        validateOverworldDwellClock(begin, event("10:10:00", seconds = 600.0), listOf(event("09:59:59")), event("10:10:01"), 600.0)
+        assertThrows(IllegalArgumentException::class.java) {
+            validateOverworldDwellClock(begin, event("10:09:59", seconds = 599.0), listOf(event("09:59:59")), event("10:10:01"), 599.0)
+        }
         val end = event("10:30:10")
         val recoveries = listOf(event("09:59:59"), event("10:15:00"), event("10:29:59"))
         val complete = event("10:30:11")

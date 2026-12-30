@@ -33,8 +33,8 @@ class TeleSoakLifecycleTest {
         val events = mutableListOf<Pair<String, Map<String, Any>>>()
         override fun startServer() { serverStarts++ }
         override fun awaitServerReady() { clock.now += Duration.ofMinutes(3).toNanos() }
-        override fun connectClient() { clientJoins++ }
-        override fun awaitClientJoined() { clock.now += Duration.ofMinutes(2).toNanos() }
+        override fun startClients(heatPhase: String?) { assertNull(heatPhase); assertEquals(1, serverStarts) }
+        override fun awaitClientJoined() { clientJoins++; clock.now += Duration.ofMinutes(2).toNanos() }
         override fun heartbeat() { ensureConnected(); heartbeats++ }
         override fun ensureConnected() { check(connection) { "disconnected" } }
         override fun disconnectClient() { ensureConnected(); connection = false }
@@ -84,7 +84,7 @@ class TeleSoakLifecycleTest {
         override fun teleSoakEvent(name: String, fields: Map<String, Any>) { events += name to fields }
     }
 
-    @Test fun thirtyMinuteSweepCoversEachDimensionInOneClientLifecycle() {
+    @Test fun tenMinuteSweepCoversEachDimensionInOneClientLifecycle() {
         val clock = Clock(); val driver = Driver(clock)
         runLifecycle(SessionRequest(SessionTier.TELE_SOAK), driver, clock)
         assertEquals(1, driver.serverStarts)
@@ -92,12 +92,12 @@ class TeleSoakLifecycleTest {
         assertEquals(1, driver.saves)
         assertEquals(6, driver.teleports, "one arrival and one remote relocation per dimension")
         assertEquals(driver.dimensions.toSet(), driver.prepared)
-        assertTrue(driver.heartbeats >= 80)
+        assertTrue(driver.heartbeats >= 600 / 12, "retain heartbeat cadence across the entire sweep")
         assertFalse(driver.connection)
         val dwells = driver.events.filter { it.first == "dwell_completed" }
         assertEquals(driver.dimensions.toSet(), dwells.map { it.second.getValue("dimension") }.toSet())
         assertTrue(dwells.all { (it.second.getValue("actual_seconds") as Double) >= 30.0 })
-        assertEquals(1800.0, driver.events.single { it.first == "tele_soak_complete" }.second["sweep_seconds"])
+        assertEquals(600.0, driver.events.single { it.first == "tele_soak_complete" }.second["sweep_seconds"])
         assertEquals(3, driver.events.count { it.first == "tps_stable" })
         assertEquals(3, driver.events.count { it.first == "relocation_tps_stable" })
         assertFalse(driver.events.any { it.first.startsWith("circuit_") })
@@ -121,8 +121,8 @@ class TeleSoakLifecycleTest {
         assertFalse(driver.events.any { it.first == "tele_soak_complete" })
     }
 
-    @Test fun sweepPacesSixteenDimensionsButNeverSkipsRecoveryWhenBehind() {
-        for (count in listOf(16, 32)) {
+    @Test fun sweepPacesSmallRostersButNeverSkipsRecoveryWhenBehind() {
+        for (count in listOf(8, 16, 32)) {
             val clock = Clock()
             val roster = mutableListOf("minecraft:overworld")
             (1 until count).forEach { roster += "test:world_$it" }
@@ -132,7 +132,7 @@ class TeleSoakLifecycleTest {
             assertEquals(roster.sortedDescending(), driver.events.filter { it.first == "relocation_tps_stable" }
                 .map { it.second.getValue("dimension") })
             val elapsed = driver.events.single { it.first == "tele_soak_complete" }.second["sweep_seconds"] as Double
-            if (count == 16) assertEquals(1800.0, elapsed) else assertTrue(elapsed >= 32 * 60.0)
+            assertEquals(maxOf(600.0, count * 60.0), elapsed)
         }
     }
 
@@ -166,7 +166,7 @@ class TeleSoakLifecycleTest {
         assertEquals(3, driver.events.count { it.first == "dwell_completed" })
     }
 
-    @Test fun overworldHalfHourIsIndependentOfFullDimensionSweep() {
+    @Test fun overworldTenMinutesAreIndependentOfFullDimensionSweep() {
         val clock = Clock(); val driver = Driver(clock)
         runLifecycle(SessionRequest(SessionTier.OVERWORLD_TELE_SOAK), driver, clock)
         assertEquals(1, driver.serverStarts)
@@ -176,8 +176,8 @@ class TeleSoakLifecycleTest {
         assertEquals(setOf("minecraft:overworld"), driver.prepared)
         assertEquals(11, driver.teleports)
         assertEquals(0, driver.events.count { it.first == "circuit_completed" })
-        assertEquals(1800L, driver.events.single { it.first == "dwell_started" }.second["required_seconds"])
-        assertTrue((driver.events.single { it.first == "dwell_completed" }.second["actual_seconds"] as Double) >= 1800.0)
+        assertEquals(600L, driver.events.single { it.first == "dwell_started" }.second["required_seconds"])
+        assertEquals(600.0, driver.events.single { it.first == "dwell_completed" }.second["actual_seconds"])
         assertEquals(10, driver.events.count { it.first == "relocation_tps_stable" })
         assertEquals(1, driver.events.count { it.first == "overworld_tele_soak_complete" })
     }
@@ -278,7 +278,7 @@ class TeleSoakLifecycleTest {
         val driver = Driver(clock, mutableListOf("minecraft:overworld")).apply { rosterProbeLatency = Duration.ofSeconds(1) }
         val drifted = object : TeleSoakDriver by driver {
             override fun heartbeatInDimension(dimension: String, deadline: ProbeDeadline?) {
-                if (clock.nanos() >= Duration.ofSeconds(1801).toNanos()) driver.current = "test:unsolicited_move"
+                if (clock.nanos() >= Duration.ofSeconds(601).toNanos()) driver.current = "test:unsolicited_move"
                 driver.heartbeatInDimension(dimension, deadline)
             }
         }
@@ -356,7 +356,7 @@ class TeleSoakLifecycleTest {
         val short = TeleSoakReceipt()
         val missing = TeleSoakReceipt()
         driver.events.forEach { (name, fields) ->
-            short.record(name, if (name == "tele_soak_complete") fields + ("sweep_seconds" to 1799.9) else fields)
+            short.record(name, if (name == "tele_soak_complete") fields + ("sweep_seconds" to 599.9) else fields)
             if (name != "relocation_tps_stable" || fields["dimension"] != "minecraft:overworld") missing.record(name, fields)
         }
         assertEquals(false, short.result(true)["scenario_completed"])
@@ -379,14 +379,14 @@ class TeleSoakLifecycleTest {
         runTeleSoak(observedHour, hourClock, overworldOnly = true)
         assertEquals(true, hourReceipt.result(true)["scenario_completed"])
         assertEquals(false, hourReceipt.result(false)["scenario_completed"])
-        assertEquals(1800, hourReceipt.result(true)["dwell_seconds_per_dimension"])
+        assertEquals(600, hourReceipt.result(true)["dwell_seconds_per_dimension"])
         assertEquals(0, hourReceipt.result(true)["circuits"])
         val incomplete = TeleSoakReceipt(overworldOnly = true)
         hourDriver.events.filterNot { (name, fields) ->
             name == "relocation_tps_stable" && fields["relocation"] == 10
         }.forEach { (name, fields) -> incomplete.record(name, fields) }
         assertEquals(false, incomplete.result(true)["scenario_completed"],
-            "nine of ten successful recoveries cannot promote a half-hour receipt")
+            "nine of ten successful recoveries cannot promote a ten-minute receipt")
     }
 
     @Test fun lostPlayerDuringSweepCannotPassOrReconnect() {

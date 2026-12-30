@@ -123,6 +123,17 @@ internal fun sessionClientOptions(text: String): String {
     }
 }
 
+// A cold client may reach the menu before the server is playable. Publish the loopback port
+// atomically, and replace any previous permission before starting a restored Heat client.
+internal fun setSessionJoinPort(client: Path, port: Int) {
+    require(port in 0..65535)
+    val config = client.resolve("kubejs/config").createDirectories()
+    val temp = Files.createTempFile(config, "gc_session_join", ".tmp")
+    temp.writeText("""{"port":$port}""")
+    Files.move(temp, config.resolve("gc_session_join.json"), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+}
+
 internal class PackSession(private val evidence: SessionEvidence, private val request: SessionRequest,
     private val replay: DiagnosticReplay? = null) : TeleSoakDriver, DimensionFontDriver, EmiPagesDriver, HeatDriver, AutoCloseable {
     private val pair = evidence.pair
@@ -172,6 +183,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         "LIBGL_ALWAYS_SOFTWARE" to "1", "MESA_GL_VERSION_OVERRIDE" to "4.6", "MESA_GLSL_VERSION_OVERRIDE" to "460",
         "ALSOFT_DRIVERS" to "null")
     private val startupTimeout = Duration.ofMinutes(20)
+    private lateinit var startupDeadline: ProbeDeadline
     private val responseTimeout = Duration.ofSeconds(60)
 
     fun prepare() {
@@ -219,6 +231,9 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             evidence.event("emi_probe_installed", mapOf("sha256" to Hashes.sha256(probe)))
         }
         configureClientProfile()
+        val joinScript = Files.copy(root.resolve("src/main/resources/session_join.js"),
+            clientRoot.resolve("kubejs/startup_scripts").createDirectories().resolve("gc_session_join.js"))
+        evidence.event("join_probe_installed", mapOf("sha256" to Hashes.sha256(joinScript)))
         heat?.install(serverRoot,clientRoot)
         Commands.run(listOf("xauth", "-f", authority.toString(), "add", displayAddress, "MIT-MAGIC-COOKIE-1", UUID.randomUUID().toString().replace("-", "")),
             fixture, evidence.directory.resolve("xauth.log"))
@@ -243,6 +258,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
 
     override fun startServer() {
         check(server == null) { "server may only start once" }
+        startupDeadline = bounded(startupTimeout)
         server = ManagedProcess("server", listOf("./run.sh", "nogui"), serverRoot, serverLog,
             mapOf("BC_JAVA" to java.toString()))
         tickObserver = TickStallMonitor(server!!.pid, serverRoot.resolve("gc-fixture-ticks.bin"),
@@ -255,7 +271,8 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         // The current pack has no supervisor and starts Forge directly from run.sh.
         val readiness = ServerStartupLog(supervisedWorldLaunch)
         val cursor = LogCursor(serverLog)
-        server!!.waitUntil(startupTimeout, "published world server readiness") {
+        server!!.waitUntil(startupDeadline.requireOpen("server startup"), "published world server readiness") {
+            checkStartingClients()
             if (!Files.isRegularFile(serverLog)) return@waitUntil false
             val update = cursor.poll()
             update.lines.forEach(readiness::accept)
@@ -263,10 +280,21 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         }
         evidence.event("server_ready")
         if (request.tier.isTeleSoak) captureDimensionRegistry()
+        checkStartingClients()
+        while (!connection.poll()) startupDeadline.requireOpen("pre-login log drain")
+        check(!connection.witness.online) { "client joined before login was released" }
+        setSessionJoinPort(clientRoot, port)
+        evidence.event("client_login_released", mapOf("username" to username))
     }
 
-    override fun connectClient() {
-        check(client == null) { "client may only connect once; reconnect is not a recovery strategy" }
+    private fun checkStartingClients() {
+        check(display!!.alive && client!!.alive) { "display or client exited during startup; see $clientLog" }
+        check(peer?.alive != false) { "HeatPeer exited during startup; see peer.log" }
+    }
+
+    override fun startClients(heatPhase: String?) {
+        check(client == null && peer == null) { "clients may only launch once per boot" }
+        check((heatPhase != null) == (heat != null)) { "incorrect client population" }
         // TCP + an explicit cookie avoids X11 sockets/lock files in /tmp.
         val resolution = "1280x720"
         display = ManagedProcess("display", listOf("Xvfb", ":$displayNumber", "-screen", "0", "${resolution}x24",
@@ -282,9 +310,21 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         }
         client = launchClient(clientRoot, username, clientLog, resolution)
         evidence.event("client_started", launchIdentity(client!!) + mapOf("username" to username))
+        if (heat != null) {
+            // PortableMC may populate the launcher cache. Wait only for JVM handoff, not for
+            // Forge loading, server publication, the primary's login or its first heartbeat.
+            val launch = LogCursor(clientLog)
+            client!!.waitUntil(startupDeadline.requireOpen("primary launcher"), "primary Forge launch") {
+                check(server!!.alive && display!!.alive) { "server or display exited during client launch" }
+                launch.anyLine { "ModLauncher running:" in it }
+            }
+            peer = launchClient(heat.peerRoot, "HeatPeer", heat.peerLog, resolution)
+            evidence.event("heat_peer_started", launchIdentity(peer!!) + mapOf("phase" to heatPhase))
+        }
     }
 
     private fun launchClient(clientRoot: Path, username: String, clientLog: Path, resolution: String): ManagedProcess {
+        setSessionJoinPort(clientRoot, 0)
         val manifest = jacksonObjectMapper().readTree(fixture.resolve("client-manifest.json").toFile())
         val mc = manifest.path("minecraft").path("version").asText()
         val loader = manifest.path("minecraft").path("modLoaders").single { it.path("primary").asBoolean() }.path("id").asText()
@@ -299,13 +339,13 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         return ManagedProcess(if (username == "HeatPeer") "heat-peer" else "client", launcher + listOf(
             "--main-dir", clientMain.toString(), "--work-dir", clientRoot.toString(), "--timeout", "120", "start", "--jvm", java.toString(),
             "--jvm-args=$jvm", "--resolution", resolution, "-u", username, "-i", offlineId,
-            "-s", "127.0.0.1", "-p", port.toString(), "forge:$mc-${loader.removePrefix("forge-")}"), clientRoot, clientLog,
+            "forge:$mc-${loader.removePrefix("forge-")}"), clientRoot, clientLog,
             displayEnvironment)
     }
 
     override fun awaitClientJoined() {
         server!!.waitUntil(startupTimeout, "real client join") {
-            check(client!!.alive) { "client exited before joining; see $clientLog" }
+            checkStartingClients()
             connection.poll() && connection.witness.online
         }
         joined = true
@@ -403,10 +443,11 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     override fun testHeat(phase: String) {
         val suite = requireNotNull(heat)
         val host = requireNotNull(server)
-        val second = launchClient(suite.peerRoot, "HeatPeer", suite.peerLog, "1280x720")
-        peer = second
-        evidence.event("heat_peer_started", launchIdentity(second) + mapOf("phase" to phase))
+        val second = requireNotNull(peer)
         val peerConnection = ServerConnectionCursor("HeatPeer")
+        checkStartingClients()
+        setSessionJoinPort(suite.peerRoot, port)
+        evidence.event("client_login_released", mapOf("username" to "HeatPeer", "phase" to phase))
         fun pollPeer(): Boolean {
             ensureConnected()
             check(second.alive) { "HeatPeer exited" }
@@ -537,7 +578,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private fun captureDimensionRegistry() {
         // The full LevelStem snapshot also exports every recipe on the server
         // thread. Do that before joining, never inside the client heartbeat window.
-        check(client == null && registeredTeleRoster.isEmpty())
+        check(!joined && !connection.witness.online && registeredTeleRoster.isEmpty())
         val output = serverRoot.resolve("generated/runtime-dumps")
         val completion = output.resolve("snapshot.json")
         val previous = if (Files.isRegularFile(completion))

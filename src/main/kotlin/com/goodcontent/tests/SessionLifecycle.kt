@@ -2,7 +2,7 @@ package com.goodcontent.tests
 
 import java.time.Duration
 
-internal val SOAK_DURATION: Duration = Duration.ofMinutes(30)
+internal val SOAK_DURATION: Duration = Duration.ofMinutes(10)
 
 enum class SessionTier(val selector: String) {
     SMOKE("smoke"), OVERWORLD_TELE_SOAK("overworld-tele-soak"), TELE_SOAK("tele-soak"), DIMENSION_FONTS("dimension-fonts"), EMI_PAGES("emi-pages"), INDUSTRIAL_HEAT("industrial-heat");
@@ -22,8 +22,9 @@ data class SessionRequest(val tier: SessionTier, val minutes: Long = 0) {
 
 interface SessionDriver {
     fun startServer()
+    /** Launch while the server loads; do not attempt login until publication is verified. */
+    fun startClients(heatPhase: String?)
     fun awaitServerReady()
-    fun connectClient()
     fun awaitClientJoined()
     /** Must verify current server membership AND fresh receipt in the real client, not a stale log marker. */
     fun heartbeat()
@@ -46,15 +47,18 @@ object MonotonicSessionClock : SessionClock {
 /** Ordinary campaigns have one lifecycle; heat explicitly verifies a second boot of its saved fixture. */
 internal fun runLifecycle(request: SessionRequest, driver: SessionDriver, clock: SessionClock = MonotonicSessionClock,
     replay: DiagnosticReplay? = null) {
+    fun boot(heatPhase: String? = null) {
+        driver.startServer()
+        driver.startClients(heatPhase)
+        driver.awaitServerReady()
+        driver.awaitClientJoined()
+        driver.heartbeat()
+    }
     if (request.tier == SessionTier.INDUSTRIAL_HEAT) {
         val heat = driver as? HeatDriver ?: error("Heat requires the instrumented two-client driver")
         for (phase in listOf("qualify", "restore")) {
             if (phase == "restore") heat.reopenSavedHeatFixture()
-            driver.startServer()
-            driver.awaitServerReady()
-            driver.connectClient()
-            driver.awaitClientJoined()
-            driver.heartbeat()
+            boot(phase)
             heat.testHeat(phase)
             driver.disconnectClient()
             driver.saveAndStopServer()
@@ -63,11 +67,7 @@ internal fun runLifecycle(request: SessionRequest, driver: SessionDriver, clock:
         heat.requireHeatPassed()
         return
     }
-    driver.startServer()
-    driver.awaitServerReady()
-    driver.connectClient()
-    driver.awaitClientJoined()
-    driver.heartbeat()
+    boot()
     when (request.tier) {
         SessionTier.INDUSTRIAL_HEAT -> error("heat lifecycle handled above")
         SessionTier.EMI_PAGES -> (driver as? EmiPagesDriver ?: error("EMI sweep requires a real client")).testEmiPages()

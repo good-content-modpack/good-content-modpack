@@ -98,7 +98,7 @@ class IndustrialHeatTest {
         private fun record(name:String) { calls += name; check(name != fail) }
         override fun startServer() = record("start")
         override fun awaitServerReady() = record("ready")
-        override fun connectClient() = record("connect")
+        override fun startClients(heatPhase: String?) = record("launch-$heatPhase")
         override fun awaitClientJoined() = record("joined")
         override fun heartbeat() = record("heartbeat")
         override fun ensureConnected() = record("connected")
@@ -114,7 +114,7 @@ class IndustrialHeatTest {
         val request = SessionRequest(SessionTier.INDUSTRIAL_HEAT)
         val good = Driver()
         runLifecycle(request,good)
-        fun boot(phase:String) = listOf("start","ready","connect","joined","heartbeat",phase,"disconnect","save","validate")
+        fun boot(phase:String) = listOf("start","launch-$phase","ready","joined","heartbeat",phase,"disconnect","save","validate")
         assertEquals(boot("qualify") + "reopen" + boot("restore") + "gate", good.calls)
         for (failure in listOf("save","validate","restore","gate")) {
             val bad = Driver(failure)

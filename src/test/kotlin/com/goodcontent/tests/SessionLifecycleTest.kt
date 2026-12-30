@@ -43,7 +43,7 @@ class SessionLifecycleTest {
         override fun testDimensionFonts() = action("dimension-fonts")
         override fun startServer() = action("start")
         override fun awaitServerReady() { action("ready"); clock.now += Duration.ofMinutes(3).toNanos() }
-        override fun connectClient() = action("connect")
+        override fun startClients(heatPhase: String?) { assertNull(heatPhase); action("launch") }
         override fun awaitClientJoined() { action("joined"); clock.now += Duration.ofMinutes(2).toNanos() }
         override fun heartbeat() { action("heartbeat"); if (verifiedAt < 0) verifiedAt = clock.now }
         override fun ensureConnected() { action("connected") }
@@ -55,7 +55,7 @@ class SessionLifecycleTest {
     @Test fun smokeIsOneLifecycleWithoutFeatureScenarios() {
         val clock = Clock(); val driver = Driver(clock)
         runLifecycle(SessionRequest(SessionTier.SMOKE), driver, clock)
-        assertEquals(listOf("start", "ready", "connect", "joined", "heartbeat", "connected", "disconnect", "save-stop", "validate"), driver.calls)
+        assertEquals(listOf("start", "launch", "ready", "joined", "heartbeat", "connected", "disconnect", "save-stop", "validate"), driver.calls)
         assertEquals(driver.verifiedAt, driver.disconnectedAt)
     }
 
@@ -63,7 +63,7 @@ class SessionLifecycleTest {
         val clock = Clock(); val request = SessionRequest(SessionTier.DIMENSION_FONTS)
         val driver = Driver(clock)
         runLifecycle(request, driver, clock)
-        assertEquals(listOf("start", "ready", "connect", "joined", "heartbeat", "dimension-fonts", "disconnect", "save-stop", "validate"), driver.calls)
+        assertEquals(listOf("start", "launch", "ready", "joined", "heartbeat", "dimension-fonts", "disconnect", "save-stop", "validate"), driver.calls)
         val failed = Driver(clock, "dimension-fonts")
         assertThrows(IllegalStateException::class.java) { runLifecycle(request, failed, clock) }
         assertFalse("validate" in failed.calls)
@@ -108,15 +108,21 @@ class SessionLifecycleTest {
         assertThrows(IllegalStateException::class.java) {
             runLifecycle(SessionRequest(SessionTier.OVERWORLD_TELE_SOAK), driver, clock)
         }
-        assertEquals(1, driver.calls.count { it == "connect" })
+        assertEquals(1, driver.calls.count { it == "launch" })
         assertFalse("save-stop" in driver.calls)
     }
 
     @Test fun lostConnectionFailsInsteadOfReconnectingOrPassing() {
         val clock = Clock(); val driver = Driver(clock, "connected")
         assertThrows(IllegalStateException::class.java) { runLifecycle(SessionRequest(SessionTier.SMOKE), driver, clock) }
-        assertEquals(1, driver.calls.count { it == "connect" })
+        assertEquals(1, driver.calls.count { it == "launch" })
         assertFalse("validate" in driver.calls)
+    }
+
+    @Test fun unpublishedServerCannotAdmitAnAlreadyStartedClient() {
+        val clock = Clock(); val driver = Driver(clock, "ready")
+        assertThrows(IllegalStateException::class.java) { runLifecycle(SessionRequest(SessionTier.SMOKE), driver, clock) }
+        assertEquals(listOf("start", "launch", "ready"), driver.calls)
     }
 
     @Test fun heartbeatAndSaveFailuresCannotPass() {
@@ -131,6 +137,23 @@ class SessionLifecycleTest {
         for (tier in SessionTier.entries) for (minutes in listOf(-1L, 1L, 60L))
             assertThrows(IllegalArgumentException::class.java) { SessionRequest(tier, minutes) }
         assertEquals(0L, SessionRequest(SessionTier.OVERWORLD_TELE_SOAK).minutes)
+        for (tier in SessionTier.entries.filter { it.isTeleSoak })
+            assertEquals(Duration.ofMinutes(10), SessionRequest(tier).connectedDuration)
+    }
+
+    @Test fun loginGateResetsIndependentlyBeforeHeatRestart(@TempDir root: Path) {
+        val primary = root.resolve("client"); val peer = root.resolve("heat-peer")
+        fun gate(client: Path) = Files.readString(client.resolve("kubejs/config/gc_session_join.json"))
+        repeat(2) {
+            for (client in listOf(primary, peer)) setSessionJoinPort(client, 0)
+            assertEquals("""{"port":0}""", gate(primary))
+            setSessionJoinPort(primary, 34567)
+            assertEquals("""{"port":34567}""", gate(primary))
+            assertEquals("""{"port":0}""", gate(peer))
+            setSessionJoinPort(peer, 34567)
+            assertEquals(gate(primary), gate(peer))
+        }
+        assertThrows(IllegalArgumentException::class.java) { setSessionJoinPort(primary, 65536) }
     }
 
     private fun zip(path: Path, entry: String = "file.txt"): Path {
