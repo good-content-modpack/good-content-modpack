@@ -305,7 +305,7 @@
       ],
       "native": {
         "task": "runGameTestServer",
-        "minimum": 90
+        "minimum": 91
       }
     },
     "repo-spirit_shard_trading": {
