@@ -83,6 +83,23 @@ class LineageFixtureBoundariesUnit(unittest.TestCase):
         with self.assertRaises(LookupError):
             supervisor.FIXTURE_WORKSPACE.get()
 
+    def test_fixture_queue_wait_flushes_once_and_restarts_quiet_window_after_contention(self):
+        counters = ['0 ' * 10 + str(ms) for ms in (0, 100, 200, 1900, 2000, 2100, 2200)]
+        with patch.object(supervisor.subprocess, 'run') as sync, patch.object(Path, 'is_file', return_value=True), \
+                patch.object(Path, 'read_text', side_effect=counters), patch.object(supervisor.time, 'sleep') as sleep, \
+                patch.object(supervisor.time, 'monotonic', side_effect=range(12)):
+            supervisor.await_fixture_io()
+            sync.assert_called_once_with(['sync', '-f', '--', supervisor.TEMP], check=True)
+            self.assertEqual(6, sleep.call_count)
+
+    def test_fixture_preflush_failure_is_fatal_even_without_block_statistics(self):
+        with patch.object(Path, 'is_file', return_value=False), patch.object(supervisor.subprocess, 'run') as sync:
+            supervisor.await_fixture_io()
+            sync.assert_called_once_with(['sync', '-f', '--', supervisor.TEMP], check=True)
+            sync.side_effect = subprocess.CalledProcessError(1, 'sync')
+            with self.assertRaises(subprocess.CalledProcessError):
+                supervisor.await_fixture_io()
+
     def test_fixture_timeout_reports_last_phase_before_owner_cleanup(self):
         owner = supervisor.WorldAxiomSupervisorTests()
         owner.setUp()

@@ -267,9 +267,8 @@ class SessionLifecycleTest {
             root.resolve("supervisor-discovery.log"), env, Duration.ofSeconds(30))
         val ids = java.nio.file.Files.readAllLines(inventory)
         check(ids.isNotEmpty() && ids.distinct().size == ids.size)
-        // A clean sync can return immediately even when the next journal commit
-        // will block. Probe actual file + rename durability on the fixture volume,
-        // within the same preparation deadline. Never retry a supervisor case.
+        // Flush once, then let queued I/O drain without generating more journal
+        // commits. Bound all preparation and never retry a supervisor case.
         Commands.run(listOf("python3", "-c", "from test_world_axiom_supervisor import await_fixture_io; await_fixture_io()"),
             tests, root.resolve("supervisor-preflush.log"), env, Duration.ofMinutes(3))
         ids.chunked(4).forEachIndexed { index, batch ->

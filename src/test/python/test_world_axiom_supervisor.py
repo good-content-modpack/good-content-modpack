@@ -26,23 +26,24 @@ FIXTURE_WORKSPACE = ContextVar('world_axiom_supervisor_fixture_workspace')
 
 def await_fixture_io():
     """Admission only. The JVM bounds the entire probe, including blocked sync calls."""
-    with tempfile.TemporaryDirectory(prefix='world-axiom-io-', dir=TEMP) as folder:
-        root = Path(folder)
-        partial = root / 'phase.partial'
-        ready = 0
-        while ready < 3:
-            start = time.monotonic()
-            partial.write_bytes(b'fixture journal probe\n')
-            subprocess.run(['sync', '-f', '--', partial], check=True)
-            partial.replace(root / 'phase')
-            subprocess.run(['sync', '-f', '--', root], check=True)
-            elapsed = time.monotonic() - start
-            # Eight failed successors require over 100 flushes plus health waits.
-            # Reserve most of the 120 seconds for the actual supervisor work.
-            ready = ready + 1 if elapsed < 0.25 else 0
-            print(f'fixture publication: {elapsed:.3f}s; ready {ready}/3', flush=True)
-            if ready < 3:
-                time.sleep(1)
+    subprocess.run(['sync', '-f', '--', TEMP], check=True)
+    device = TEMP.stat().st_dev
+    stats = Path(f'/sys/dev/block/{os.major(device)}:{os.minor(device)}/stat')
+    # Weighted milliseconds include queued requests. Observe the fixture volume,
+    # not unrelated drives, without forcing more global journal commits.
+    if not stats.is_file():
+        print('No block statistics for fixture volume; preflush only', flush=True)
+        return
+    previous = int(stats.read_text().split()[10])
+    ready = 0
+    while ready < 3:
+        start = time.monotonic()
+        time.sleep(1)
+        current = int(stats.read_text().split()[10])
+        depth = (current - previous) / (1000 * (time.monotonic() - start))
+        previous = current
+        ready = ready + 1 if 0 <= depth < 1 else 0
+        print(f'fixture device mean queue: {depth:.2f}; ready {ready}/3', flush=True)
 
 
 def run_isolated_fixture(command, *, env, cwd, output, timeout=120):
