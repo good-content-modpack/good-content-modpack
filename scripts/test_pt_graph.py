@@ -8,7 +8,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from pt_candidate import manifest, contingent_versions, recover
 from pt_checks import (ArtifactDrift, Checks, PrerequisiteError, UnsupportedProfile, bind_metadata,
-                       can_share_unit, celestial_providers, city_planner_evidence, city_proofs, inputs_for, results, suites, RUNTIME)
+                       can_share_unit, celestial_providers, city_planner_evidence, city_proofs, inputs_for,
+                       machine_owner_evidence, results, suites, RUNTIME)
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
@@ -308,6 +309,27 @@ class ProfileChecks(unittest.TestCase):
             with self.assertRaises(ArtifactDrift):
                 verify(True)
             self.assertEqual(run.call_count, 3)
+
+    def test_machine_owner_reuse_binds_all_four_nested_builds(self):
+        unit = self.root / 'unit.log'
+        native = self.root / 'native.log'
+        owners = ('SpiceApi', 'WaterApi', 'IndustrialHeat', 'RailBeetle')
+        tasks = ''.join(f'> Task :compile{x}Owner\n' for x in owners)
+        reused = tasks.replace('Owner\n', 'Owner SKIPPED\n')
+        marker = 'PT_MACHINE_OWNER_TREES_VERIFIED ' + 'a' * 64 + '\n'
+        unit.write_text(tasks + marker.replace('_VERIFIED', ''))
+        for valid in (tasks, reused + marker):
+            native.write_text(valid)
+            machine_owner_evidence(unit, native)
+        for invalid in (reused, reused + marker * 2, reused + marker.replace('a', 'b'),
+                        reused.replace(' SKIPPED', '', 1) + marker, tasks + marker, tasks.splitlines()[0]):
+            native.write_text(invalid)
+            with self.assertRaises((ArtifactDrift, ValueError)):
+                machine_owner_evidence(unit, native)
+        unit.write_text(reused + marker.replace('_VERIFIED', ''))
+        native.write_text(reused + marker)
+        with self.assertRaises(ValueError):
+            machine_owner_evidence(unit, native)
 
     def test_native_coverage_requires_same_invocation_test(self):
         self.assertTrue(can_share_unit(True, ['verifyFull'], ''))

@@ -39,6 +39,28 @@ class ServerZipContractUnitTest {
         assertEquals("leaf", Files.readString(destination.resolve("server/first/second.txt")))
     }
 
+    @Test fun sessionPreparationRequiresBothIndependentInputsBeforeProceeding() {
+        val client = zip("manifest.json" to "{}", "good-content-artifacts.json" to
+            """{"schema":"bc.client_artifacts.v1","artifacts":[]}""", "overrides/options.txt" to "client")
+        val server = zip("server/server.properties" to "level-name=world\n") // deliberately no launcher
+        val pair = CandidatePair(root, client, server, Hashes.sha256(client), Hashes.sha256(server))
+        val scripts = Files.createDirectories(root.resolve("src/main/resources"))
+        Files.copy(Path.of("src/main/resources/materialize_client.py"), scripts.resolve("materialize_client.py"))
+        val request = SessionRequest(SessionTier.SMOKE)
+        val evidence = SessionEvidence(root, "prepared", "smoke", pair)
+        val failure = assertThrows(IllegalArgumentException::class.java) { PackSession(evidence, request).prepare() }
+        assertTrue(failure.message.orEmpty().contains("lacks its launcher"))
+        assertEquals("client", Files.readString(evidence.fixture.resolve("client/options.txt")))
+        assertTrue(Files.exists(evidence.fixture.resolve("server/server/server.properties")))
+        pair.assertUnchanged()
+
+        val invalid = zip("unexpected" to "not a client")
+        val broken = SessionEvidence(root, "invalid", "smoke", pair.copy(client = invalid, clientSha256 = Hashes.sha256(invalid)))
+        val error = assertThrows(IllegalStateException::class.java) { PackSession(broken, request).prepare() }
+        assertTrue(error.message.orEmpty().contains("client materialization failed"))
+        assertFalse(Files.readString(broken.directory.resolve("events.jsonl")).contains("fixture_files_ready"))
+    }
+
     @Test fun linkedAncestorsAndExistingExtractionDirectoriesAreNeverReused() {
         val outside = Files.createDirectory(root.resolve("outside"))
         val link = Files.createSymbolicLink(root.resolve("linked"), outside)

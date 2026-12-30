@@ -16,6 +16,22 @@ class ClientProfileTest {
         assertEquals("false", options["entityShadows"])
     }
 
+    @Test fun emiReducesRasterWorkWithoutChangingLogicalInventoryBounds() {
+        val input = "guiScale:3\nmaxFps:30\n"
+        val (resolution, settings) = sessionDisplay(SessionTier.EMI_PAGES, input)
+        val (width, height) = resolution.split('x').map(String::toInt)
+        assertEquals("guiScale:2\nmaxFps:30\n", settings)
+        assertEquals((1280 + 2) / 3, (width + 1) / 2)
+        assertEquals(720 / 3, height / 2)
+        assertTrue(width * height < 1280 * 720 / 2)
+        for (tier in SessionTier.entries.filterNot { it == SessionTier.EMI_PAGES }) {
+            assertEquals("1280x720" to input, sessionDisplay(tier, input))
+        }
+        for (custom in listOf("", "guiScale:0", "guiScale:1", "guiScale:30")) {
+            assertEquals("1280x720" to custom, sessionDisplay(SessionTier.EMI_PAGES, custom))
+        }
+    }
+
     @Test fun profilePreservesUnrelatedOptionsAndIsIdempotent() {
         val input = "# retained comment\nsimulationDistance:4\nresourcePacks:[\"vanilla\",\"mod_resources\"]\nmusicVolume:0.5\ncustom:value:with:colons\n"
         val expected = input.replace("simulationDistance:4", "simulationDistance:5")

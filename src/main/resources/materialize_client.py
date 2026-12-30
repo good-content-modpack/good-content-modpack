@@ -28,6 +28,22 @@ def digest(path, algorithm):
     return value.hexdigest()
 
 
+def copy_verified(cached, target, algorithm, expected_hash):
+    # Hash the exact bytes being copied instead of reading every cache hit twice.
+    # No client may launch until all pins have passed. Never modify a prior target.
+    if not cached.is_file():
+        return False
+    value = hashlib.new(algorithm)
+    with cached.open('rb') as source, target.open('xb') as output:
+        for block in iter(lambda: source.read(1024 * 1024), b''):
+            value.update(block)
+            output.write(block)
+    if value.hexdigest() == expected_hash:
+        return True
+    target.unlink()
+    return False
+
+
 def client_artifact_plan(manifest, lock):
     if lock.get("schema") != "bc.client_artifacts.v1":
         raise ValueError("client artifact lock schema is unsupported")
@@ -111,7 +127,8 @@ def materialize(archive, destination):
         cached.parent.mkdir(parents=True, exist_ok=True)
         with cached.with_suffix(".lock").open("a+b") as lock_file:
             fcntl.flock(lock_file, fcntl.LOCK_EX)
-            if not cached.is_file() or digest(cached, algorithm) != expected_hash:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not copy_verified(cached, target, algorithm, expected_hash):
                 for attempt in range(3):
                     descriptor, temporary = tempfile.mkstemp(dir=cached.parent, prefix="download-")
                     os.close(descriptor)
@@ -130,9 +147,8 @@ def materialize(archive, destination):
                         time.sleep(2 ** attempt)
                     finally:
                         temporary.unlink(missing_ok=True)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with cached.open("rb") as source, target.open("xb") as output:
-                shutil.copyfileobj(source, output)
+                if not copy_verified(cached, target, algorithm, expected_hash):
+                    raise ValueError(f"client artifact changed during copy: {path}")
         print(f"resolved {path}", flush=True)
     print(f"materialized {len(plan)} locked client artifacts", flush=True)
 

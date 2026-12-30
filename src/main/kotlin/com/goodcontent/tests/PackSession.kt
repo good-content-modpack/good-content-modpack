@@ -113,6 +113,15 @@ internal fun sessionClientDhOptions(text: String): String = buildString {
     .replace(Regex("(?m)^([ \\t]*)generatorPlan = \"(?:SURFACE_THEN_CHUNKS|SURFACE_ONLY|CHUNKS_ONLY)\"$"),
         "$1generatorPlan = \"DISABLED\"")
 
+// Keep the inventory at 427 x 240 logical pixels (ceil(1280/3) x 720/3),
+// but rasterize fewer software-rendered pixels on the disposable EMI client.
+internal fun sessionDisplay(tier: SessionTier, options: String): Pair<String, String> {
+    val scale = Regex("(?m)^guiScale:3$")
+    return if (tier == SessionTier.EMI_PAGES && scale.containsMatchIn(options))
+        "854x480" to options.replace(scale, "guiScale:2")
+    else "1280x720" to options
+}
+
 internal fun sessionClientOptions(text: String): String {
     // Minecraft 1.20.1 accepts client simulation distances only in [5, 33].
     // Four is valid for the dedicated server, but is rejected by the client codec.
@@ -149,6 +158,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private val forgeTpsSource by lazy { TeleSoakProbes.forgeTpsSource(serverLog.readText()) }
     private val clientLog = evidence.directory.resolve("client.log")
     private val clientRoot = fixture.resolve("client")
+    private var resolution = "1280x720"
     private lateinit var serverRoot: Path
     private var supervisedWorldLaunch = false
     private var server: ManagedProcess? = null
@@ -188,7 +198,20 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
 
     fun prepare() {
         check(System.getProperty("java.specification.version") == "17" && Files.isExecutable(java)) { "Java 17 is required" }
-        serverRoot = ZipContracts.extract(pair.server, fixture.resolve("server"))
+        // Independent ZIPs and disjoint destinations. Own the materializer through
+        // extraction, including server-side failures, and retain its original deadline.
+        val preparation = bounded(Duration.ofMinutes(30))
+        val materializer = listOf("python3", root.resolve("src/main/resources/materialize_client.py").toString(),
+            pair.client.toString(), clientRoot.toString())
+        val log = evidence.directory.resolve("client-materialization.log")
+        ManagedProcess("preparation", materializer, fixture, log).use { clientFiles ->
+            serverRoot = ZipContracts.extract(pair.server, fixture.resolve("server"))
+            evidence.event("server_extracted")
+            check(clientFiles.waitForExit(preparation.requireOpen("client materialization")) == 0) {
+                "client materialization failed; see $log"
+            }
+        }
+        evidence.event("fixture_files_ready")
         require(!serverRoot.resolve("world").exists()) { "server ZIP contains a world; sessions require a fresh disposable world" }
         require(Files.isRegularFile(serverRoot.resolve("run.sh"))) { "server ZIP lacks its launcher" }
         val supervisor = serverRoot.resolve("lineage-world-succession-and-inheritance-server.sh")
@@ -223,8 +246,6 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             })
         val backups = serverRoot.resolve("config/ftbbackups2.json")
         if (Files.isRegularFile(backups)) backups.writeText(backups.readText().replace("\"enabled\": true", "\"enabled\": false"))
-        Commands.run(listOf("python3", root.resolve("src/main/resources/materialize_client.py").toString(), pair.client.toString(), clientRoot.toString()),
-            fixture, evidence.directory.resolve("client-materialization.log"))
         if (request.tier == SessionTier.EMI_PAGES) {
             val scripts = clientRoot.resolve("kubejs/startup_scripts").createDirectories()
             val probe = Files.copy(root.resolve("src/main/resources/emi_page_sweep.js"), scripts.resolve("emi_page_sweep.js"))
@@ -250,7 +271,10 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private fun configureClientProfile() {
         val options = clientRoot.resolve("options.txt")
         if (Files.isRegularFile(options)) {
-            options.writeText(sessionClientOptions(options.readText()))
+            val (size, profile) = sessionDisplay(request.tier, sessionClientOptions(options.readText()))
+            resolution = size
+            options.writeText(profile)
+            if (request.tier == SessionTier.EMI_PAGES) evidence.event("emi_display", mapOf("resolution" to size))
         }
         val dh = clientRoot.resolve("config/DistantHorizons.toml")
         if (Files.isRegularFile(dh)) dh.writeText(sessionClientDhOptions(dh.readText()))
@@ -296,7 +320,6 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         check(client == null && peer == null) { "clients may only launch once per boot" }
         check((heatPhase != null) == (heat != null)) { "incorrect client population" }
         // TCP + an explicit cookie avoids X11 sockets/lock files in /tmp.
-        val resolution = "1280x720"
         display = ManagedProcess("display", listOf("Xvfb", ":$displayNumber", "-screen", "0", "${resolution}x24",
             "-nolisten", "unix", "-listen", "tcp", "-nolock", "-noreset", "-auth", authority.toString()), fixture,
             evidence.directory.resolve("display.log"))

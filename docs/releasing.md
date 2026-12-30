@@ -339,6 +339,10 @@ all manifest verification tasks. Only this paired native invocation can use Grad
 up-to-date checks for main/test compilation, resource processing and Forge mappings. Its other
 tasks are forced, and build-cache loading stays disabled. Standalone checks, fresh unit lanes,
 coverage-sensitive aggregates and source builds keep their original execution policies.
+For Machine Parts, the unit phase also fingerprints the four nested owner commands and their
+inputs and output trees under the sibling lease. Only the paired native phase with intact unit
+proofs and matching fingerprints may omit those nested launches. Missing or changed state runs
+all four producers again. This does not replace their own unit or native checks.
 The aggregate explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
 minimums are lower bounds from actual required GameTest summaries, not claimed passes. Heat requires
 separate summaries before and after its no-Cold-Sweat task, whose nested Gradle process inherits
@@ -351,6 +355,13 @@ include the repository log and each phase's planner outcomes, including both res
 Standalone runs cannot import this result. No native scenario, palette, restart or physics
 check is replaced.
 Zero-case fixtures do not count.
+
+PT monitors the native Overworld save and the first City physics pass between columns 800 and
+900. If still active after 15 or 60 seconds (also 100 seconds for City), look beside the suite
+execution log for `overworld-save-*.txt` or `city-physics-*.txt`. These are diagnostic snapshots
+of I/O pressure and counters plus a bounded thread dump when one owned GameTest JVM can be
+identified. They are not pass criteria or deadlines. Save completion, shutdown and physics
+coverage requirements remain unchanged.
 Malum and Timed Expeditions share an isolated flat directory containing the pinned Celestial
 compile API plus candidate providers. Their optional Celestial runtime flags are explicitly off;
 the fixture must never enter the active runtime stage. PT stops new suite admission on failure;

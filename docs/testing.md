@@ -63,6 +63,8 @@ Standalone and `--offline` runs require a warm ForgeGradle cache for `test-suppo
 ./test.main.kts emi-pages --client /path/client.zip --server /path/server.zip
 ```
 
+For the packaged GUI scale of 3, the disposable EMI client uses 854×480 at scale 2 instead of 1280×720 at scale 3. Both give a 427×240 logical inventory; the actual live grid and frame sequence must still pass. Other GUI profiles retain the previous window and scale.
+
 The runner adds a test-only KubeJS probe to the disposable client, opens the inventory and scrolls the visible, unfiltered EMI item index one notch per rendered page. It reads the entry count and cells per page from the live sidebar. Success requires page 1 through the calculated last page in order (including any partial page), then a rendered wrap to page 1. An ignored scroll, skipped or repeated page, changed grid size, missing frame or lost client fails the run. Per-page counts and the total visited are in `generated/test-evidence/<run-id>/emi-pages/events.jsonl`; `run.json` records the terminal result after the normal lifecycle checks. This exercises EMI's wheel handler, not physical mouse delivery, pixel correctness or every recipe detail screen. It does not run with Smoke or gate releases.
 
 **Dimension Fonts (standalone gameplay suite).** For example, with authorization to run:
@@ -112,6 +114,8 @@ Old `dev`, `dist`, `debug`, targets, retry/handoff protocols and queue commands 
 Each run hashes both ZIPs before starting and checks those hashes again after execution, including failure paths. The server is extracted into a new fixture, never into a player's installation. The client is assembled from its exported manifest, packaged overrides and the embedded `good-content-artifacts.json` lock. Downloads use the lock's exact URLs, filenames and digests. The runner does not consult current checkout configs/recipes/mod JARs, import another pack, or invoke `package.sh` as a fallback.
 
 The packager creates the client artifact lock while packaging. Older exports lacking it are not silently supplemented from live source: explicitly prepare a new distribution.
+
+The client materializer and server ZIP extractor work concurrently in separate disposable directories. Cache hits are hashed while copying, with no mutable links. Both must finish successfully before either game process starts. The `server_extracted` and `fixture_files_ready` events distinguish server extraction from the point when both inputs are ready.
 
 Fixture-only settings are recorded in evidence: offline authentication on loopback, an ephemeral server port, reduced render/simulation distance, bounded JVM heaps (the full client uses 2–8 GiB for every tier so its initial resource reload does not exhaust a 4 GiB Smoke heap), disabled scheduled backups and disabled background Distant Horizons generation. The fixture preserves the packaged DH renderer mode even on software OpenGL; Smoke requires a renderer setup receipt in the fresh game log. Both Tele Soak tiers use a spectator client to land safely in fresh, ungenerated terrain without a prepared pad at the remote destination; the loaded-dimension probe and client/server position receipts are still mandatory. The complete packaged mod set remains installed. This profile proves this local dedicated session, not authenticated public-server login or production graphics performance.
 

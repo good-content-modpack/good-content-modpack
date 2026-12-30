@@ -14,6 +14,7 @@ from pt_candidate import manifest, MOD_INPUTS
 from pt_graph import dependencies
 from pt_installer import recipe, install
 from pt_inputs import ART_ENV, art_python, environment, key, stage_solver, tree
+from pt_native_timing import wait_native
 from pt_plan import PACK
 from pt_baseline import validate_inventory
 from pt_snapshot import jar_hash, pinned_jars
@@ -96,9 +97,14 @@ def inputs_for(name, graph, commits, hashes, pair, environment_key, policy):
     return inputs
 
 
-def run(command, cwd, env, log):
-    with log.open('xb') as stream:
-        rc = subprocess.run(command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT).returncode
+def run(command, cwd, env, log, *, watch=None):
+    with log.open('xb') as stream, subprocess.Popen(
+            command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT) as process:
+        try:
+            rc = wait_native(process, *watch, log.parent) if watch else process.wait()
+        except BaseException:
+            process.kill()
+            raise
     if rc < 0 or rc in (130, 143):
         raise KeyboardInterrupt
     if rc:
@@ -193,6 +199,22 @@ def can_share_unit(native, expected, definition):
     # Coverage guards inspect this invocation's :test outcome and JaCoCo data.
     # Prior XML cannot supply either, even for identical sources.
     return bool(native) and 'test' not in expected and 'verifyCoverageInputs' not in definition
+
+
+def machine_owner_evidence(unit_log, native_log):
+    # Only a complete fresh chain or an exact all-four match is valid. The
+    # caller rehashes the original log and XML before and after execution.
+    previous = unit_log.read_text(errors='replace')
+    current = native_log.read_text(errors='replace')
+    verified = re.findall(r'^PT_MACHINE_OWNER_TREES_VERIFIED ([0-9a-f]{64})$', current, re.M)
+    if verified and (len(verified) != 1 or verified != re.findall(
+            r'^PT_MACHINE_OWNER_TREES ([0-9a-f]{64})$', previous, re.M)):
+        raise ArtifactDrift('Machine Parts sibling fingerprint mismatch')
+    for owner in ('SpiceApi', 'WaterApi', 'IndustrialHeat', 'RailBeetle'):
+        pattern = rf'^> Task :compile{owner}Owner([^\n]*)$'
+        if (re.findall(pattern, previous, re.M) != [''] or
+                re.findall(pattern, current, re.M) != ([' SKIPPED'] if verified else [''])):
+            raise ValueError(f'unverified Machine Parts owner: {owner}')
 
 
 def results(repo, log, native, expected, *, compile_only=False, unit_proofs=None):
@@ -454,11 +476,18 @@ class Checks:
             # Only this paired native invocation may use Gradle's local input/output
             # checks for compilation. The init script forces all other work afresh.
             args.remove('--rerun-tasks')
+        if mid == 'machine_parts' and (unit or proofs):
+            args.extend(['-I', str(self.pack / 'scripts/pt-machine-owners.gradle')])
+            if proofs:
+                env['GC_PT_MACHINE_UNIT_LOG'] = str(next(p for p in proofs if p.name == 'execution.log'))
         selection = ['--tests', self.test_filter] if self.test_filter else []
         if selection and (not unit or compile_only):
             raise ValueError('individual tests require a JVM test lane')
-        run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys([*tasks, *expected])) + selection, repo, env, log)
+        command = args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys([*tasks, *expected])) + selection
+        run(command, repo, env, log, watch=(repo, log) if native else None)
         xml = results(repo, log, native, expected, compile_only=compile_only, unit_proofs=proofs)
+        if 'GC_PT_MACHINE_UNIT_LOG' in env:
+            machine_owner_evidence(Path(env['GC_PT_MACHINE_UNIT_LOG']), log)
         if mid == 'underwater_city' and not unit and 'verifyGeneration' in expected:
             self.city_planner = (log, jar_hash(log))
         if mid == 'fission_reactors' and not unit:
@@ -510,7 +539,8 @@ class Checks:
                 city_planner_evidence(planner)
                 env['GC_PT_CITY_COHORT'] = str(self.work)
             run(['python3', 'scripts/run_metropolis_native.py', '--scenario', scenario, '--seed', '7182',
-                 '--palette-profile', palette], self.by_id['underwater_city'], env, log)
+                 '--palette-profile', palette], self.by_id['underwater_city'], env, log,
+                watch=(root, root / 'metropolis-structure.log') if scenario == 'structure' else None)
             proofs = city_proofs(root, scenario, palette)
             if planner:
                 proofs.append(city_planner_evidence(planner, proofs[1:]))

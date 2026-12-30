@@ -1,0 +1,72 @@
+// These four Exec tasks launch sibling Gradle projects. Snapshot their real
+// compilation outputs under the sibling lease, not cached Gradle task status.
+// Only the same verified unit log can authorize reuse in a paired native lane.
+import java.security.MessageDigest
+
+gradle.projectsEvaluated {
+    def p = gradle.rootProject
+    if (p.name != 'tinkers-construct-and-create-machine-parts-and-performance') return
+    def prior = System.getenv('GC_PT_MACHINE_UNIT_LOG')
+    def specs = [compileSpiceApiOwner: ['classes/java/main'],
+                 compileWaterApiOwner: ['classes/java/main'],
+                 compileIndustrialHeatOwner: ['classes/java/main', 'classes/kotlin/main', 'resources/main'],
+                 compileRailBeetleOwner: ['classes/java/main', 'resources/main']]
+    def owners = specs.keySet().collect { p.tasks.named(it, Exec).get() }
+    def fingerprint = {
+        def hash = MessageDigest.getInstance('SHA-256')
+        def add = { value -> hash.update((value.toString() + '\u0000').getBytes('UTF-8')) }
+        def digestFiles = { files ->
+            files.sort { it.absolutePath }.each { file ->
+                add(file.absolutePath)
+                hash.update(MessageDigest.getInstance('SHA-256').digest(file.bytes))
+            }
+        }
+        def physiology = p.file('../diet-nutrition-and-metabolism')
+        def trees = [new File(physiology, 'build/classes/java/main')]
+        digestFiles(p.fileTree(physiology) { include 'src/main/**' }.files)
+        def jar = p.findProperty('kaleidoscopeJar')
+        if (!jar || !p.file(jar).isFile()) return null
+        digestFiles([p.file(jar)])
+        for (job in owners) {
+            add(job.name)
+            job.commandLine.each { add(it) }
+            def repo = job.workingDir
+            digestFiles(p.fileTree(repo) {
+                include 'src/main/**', 'gradle/**', '*.gradle*', 'gradle.properties', 'gradlew', 'docs/physiology-source-api-manifest.sha256'
+            }.files)
+            trees.addAll(specs[job.name].collect { new File(repo, "build/${it}") })
+        }
+        for (tree in trees) {
+            def files = p.fileTree(tree).files
+            if (files.empty) return null
+            digestFiles(files)
+        }
+        return hash.digest().encodeHex().toString()
+    }
+    def marker = 'PT_MACHINE_OWNER_TREES '
+    if (!prior) {
+        p.tasks.named('test').configure { task ->
+            task.doLast {
+                if (owners.every { it.state.didWork && !it.state.failure && !it.state.skipped }) {
+                    def value = fingerprint()
+                    if (value) task.logger.lifecycle(marker + value)
+                }
+            }
+        }
+    } else if (System.getenv('GC_PT_COMPLETED_UNIT') == p.projectDir.canonicalPath) {
+        def records = new File(prior).readLines('UTF-8').findAll { it.startsWith(marker) }
+        // Decide once, before the first sibling writer runs. Any difference
+        // keeps the complete original dependency chain and its doFirst guards.
+        def reuse = null
+        owners.each { job ->
+            job.onlyIf('sibling inputs or outputs require compilation') {
+                if (reuse == null) {
+                    def value = fingerprint()
+                    reuse = value != null && records == [marker + value]
+                    if (reuse) job.logger.lifecycle('PT_MACHINE_OWNER_TREES_VERIFIED ' + value)
+                }
+                return !reuse
+            }
+        }
+    }
+}

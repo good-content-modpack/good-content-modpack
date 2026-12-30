@@ -94,6 +94,31 @@ class MaterializerTest(unittest.TestCase):
             module.materialize(self.archive, self.client)
         self.assertEqual(payload, (self.client / "mods/pinned.jar").read_bytes())
 
+    def test_corrupt_cache_is_replaced_before_client_files_are_accepted(self):
+        payload = b'pinned' * 200000
+        digest = hashlib.sha256(payload).hexdigest()
+        cached = self.cache / 'sha256' / digest
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(payload[:-1] + b'?')
+        self.bundle(artifacts=[artifact(sha=digest)], files=[{'projectID': 1, 'fileID': 2}])
+        with patch.object(module.urllib.request, 'urlopen', return_value=io.BytesIO(payload)) as download:
+            module.materialize(self.archive, self.client)
+        download.assert_called_once()
+        self.assertEqual(cached.read_bytes(), payload)
+        self.assertEqual((self.client / 'mods/pinned.jar').read_bytes(), payload)
+        self.assertFalse(cached.samefile(self.client / 'mods/pinned.jar'))
+
+    def test_bad_copy_is_removed_but_existing_destination_is_never_replaced(self):
+        source = self.root / 'bad'
+        target = self.root / 'destination'
+        source.write_bytes(b'wrong')
+        self.assertFalse(module.copy_verified(source, target, 'sha256', '0' * 64))
+        self.assertFalse(target.exists())
+        target.write_bytes(b'preserved')
+        with self.assertRaises(FileExistsError):
+            module.copy_verified(source, target, 'sha256', '0' * 64)
+        self.assertEqual(target.read_bytes(), b'preserved')
+
     def test_wrong_download_cannot_populate_cache(self):
         digest = hashlib.sha256(b"expected").hexdigest()
         self.bundle(artifacts=[artifact(sha=digest)], files=[{"projectID": 1, "fileID": 2}])
