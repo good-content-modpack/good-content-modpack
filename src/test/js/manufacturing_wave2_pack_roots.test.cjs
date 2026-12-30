@@ -46,10 +46,9 @@ function ingredients(recipe) {
   return result
 }
 const powered = [
-  ['millstone', ['minecraft:stone', 'create:cogwheel', 'minecraft:andesite'], 'tconstruct:large_plate', 6],
+  ['millstone', ['minecraft:stone', 'create:cogwheel', '#minecraft:planks'], 'tconstruct:large_plate', 6],
   ['mechanical_press', ['minecraft:iron_block', 'create:shaft', 'kubejs:andesite_machine_block'], 'tconstruct:large_plate', 1],
-  ['mechanical_mixer', ['create:whisk', 'create:shaft', '#forge:plates/iron'], 'create:whisk', 2],
-  ['mechanical_pump', ['kubejs:copper_machine_block', 'create:andesite_alloy'], 'tconstruct:tool_handle', 0]
+  ['mechanical_mixer', ['create:whisk', 'create:shaft', '#forge:plates/iron'], 'create:whisk', 2]
 ]
 test('powered-work roots retain native gates and no-Manufacturing recipes', () => {
   for (const loaded of [false, true]) {
@@ -58,8 +57,10 @@ test('powered-work roots retain native gates and no-Manufacturing recipes', () =
       const root = get(all, `kubejs:powered_works/${name === 'mechanical_mixer' ? '' : 'direct_root/'}${name}`)
       const items = ingredients(root)
       for (const gate of gates) assert.ok(items.includes(gate), `${name} lost ${gate}`)
-      assert.equal(items.filter(i => i === 'create:andesite_alloy').length,
-        name === 'mechanical_pump' ? 4 : items.filter(i => i === 'create:andesite_alloy').length)
+      if (name === 'millstone') {
+        assert.equal(items.filter(i => i === 'minecraft:stone').length, 3)
+        assert.equal(items.length, loaded ? 6 : 5)
+      }
       if (loaded) {
         assert.equal(root.type, 'machine_parts:part_variant')
         assert.equal(items.filter(i => i === part).length, 1)
@@ -72,6 +73,24 @@ test('powered-work roots retain native gates and no-Manufacturing recipes', () =
         assert.ok(!items.some(i => i.startsWith('tconstruct:tool_') || i === 'tconstruct:large_plate'))
       }
     }
+  }
+})
+test('mechanical pump keeps cogwheel and pipe with a conditional impeller', () => {
+  const pump = require('../../../kubejs/data/create/recipes/crafting/kinetics/mechanical_pump.json')
+  const loaded = { type: 'forge:mod_loaded', modid: 'machine_parts' }
+  assert.equal(pump.type, 'forge:conditional')
+  assert.deepEqual(pump.recipes.map(branch => branch.conditions), [[loaded], [{ type: 'forge:not', value: loaded }]])
+  const [variant, fallback] = pump.recipes.map(branch => branch.recipe)
+  for (const root of [variant, fallback]) assert.equal(root.result.item, 'create:mechanical_pump')
+  assert.equal(variant.type, 'machine_parts:part_variant')
+  assert.equal(variant.function, 'machine_parts:create/pumping')
+  assert.deepEqual(variant.parts, [{ role: 'impeller', slot: 1 }])
+  assert.deepEqual(ingredients(variant), ['create:cogwheel', 'tconstruct:tool_handle', 'create:fluid_pipe'])
+  assert.equal(variant.key[variant.pattern.join('')[1]].item, 'tconstruct:tool_handle')
+  assert.equal(fallback.type, 'minecraft:crafting_shapeless')
+  assert.deepEqual(fallback.ingredients.map(i => i.item).sort(), ['create:cogwheel', 'create:fluid_pipe'])
+  for (const enabled of [false, true]) {
+    assert.ok(!recipes('20_powered_works.js', enabled).some(r => r.id.endsWith('/mechanical_pump')))
   }
 })
 test('harvester construction consumes a blade without fabricated baked settings', () => {
@@ -95,8 +114,10 @@ test('obsolete pack machine-rating JSON is disconnected without deleting native 
   }
   for (const id of ['pla', 'polypropylene']) {
     assert.ok(fs.existsSync(path.join(nativeStats, id + '.json')), `${id} native TCon stats must remain`)
-    assert.ok(fs.existsSync(path.resolve(__dirname,
-      `../../../kubejs/data/machine_parts/recipes/polymer_${id === 'pla' ? 'pla' : 'pp'}_stock_material.json`)))
+    assert.ok(fs.existsSync(path.resolve(nativeStats, '../definition', id + '.json')))
+    assert.equal(fs.existsSync(path.resolve(__dirname,
+      `../../../kubejs/data/machine_parts/recipes/polymer_${id === 'pla' ? 'pla' : 'pp'}_stock_material.json`)),
+    false, `${id} must not restore the retired stock route`)
   }
 })
 
