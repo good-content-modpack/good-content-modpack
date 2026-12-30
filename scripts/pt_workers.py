@@ -38,6 +38,14 @@ def slots(cpu, ram, space, existing, seed):
     return count
 
 
+def worker_space(action, usage, free):
+    # Test/resume cannot package or build a second provider workspace. Keep the
+    # 32 GiB verification capacity plus 8 GiB contingency for fixture growth.
+    # Build-capable and unknown actions retain the full 48 GiB reserve.
+    reserve = 40 if action in ('test', 'resume') else 48
+    return min(usage['budget'] - usage['allocated'], free) - reserve * GIB
+
+
 def prepare(control, usage):
     source = Path.home() / '.gradle'
     if (os.getenv('GC_PT_SERIAL') == '1' or os.getenv('GRADLE_USER_HOME') or
@@ -58,10 +66,11 @@ def prepare(control, usage):
         existing = 0
         while (POOL / str(existing) / '.ready').is_file():
             existing += 1
-        space = min(usage['budget'] - usage['allocated'], shutil.disk_usage(POOL).free) - 48 * GIB
+        space = worker_space(control.state['action'], usage, shutil.disk_usage(POOL).free)
         count = slots(cpu, memory(), space, existing, max(size, 5 * GIB))
         if count < 2:
-            print('PT: insufficient private cache headroom, using serial Gradle', flush=True)
+            print(f'PT: private workers unavailable (CPU {cpu}, RAM {memory()/GIB:.1f} GiB, '
+                  f'cache allowance {space/GIB:.1f} GiB, existing {existing}); using serial Gradle', flush=True)
             return {}
         for index in range(count):
             home = POOL / str(index)

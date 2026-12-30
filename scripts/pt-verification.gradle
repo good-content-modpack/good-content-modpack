@@ -2,6 +2,19 @@
 gradle.beforeProject { p ->
     // Preserve test's dependencies (including JaCoCo's compile dependencies).
     // Only a completed same-workspace unit lane supplies this flag.
+    if (System.getenv('GC_PT_COMPLETED_UNIT') == p.rootProject.projectDir.canonicalPath) {
+        // The paired lane starts without --rerun-tasks. Let Gradle recheck only
+        // regular compiler, resource and mapping outputs from the fresh unit run.
+        // Everything else (including custom verification and fixture generation)
+        // must run again. This does not apply to standalone or provider builds.
+        p.tasks.configureEach { task ->
+            def compile = task.name in ['compileJava', 'compileTestJava', 'compileKotlin', 'compileTestKotlin',
+                                        'processResources', 'processTestResources', 'extractSrg', 'createMcpToSrg']
+            if (!compile || task instanceof Test || task instanceof JavaExec || task instanceof Exec) {
+                task.outputs.upToDateWhen { false }
+            }
+        }
+    }
     if (p == p.rootProject && System.getenv('GC_PT_COMPLETED_UNIT') == p.projectDir.canonicalPath) {
         p.tasks.withType(Test).matching { it.name == 'test' }.configureEach { task ->
             task.onlyIf('unit evidence already captured for this invocation') { false }

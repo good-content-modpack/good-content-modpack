@@ -1,0 +1,25 @@
+// Only the pure planner programs. The PT repository lane runs these with
+// --rerun-tasks and verifies each completion witness before enabling this init
+// script for native launches in the same frozen workspace. Never use a build cache.
+final def cohort = System.getenv('GC_PT_CITY_COHORT')
+if (!cohort) throw new GradleException('Missing PT City verification cohort')
+final def pure = ['contracts', 'fluidInterfaceContracts', 'hullContracts', 'metropolisContracts',
+                  'metropolisJourneyContracts', 'metropolisSupportContracts', 'plannerSafetyUnits']
+gradle.beforeProject { project ->
+    if (project.path == ':planner') {
+        project.tasks.withType(JavaExec).matching { it.name in pure }.configureEach { program ->
+            // Gradle checks implementation, launcher, main class and runtime classpath.
+            // Include exact class/resource bytes, options and cohort as well. Missing or
+            // altered outputs or Gradle history simply force the program to run again.
+            def stamp = project.layout.buildDirectory.file("pt-planner/${program.name}.passed")
+            program.inputs.property('ptCohort', cohort)
+            program.inputs.property('ptJavaOptions', project.provider { program.allJvmArgs })
+            program.inputs.files(program.classpath).withPropertyName('ptProgramFiles')
+            program.outputs.file(stamp)
+            program.doLast {
+                program.executionResult.get().assertNormalExitValue()
+                stamp.get().asFile.text = "${cohort}:${program.path}\n"
+            }
+        }
+    }
+}

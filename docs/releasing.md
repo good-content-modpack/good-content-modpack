@@ -90,7 +90,10 @@ PT builds and repository checks can overlap independent mods. Each worker leases
 `~/.cache/good-content/gradle-workers/<number>` Gradle home and temp directory. The runner
 seeds separate copies from idle dependencies, never a shared worker cache. Admission considers
 CPU, available memory, storage headroom and live pressure. `status --brief` shows cache slots
-and waits. `GC_PT_SERIAL=1` selects the serial path, also used for custom Gradle homes and
+and waits. Before budgeting private caches, `test` and `resume` on sealed distributions reserve
+40 GiB (32 GiB verification capacity plus 8 GiB contingency); build-capable runs reserve 48 GiB.
+Both physical free space and the remaining 300 GB allocation budget must accommodate the reserve,
+private seeds and 2 GiB per worker for generated files. `GC_PT_SERIAL=1` selects the serial path, also used for custom Gradle homes and
 standalone retries. Provider waves publish only after completion, unit checks precede the same
 repo's native checks, and pack/City/runtime tiers drain workers before starting. Stop requests
 drain active commands; queued work cannot count as a pass.
@@ -332,13 +335,21 @@ owners an executed `:test` and non-skipped JUnit evidence are required. Only whe
 workspace has just passed that root test does the aggregate suppress its duplicate execution;
 the earlier log and copied XML are rehashed and retained as proofs. Failed or inherited unit
 results never authorize this. Gradle still resolves test dependencies, `check`, JaCoCo and
-all manifest verification tasks. The aggregate
-explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
+all manifest verification tasks. Only this paired native invocation can use Gradle's local
+up-to-date checks for main/test compilation, resource processing and Forge mappings. Its other
+tasks are forced, and build-cache loading stays disabled. Standalone checks, fresh unit lanes,
+coverage-sensitive aggregates and source builds keep their original execution policies.
+The aggregate explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
 minimums are lower bounds from actual required GameTest summaries, not claimed passes. Heat requires
 separate summaries before and after its no-Cold-Sweat task, whose nested Gradle process inherits
 the resolver script and offline setting. Metropolis scenarios have separate receipts. Underwater City's pure
-generation tests use JavaExec main classes, not JUnit. The runner requires all eight explicit
-program tasks and their completion summaries; these do not replace any native physics gate.
+generation tests use JavaExec main classes, not JUnit. The repository lane executes every
+listed program and verifies its completion summary. After that fresh pass, the seven pure
+`:planner` programs can be up-to-date within that frozen workspace only. Gradle checks program
+inputs and local completion outputs; missing or changed state forces execution. Native proofs
+include the repository log and each phase's planner outcomes, including both restart processes.
+Standalone runs cannot import this result. No native scenario, palette, restart or physics
+check is replaced.
 Zero-case fixtures do not count.
 Malum and Timed Expeditions share an isolated flat directory containing the pinned Celestial
 compile API plus candidate providers. Their optional Celestial runtime flags are explicitly off;

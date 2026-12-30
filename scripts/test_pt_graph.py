@@ -3,11 +3,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from pt_candidate import manifest, contingent_versions, recover
-from pt_checks import (ArtifactDrift, PrerequisiteError, UnsupportedProfile, bind_metadata,
-                       can_share_unit, celestial_providers, city_proofs, inputs_for, results, suites, RUNTIME)
+from pt_checks import (ArtifactDrift, Checks, PrerequisiteError, UnsupportedProfile, bind_metadata,
+                       can_share_unit, celestial_providers, city_planner_evidence, city_proofs, inputs_for, results, suites, RUNTIME)
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
@@ -224,6 +225,24 @@ class ProfileChecks(unittest.TestCase):
         for task in witnesses:
             with self.assertRaisesRegex(ValueError, task):
                 verify(task)
+        verify()
+        prior = (log, jar_hash(log))
+        tasks = [task for task in witnesses if task.startswith('planner:')]
+        native = self.root / 'native.log'
+        reader = self.root / 'restart-reader.log'
+        native.write_text(''.join(f'> Task :{task} UP-TO-DATE\n' for task in tasks))
+        reader.write_text(log.read_text())  # Gradle may legitimately re-execute.
+        self.assertEqual(city_planner_evidence(prior, [native, reader]), log)
+        for invalid in (' SKIPPED', ' FROM-CACHE', ' NO-SOURCE', '', f' UP-TO-DATE\n> Task :{tasks[0]} UP-TO-DATE'):
+            reader.write_text(native.read_text().replace(' UP-TO-DATE', invalid, 1))
+            with self.assertRaisesRegex(ValueError, 'planner:'):
+                city_planner_evidence(prior, [native, reader])
+        reader.write_text('')
+        with self.assertRaisesRegex(ValueError, 'planner:'):
+            city_planner_evidence(prior, [native, reader])
+        log.write_text('changed')
+        with self.assertRaises(ArtifactDrift):
+            city_planner_evidence(prior, [native])
         src.with_name('AnotherTest.java').touch()
         with self.assertRaises(UnsupportedProfile):
             verify()
@@ -255,6 +274,40 @@ class ProfileChecks(unittest.TestCase):
         logs[1].write_text('drift')
         with self.assertRaisesRegex(ValueError, 'restart-read'):
             city_proofs(self.root, 'restart', 'authored_modded')
+
+    def test_only_proven_paired_native_lane_can_recheck_local_compilation(self):
+        repo = self.root / 'example'
+        repo.mkdir()
+        definition = repo / 'build.gradle'
+        definition.touch()
+        checks = Checks.__new__(Checks)
+        checks.by_id = {'example': repo}
+        checks.graph = {'example': {'tasks': ['verifyFull']}}
+        checks.reviews = {'repo-example': {'native': {'task': 'runGameTestServer'}}}
+        checks.work = checks.pack = self.root
+        checks.workers, checks.env, checks.completed_units = {}, {}, {}
+        checks.offline, checks.test_filter = True, None
+        first = self.root / 'unit.log'
+        first.write_text('unit')
+        with patch('pt_checks.run') as run, patch('pt_checks.results', return_value=[]):
+            def verify(paired):
+                checks.repository('example', self.root / 'native.log')
+                args, _, env, _ = run.call_args.args
+                self.assertIn('--no-build-cache', args)
+                self.assertIn('runGameTestServer', args)
+                self.assertIn(str(self.root / 'scripts/pt-verification.gradle'), args)
+                self.assertEqual('--rerun-tasks' in args, not paired)
+                self.assertEqual('GC_PT_COMPLETED_UNIT' in env, paired)
+            verify(False)
+            checks.completed_units['example'] = {first: jar_hash(first)}
+            verify(True)
+            definition.write_text('verifyCoverageInputs')
+            verify(False)
+            definition.write_text('')
+            first.write_text('tampered')
+            with self.assertRaises(ArtifactDrift):
+                verify(True)
+            self.assertEqual(run.call_count, 3)
 
     def test_native_coverage_requires_same_invocation_test(self):
         self.assertTrue(can_share_unit(True, ['verifyFull'], ''))

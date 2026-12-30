@@ -146,6 +146,24 @@ def city_programs(repo, text):
             raise ValueError(f'missing executed Underwater City contract: {task}')
 
 
+def city_planner_evidence(prior, native_logs=()):
+    # Only actual repository execution in this Checks instance can supply prior.
+    # Never turn an inherited pass, a standalone invocation or a failed program
+    # into eligibility for a later native run.
+    log, digest = prior
+    if not log.is_file() or jar_hash(log) != digest:
+        raise ArtifactDrift('City planner repository evidence changed')
+    for path in native_logs:
+        text = path.read_text(errors='replace')
+        for task, witness in CITY_PROGRAMS.items():
+            if not task.startswith('planner:'):
+                continue
+            outcomes = re.findall(rf'^> Task :{task}([^\n]*)$', text, re.M)
+            if outcomes != [' UP-TO-DATE'] and not (outcomes == [''] and re.search('^' + witness, text, re.M)):
+                raise ValueError(f'unverified City planner prerequisite: {task}')
+    return log
+
+
 def prepare_village_walls_fixture(repo):
     # These native cases require dry columns and an empty village search area.
     # A random ocean skips wall placement; its failure lectern then becomes a POI.
@@ -310,6 +328,7 @@ class Checks:
         self.test_filter = test_filter
         self.work, self.item, self.offline = work, item, offline
         self.completed_units = {}
+        self.city_planner = None
         self.workers = {}
         self.celestial_lock = threading.Lock()
         self.pack = work / PACK
@@ -390,6 +409,8 @@ class Checks:
             env.update(ART_ENV)
         if mid == 'underwater_city':
             env['ABYSSAL_WORK_ROOT'] = str(self.work / 'city-unit')
+            env['GC_PT_CITY_COHORT'] = str(self.work)
+            args.extend(['-I', str(self.pack / 'scripts/pt-city.gradle')])
         if mid == 'village_walls' and not unit:
             prepare_village_walls_fixture(repo)
         if mid == 'fission_reactors' and not unit:
@@ -427,12 +448,19 @@ class Checks:
         proofs = self.completed_units.get(mid) if can_share_unit(native, expected, definition) else None
         tasks = [] if unit else ['test', 'check']
         if proofs:
+            if any(not p.is_file() or jar_hash(p) != sha for p, sha in proofs.items()):
+                raise ArtifactDrift('unit evidence changed before native verification')
             env['GC_PT_COMPLETED_UNIT'] = str(repo.resolve())
+            # Only this paired native invocation may use Gradle's local input/output
+            # checks for compilation. The init script forces all other work afresh.
+            args.remove('--rerun-tasks')
         selection = ['--tests', self.test_filter] if self.test_filter else []
         if selection and (not unit or compile_only):
             raise ValueError('individual tests require a JVM test lane')
         run(args + [f'-P{k}={v}' for k, v in props.items()] + list(dict.fromkeys([*tasks, *expected])) + selection, repo, env, log)
         xml = results(repo, log, native, expected, compile_only=compile_only, unit_proofs=proofs)
+        if mid == 'underwater_city' and not unit and 'verifyGeneration' in expected:
+            self.city_planner = (log, jar_hash(log))
         if mid == 'fission_reactors' and not unit:
             debug = repo / 'run/gameTestServer/logs/debug.log'
             if 'Using 1 threads for parallel mod-loading' not in debug.read_text(errors='replace'):
@@ -477,9 +505,16 @@ class Checks:
             scenario, palette = CITY[name]
             root = self.work / name
             env.update(ABYSSAL_WORK_ROOT=str(root), ABYSSAL_ACCEPT_EULA='true', ABYSSAL_SHARED_GRADLE_CACHE='true')
+            planner = self.city_planner if scenario != 'bootstrap' else None
+            if planner:
+                city_planner_evidence(planner)
+                env['GC_PT_CITY_COHORT'] = str(self.work)
             run(['python3', 'scripts/run_metropolis_native.py', '--scenario', scenario, '--seed', '7182',
                  '--palette-profile', palette], self.by_id['underwater_city'], env, log)
-            return city_proofs(root, scenario, palette)
+            proofs = city_proofs(root, scenario, palette)
+            if planner:
+                proofs.append(city_planner_evidence(planner, proofs[1:]))
+            return proofs
         if name not in RUNTIME and name != 'server-kit':
             raise ValueError('unknown runtime suite')
         pair = self.item['pair']

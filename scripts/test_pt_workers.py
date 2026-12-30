@@ -27,6 +27,19 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(workers.slots(24, 64*g, 15*g, 2, 5*g), 3)
         self.assertEqual(workers.slots(24, 64*g, -1, 3, 5*g), 0)
 
+    def test_only_sealed_pair_verification_uses_smaller_workspace_reserve(self):
+        g = workers.GIB
+        usage = {'budget': 300_000_000_000, 'allocated': 236_347_695_104}
+        for action in ('test', 'resume'):
+            space = workers.worker_space(action, usage, 400*g)
+            self.assertEqual(workers.slots(16, 64*g, space, 0, 5*g), 2)
+            self.assertEqual(workers.worker_space(action, usage, 43*g), 3*g)
+            self.assertLess(workers.slots(16, 64*g, 3*g, 0, 5*g), 2)
+        for action in ('full', 'diff', 'release', 'build', 'unknown'):
+            space = workers.worker_space(action, usage, 400*g)
+            self.assertEqual(space, usage['budget'] - usage['allocated'] - 48*g)
+            self.assertLess(workers.slots(16, 64*g, space, 0, 5*g), 2)
+
     def test_admission_excludes_busy_cache_and_releases_after_failure(self):
         with ExitStack() as first, patch.object(workers, 'pressure', return_value='io pressure'):
             self.assertEqual(workers.acquire(self.root, 2, first), (self.root/'0', None))
