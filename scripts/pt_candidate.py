@@ -191,7 +191,7 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}
 
 
-def build(records, pack, report, cache, force=False, offline=False, rebuild=()):
+def build(records, pack, report, cache, force=False, offline=False, rebuild=(), *, workers=None):
     history = list(records.history())
     prior = history[-1] if history else None
     planned = versions(pack, report, prior)
@@ -213,6 +213,7 @@ def build(records, pack, report, cache, force=False, offline=False, rebuild=()):
     durable.mkdir(exist_ok=True)
     work = freeze(pack, report, durable)
     env = materialize(work, cache)
+    env.update(workers or {})
     frozen = work / PACK
     if prior:
         if not force:

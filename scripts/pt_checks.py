@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import time
+import threading
 import tomllib
 from xml.etree import ElementTree
 
@@ -106,7 +107,10 @@ def run(command, cwd, env, log):
 
 def gradle(env, offline):
     init = env.get('GC_PT_GRADLE_INIT')
-    return ['flock', '--wait', '1800', str(Path.home() / '.tmp/better-content-gradle.lock'), './gradlew',
+    owner = (['python3', '-B', str(Path(env['GC_PT_RELEASE_ROOT']) / 'scripts/pt_workers.py')]
+             if env.get('GC_PT_WORKERS') else
+             ['flock', '--wait', '1800', str(Path.home() / '.tmp/better-content-gradle.lock')])
+    return [*owner, './gradlew',
             '--no-daemon', '--max-workers=2', '-Pkotlin.compiler.execution.strategy=in-process',
             '--continue', '--no-build-cache', '--rerun-tasks',
             *(['--offline'] if offline else []), *(['-I', init] if init else [])]
@@ -295,6 +299,8 @@ class Checks:
         self.test_filter = test_filter
         self.work, self.item, self.offline = work, item, offline
         self.completed_units = {}
+        self.workers = {}
+        self.celestial_lock = threading.Lock()
         self.pack = work / PACK
         self.graph = manifest(self.pack)
         self.reviews = json.loads((self.pack / 'gradle/pt-policy.json').read_text())['reviewed']
@@ -331,7 +337,7 @@ class Checks:
 
     def repository(self, mid, log, unit=False):
         repo = self.by_id[mid]
-        env = self.env.copy()
+        env = {**self.env, **self.workers}
         args = gradle(env, self.offline)
         providers = self.work / 'typed'
         props = {}
@@ -360,7 +366,8 @@ class Checks:
             (repo / 'run-gametest').mkdir(exist_ok=True)
             (repo / 'run-gametest/eula.txt').write_text('eula=true\n')
         if mid in ('timed_expeditions', 'spirit_shard_trading'):
-            env['BC_CUSTOM_MOD_JAR_DIR'] = str(celestial_providers(self.work, self.stage))
+            with self.celestial_lock:
+                env['BC_CUSTOM_MOD_JAR_DIR'] = str(celestial_providers(self.work, self.stage))
             prop = 'celestialRuntime' if mid == 'spirit_shard_trading' else 'dimensionDrinkIncludeCelestialRuntime'
             props[prop] = 'false'
         if mid == 'timed_expeditions':

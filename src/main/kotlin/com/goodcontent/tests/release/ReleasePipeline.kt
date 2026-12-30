@@ -219,7 +219,8 @@ fun main(args: Array<String>) {
         val ready = pending.values.filter { mod -> mod.dependsOn.all { it in completed } }
         require(ready.isNotEmpty()) { "active-mod release dependencies contain a cycle: ${pending.keys.sorted()}" }
         val privateOutputs = Files.createTempDirectory(evidence, "mod-wave-")
-        val completedWave = withReleaseWorkers(Executors.newFixedThreadPool(jobs)) { wave ->
+        val width = if (ptVersions == null) jobs else System.getenv("GC_PT_WORKERS")?.toInt() ?: jobs
+        val completedWave = withReleaseWorkers(Executors.newFixedThreadPool(minOf(width, ready.size))) { wave ->
             val futures = ready.associateWith { mod ->
                 wave.submit {
                     build(root, workspace, evidence, staging, privateOutputs, mod, sourceUpdatesByRepository.getValue(mod.repository).let { update ->
@@ -468,7 +469,10 @@ internal fun build(
         }
         else -> emptyMap()
     }
-    runLogged(repository, lockedRuntimeCapture(nativeLock, runtime.output, staged, buildCommand), log, buildEnvironment, supervisorRoot = root)
+    val worker = if (ptVersion != null && System.getenv("GC_PT_WORKERS") != null)
+        root.resolve("scripts/pt_workers.py") else null
+    runLogged(repository, lockedRuntimeCapture(nativeLock, runtime.output, staged, buildCommand, worker), log,
+        buildEnvironment, supervisorRoot = root)
     require(Files.isRegularFile(staged) && jarDeclaresMod(staged, mod.modId)) { "${mod.artifact} does not declare ${mod.modId}" }
     val commit = localSourceIdentity(repository)
     require(commit == sourceUpdate.localCommit) { "source identity changed during build: ${mod.repository}" }
@@ -920,12 +924,14 @@ internal fun publishProviderWave(staging: Path, privateOutputs: Path, built: Lis
     }
 }
 
-internal fun lockedRuntimeCapture(lock: Path, raw: Path, output: Path, command: List<String>): List<String> {
+internal fun lockedRuntimeCapture(lock: Path, raw: Path, output: Path, command: List<String>, worker: Path? = null): List<String> {
     require(command.isNotEmpty())
-    // Keep the shared Gradle lock through the copy, before another build can
+    // Keep the private worker lease or serial lock through the copy, before another build can
     // replace build/libs. Annotation happens only on the private copy.
     val capture = "input=\"\$1\"; output=\"\$2\"; shift 2; \"\$@\" && cp -- \"\$input\" \"\$output\""
-    return listOf("flock", "--wait", "1800", lock.toString(), "bash", "-c", capture, "capture-release-runtime",
+    val owner = if (worker == null) listOf("flock", "--wait", "1800", lock.toString())
+        else listOf("python3", "-B", worker.toString())
+    return owner + listOf("bash", "-c", capture, "capture-release-runtime",
         raw.toString(), output.toString()) + command
 }
 

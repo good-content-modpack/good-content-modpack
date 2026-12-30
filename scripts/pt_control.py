@@ -198,6 +198,9 @@ def brief(report):
     live = report['active'] or {}
     phase = report.get('outcome') or live.get('phase', 'idle')
     lines = [f"PT {phase} | {report['free_gib']} GiB free"]
+    for worker in report.get('workers', []):
+        slot = 'waiting: ' + worker['waiting'] if 'waiting' in worker else 'cache ' + worker['worker']
+        lines.append(f"  {worker['repository']}: {slot}")
     launch = report.get('launch')
     if launch and not live and not launch.get('attempt') and launch['status'] != 'finished':
         lines.insert(0, f"Latest {launch['action']}: {launch['status']} ({launch['phase']}) "
@@ -248,7 +251,7 @@ def brief(report):
         names = report['unrun']
         lines.append('Unrun: ' + ', '.join(names[:8]) + (f' and {len(names)-8} more' if len(names) > 8 else ''))
     if not report['outcome'] and report['pending']:
-        lines.append(f"Queued: {report['pending']} (~{report['pending_known_estimate_s']//60} min known + "
+        lines.append(f"Queued: {report['pending']} (~{report['pending_known_estimate_s']//60} min known work + "
                      f"{report['pending_unknown']} untimed, excluding current); next: {', '.join(report['next'])}")
     shown = 0
     for why, rows in report['failures'].items():
@@ -289,6 +292,15 @@ def status(records, attempt=None, *, diagnostics=False):
         result['diagnostic'] = diagnostic_run
     if live:
         result.update(resources(live['pid']), run_elapsed_s=int(time.time() - live['started']))
+        result['workers'] = []
+        if live.get('id') and (not attempt or live.get('attempt') == str(attempt)):
+            for path in (root / ('diagnostics' if diagnostics else '') / 'workers' / live['id']).glob('*.json'):
+                try:
+                    worker = json.loads(path.read_text())
+                    if birth(worker['pid']) == worker['birth']:
+                        result['workers'].append(worker)
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
         work = None
         if not attempt and live['phase'] == 'packaging' and (root / 'pending.json').exists():
             request = records.get('pending.json')

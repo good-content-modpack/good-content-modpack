@@ -63,6 +63,15 @@ Full and Diff are RC requests, not publication requests. After admission a repla
 previous owner to stop, waits for its current workload to drain and takes the release lock. Stop
 without an ID targets the current owner. A checkout edit does not request replacement: the run
 uses detached committed sources, including the operative policy, harness and dependency pins.
+PT builds and repository checks can overlap independent mods. Each worker leases its own
+`~/.cache/good-content/gradle-workers/<number>` Gradle home and temp directory. The runner
+seeds separate copies from idle dependencies, never a shared worker cache. Admission considers
+CPU, available memory, storage headroom and live pressure. `status --brief` shows cache slots
+and waits. `GC_PT_SERIAL=1` selects the serial path, also used for custom Gradle homes and
+standalone retries. Provider waves publish only after completion, unit checks precede the same
+repo's native checks, and pack/City/runtime tiers drain workers before starting. Stop requests
+drain active commands; queued work cannot count as a pass.
+
 The suite runner queues behind the shared Gradle and pack runtime locks. Status uses authenticated
 plans/results; timings and process-tree RSS are estimates, not evidence. Pending time excludes the
 current suite and reports suites without a previous successful duration separately.

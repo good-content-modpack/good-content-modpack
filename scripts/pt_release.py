@@ -6,6 +6,7 @@ import pt_operator
 import pt_storage
 import pt_retention
 import pt_lifecycle
+import pt_workers
 from pt_control import (Control, StopRun, brief, capacity, failure_excerpt, mutex, recovery_commands,
                         retry_command, signal_run, status)
 import json
@@ -51,10 +52,14 @@ def environment_key(pack, offline):
 def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None, resume=False,
                 *, control=None, area='attempts', baseline=None, gate=False, offline=False):
     outcomes = {}
-    for name in names:
+    workers = getattr(control, 'workers', {})
+
+    def before(name):
         if control:
             control.boundary('checking', suite=name)
             capacity(records.root, 18 if name in RUNTIME else 12)
+
+    def execute(name):
         inputs = fingerprints[name]
         fingerprint = key(inputs)
         # A forced execution can neither inherit nor compare against an old pass.
@@ -71,7 +76,7 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             outcomes[name] = dict(receipt, status='inherited')
             records.put(Path(area) / attempt / 'inherited' / (name + '.json'), outcomes[name])
             print(f'{name}: inherited from {receipt["attempt"]}', flush=True)
-            continue
+            return
         reason = 'forced' if force else ('shadow reuse candidate' if receipt else 'no valid matching evidence')
         print(f'{name}: executing ({reason})', flush=True)
         base = Path(area) / attempt / name
@@ -104,8 +109,10 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
                 print(f'  {line}', file=sys.stderr)
             print('  After a relevant committed fix:', retry_command(name, attempt, offline), file=sys.stderr, flush=True)
         if gate and name in ('server-kit', 'smoke') and outcome['status'] != 'passed':
-            break
-    return outcomes
+            return False
+
+    pt_workers.schedule(names, int(workers.get('GC_PT_WORKERS', 1)), execute, before)
+    return {name: outcomes[name] for name in names if name in outcomes}
 
 
 def qualify(records, pack, report, item, cache, options, policy, control, baseline):
@@ -156,6 +163,7 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
                     row[1] = providers['components'][owner]['sha256']
     materialize(work, cache)
     checks = Checks(work, providers, options.offline, options.tests)
+    checks.workers = getattr(control, 'workers', {})
     reference = {'launch_id': control.state['id'], 'launched': control.state['started'],
                  'serial': item['serial'], 'work': str(work), 'owned': pt_storage.identity(work),
                  'order': names, 'graph': graph, 'inputs': inputs, 'commits': commits, 'policy': key(policy),
@@ -253,7 +261,8 @@ def dispatch(opts, pack, records, control):
                                       report['components'][n]['commit']})
             print(f"Diff from passing serial {baseline['serial']}; rebuild closure: {sorted(rebuild)}", flush=True)
         control.boundary('packaging', work=str(pack.parent), proposed=planned[PACK])
-        item = build(records, pack, report, cache, opts.force_build, opts.offline, rebuild)
+        item = build(records, pack, report, cache, opts.force_build, opts.offline, rebuild,
+                     workers=getattr(control, 'workers', {}))
         if not prior or prior['serial'] != item['serial']:
             try:
                 with pt_retention.maintenance(records.root, owner=control):
@@ -429,6 +438,8 @@ def launch(opts, pack, records, control, replace, cleanup):
                     try:
                         with pt_retention.maintenance(state, owner=control):
                             usage = pt_lifecycle.allocation()
+                            if not usage['review_required']:
+                                control.workers = pt_workers.prepare(control, usage)
                         break
                     except pt_retention.StorageBusy:
                         time.sleep(2)
