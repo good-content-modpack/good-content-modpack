@@ -338,6 +338,12 @@ class WorldAxiomSupervisorTests(unittest.TestCase):
     def test_interrupted_supervisor_child_owns_lock_until_publication(self):
         fixture = SupervisorFixture()
         self.addCleanup(shutil.rmtree, fixture.root)
+        # Stage and verify the real source archive before timing child publication.
+        # Resume still revalidates it and performs every successor launch write.
+        setup = fixture.run('archive-verified')
+        self.assertEqual(86, setup.returncode, setup.stderr)
+        self.assertIn('phase\tarchive-verified', (fixture.tx / 'phase-v2.tsv').read_text().splitlines())
+        self.assertFalse((fixture.control / 'active-successor-process-v2.tsv').exists())
         bin_dir = fixture.root / 'bin'
         bin_dir.mkdir()
         sync = bin_dir / 'sync'
@@ -381,7 +387,9 @@ with (root/'.lineage/supervisor.lock').open('rb') as lock:
                 deadline = time.monotonic() + 10
                 while not (fixture.root / 'publication-paused').exists():
                     self.assertIsNone(process.poll(), (fixture.root / 'first-supervisor.log').read_text())
-                    self.assertLess(time.monotonic(), deadline, 'child did not reach publication sync')
+                    if time.monotonic() >= deadline:
+                        self.fail('child did not reach publication sync: ' +
+                                  (fixture.root / 'first-supervisor.log').read_text()[-2048:])
                     time.sleep(0.01)
                 process.kill()
                 process.wait(timeout=5)
