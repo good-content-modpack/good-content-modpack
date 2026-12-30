@@ -142,7 +142,7 @@ qualifying; conflicting builds and sessions queue at the shared workload locks. 
 --diagnostics` and `stop --diagnostics` to target it. Follow up with a clean Diff or Full.
 
 `--force-build` applies to build and release, `--force-test` to test, release and resume.
-`--offline` requests offline Gradle resolution for mod builds and repository tests. It is **not** a
+`--offline` requests offline Gradle resolution for mod builds, repository tests and the Industrial Heat fixture. It is **not** a
 network sandbox. Do not claim offline qualification without testing all external tools and caches.
 New source inputs must be committed. Do not stash another developer's work or silently select old
 sources. The approved iteration is 0. Increment once per component on successful packaging, not

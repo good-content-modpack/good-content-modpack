@@ -504,6 +504,8 @@ class Checks:
             return [kit]
         run_id = f'pt-{time.time_ns()}'
         env.update(BC_TEST_RUN_ID=run_id, GC_PT_VALIDATE='1')
+        if name == 'industrial-heat':
+            env['GC_PT_OFFLINE'] = str(int(self.offline))
         if name == 'smoke':
             env['GC_PT_DUMP'] = run_id
         folder = self.pack / 'generated/test-evidence' / run_id / name

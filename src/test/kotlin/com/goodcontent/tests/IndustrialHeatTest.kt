@@ -19,6 +19,17 @@ class IndustrialHeatTest {
         max_heat = 400.0
     """.trimIndent()
 
+    @Test fun onlyOnlinePtCanResolveColdFixtureDependencies() {
+        val server = java.nio.file.Path.of("candidate/server")
+        val args = listOf("--no-daemon", "--max-workers=2", "-PheatApiDir=candidate/server/mods", "reobfHeatFixtureJar")
+        val pt = mapOf("GC_PT_VALIDATE" to "1")
+        val online = mapOf("GC_PT_OFFLINE" to "0")
+        assertEquals(listOf("./gradlew") + args, heatFixtureCommand(server, pt + online))
+        for (env in listOf(emptyMap(), online, pt, pt + ("GC_PT_OFFLINE" to "1"), pt + ("GC_PT_OFFLINE" to "invalid"))) {
+            assertEquals(listOf("./gradlew", "--offline") + args, heatFixtureCommand(server, env))
+        }
+    }
+
     @Test fun populationCannotBeEmptyDuplicateOrSilentlyLoseAnIntegration() {
         val roster = HeatContract.expected("qualify").map { mapOf("id" to it) }
         assertEquals(23, roster.size)

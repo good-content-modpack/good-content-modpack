@@ -178,6 +178,13 @@ internal object HeatContract {
     }
 }
 
+internal fun heatFixtureCommand(server: Path, env: Map<String, String>) = buildList {
+    add("./gradlew")
+    // Only an explicitly online PT run can populate a cold fixture cache.
+    if (env["GC_PT_VALIDATE"] != "1" || env["GC_PT_OFFLINE"] != "0") add("--offline")
+    addAll(listOf("--no-daemon", "--max-workers=2", "-PheatApiDir=${server.resolve("mods")}", "reobfHeatFixtureJar"))
+}
+
 internal class HeatSession(private val evidence: SessionEvidence) {
     private val mapper = jacksonObjectMapper()
     private val dir = evidence.directory
@@ -191,8 +198,7 @@ internal class HeatSession(private val evidence: SessionEvidence) {
 
     fun install(server: Path, client: Path) {
         val forge = evidence.root.resolve("test-support/forge")
-        Commands.run(listOf("./gradlew", "--offline", "--no-daemon", "--max-workers=2", "-PheatApiDir=${server.resolve("mods")}",
-            "reobfHeatFixtureJar"), forge, dir.resolve("fixture-build.log"))
+        Commands.run(heatFixtureCommand(server, System.getenv()), forge, dir.resolve("fixture-build.log"))
         val jar = Files.copy(forge.resolve("build/reobfHeatFixtureJar/output.jar"), dir.resolve("heat-fixture.jar"))
         java.util.jar.JarFile(jar.toFile()).use { archive ->
             require(archive.manifest.mainAttributes.getValue("MixinConfigs") == null &&
