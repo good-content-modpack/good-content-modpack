@@ -267,6 +267,11 @@ class SessionLifecycleTest {
             root.resolve("supervisor-discovery.log"), env, Duration.ofSeconds(30))
         val ids = java.nio.file.Files.readAllLines(inventory)
         check(ids.isNotEmpty() && ids.distinct().size == ids.size)
+        // The real supervisor uses sync -f on this filesystem. Drain writes left by
+        // packaging and previous fixtures before starting the timed transactions.
+        // A stalled or failed flush fails preparation; no case is retried or skipped.
+        Commands.run(listOf("sync", "-f", "--", root.toString()), tests,
+            root.resolve("supervisor-preflush.log"), env, Duration.ofMinutes(3))
         ids.chunked(4).forEachIndexed { index, batch ->
             val log = root.resolve("supervisor-python-$index.log")
             try {
