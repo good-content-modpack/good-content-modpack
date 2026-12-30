@@ -2,6 +2,10 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pt_release
 
 from pt_plan import PACK, git, plan, proposal
 from pt_snapshot import freeze
@@ -52,6 +56,39 @@ class Planning(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'differs from frozen index'):
             freeze(self.pack, plan(self.pack), self.pack.parent)
         self.assertEqual(len(list(self.pack.parent.glob('pt-sources-*/sources.json'))), 1)
+
+    def test_only_build_freezes_once_and_full_keeps_independent_verification(self):
+        (self.pack / 'gradle/pt-policy.json').write_text('{"schema":"gc.pt.policy.v1","mode":"shadow"}')
+        (self.pack / 'gradle/active-custom-mods.json').write_text('{"mods":[]}')
+        (self.pack / 'index.toml').write_text('files=[]')
+        git(self.pack, 'add', '.')
+        self.commit(self.pack, 'PT-Change: marginal')
+        for action, expected in [('build', 1), ('full', 2)]:
+            with self.subTest(action=action):
+                records = Mock(root=self.pack.parent / action)
+                records.root.mkdir()
+                records.history.return_value = []
+                opts = SimpleNamespace(action=action, force_build=False, offline=False)
+                def snapshot(pack, report, parent=None):
+                    return freeze(pack, report, parent or records.root)
+                with patch('pt_release.capacity'), patch('pt_release.pt_baseline.latest', return_value=None), \
+                     patch('pt_release.preflight'), patch('pt_release.pt_retention.register') as register, \
+                     patch('pt_release.freeze', side_effect=snapshot), \
+                     patch('pt_candidate.materialize', side_effect=RuntimeError('stop before Gradle')) as stage:
+                    with self.assertRaisesRegex(RuntimeError, 'stop before Gradle'):
+                        pt_release.dispatch(opts, self.pack, records, Mock())
+                snapshots = list(records.root.rglob('sources.json'))
+                self.assertEqual(expected, len(snapshots))
+                work = stage.call_args.args[0]
+                self.assertEqual(records.root / 'candidates', work.parent)
+                self.assertIn(work / 'sources.json', snapshots)
+                if action == 'build':
+                    register.assert_not_called()
+                else:
+                    verification = register.call_args.args[2]
+                    self.assertNotEqual(work, verification)
+                    self.assertIn(verification / 'sources.json', snapshots)
+                    self.assertFalse((verification / PACK / 'index.toml').samefile(work / PACK / 'index.toml'))
 
     def test_aggregate_once(self):
         self.assertEqual(proposal('0.2.5', 0, ['marginal'] * 5), '0.2.6')

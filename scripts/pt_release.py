@@ -238,8 +238,17 @@ def dispatch(opts, pack, records, control):
     if report['blockers']:
         raise ValueError(json.dumps(report['blockers']))
     control.boundary('freezing')
-    pack = freeze(pack, report) / PACK
-    pt_retention.register(records, control, pack.parent, 'verification')
+    # A standalone package has no subsequent verification checkout. Freeze once
+    # in the durable location. Keep no-op builds in normal snapshot retirement.
+    package_only = opts.action == 'build' and (opts.force_build or not prior or any(
+        row['proposed'] != prior['components'][name]['version'] for name, row in report['components'].items()))
+    if package_only:
+        durable = records.root / 'candidates'
+        durable.mkdir(exist_ok=True)
+        pack = freeze(pack, report, durable) / PACK
+    else:
+        pack = freeze(pack, report) / PACK
+        pt_retention.register(records, control, pack.parent, 'verification')
     planned = versions(pack, report, prior)
     opts.shipping = not prior or planned[PACK] != prior['components'][PACK]['version']
     policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
@@ -265,7 +274,7 @@ def dispatch(opts, pack, records, control):
             print(f"Diff from passing serial {baseline['serial']}; rebuild closure: {sorted(rebuild)}", flush=True)
         control.boundary('packaging', work=str(pack.parent), proposed=planned[PACK])
         item = build(records, pack, report, cache, opts.force_build, opts.offline, rebuild,
-                     workers=getattr(control, 'workers', {}))
+                     workers=getattr(control, 'workers', {}), package_only=package_only)
         if not prior or prior['serial'] != item['serial']:
             try:
                 with pt_retention.maintenance(records.root, owner=control):

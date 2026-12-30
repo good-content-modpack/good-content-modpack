@@ -191,7 +191,7 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}
 
 
-def build(records, pack, report, cache, force=False, offline=False, rebuild=(), *, workers=None):
+def build(records, pack, report, cache, force=False, offline=False, rebuild=(), *, workers=None, package_only=False):
     history = list(records.history())
     prior = history[-1] if history else None
     planned = versions(pack, report, prior)
@@ -211,7 +211,13 @@ def build(records, pack, report, cache, force=False, offline=False, rebuild=(), 
     # with its ledger, not under a disposable temp directory that can be reclaimed.
     durable = records.root / 'candidates'
     durable.mkdir(exist_ok=True)
-    work = freeze(pack, report, durable)
+    if package_only:
+        work = pack.parent
+        if (pack != work / PACK or work.parent != durable or work.resolve() != work
+                or json.loads((work / 'sources.json').read_text())['sources'] != report):
+            raise ValueError('expected a fresh durable package snapshot')
+    else:
+        work = freeze(pack, report, durable)
     env = materialize(work, cache)
     env.update(workers or {})
     frozen = work / PACK
