@@ -82,7 +82,9 @@ class ReleaseRuntimeInputUnitTest {
     @Test fun `City fixture startup settings and their test are not shipping Forge settings`() {
         val city = Files.createDirectories(root.resolve("underwater-city-dimension"))
         val production = productionFingerprint(city)
-        for (path in listOf("harness/config/fml.toml", "scripts/test_evidence_retention.py")) {
+        for (path in listOf("harness/config/fml.toml", "scripts/test_evidence_retention.py",
+            "scripts/synthetic_case.py", "scripts/test_restart.py", "scripts/test_metropolis_captures.py",
+            "scripts/test_metropolis_journey.py", "scripts/test_metropolis_native.py")) {
             val verification = sourceVerificationFingerprint(city)
             Files.createDirectories(city.resolve(path).parent)
             Files.writeString(city.resolve(path), "fixture only")

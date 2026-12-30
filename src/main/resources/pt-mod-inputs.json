@@ -10,7 +10,9 @@
     ],
     "underwater-city-dimension": [
       "scripts/gradle_isolated.sh", "scripts/locked_gradle.py",
-      "harness/config/fml.toml", "scripts/test_evidence_retention.py"
+      "harness/config/fml.toml", "scripts/test_evidence_retention.py",
+      "scripts/synthetic_case.py", "scripts/test_restart.py", "scripts/test_metropolis_captures.py",
+      "scripts/test_metropolis_journey.py", "scripts/test_metropolis_native.py"
     ],
     "cross-mod-fixes-and-tweaks": [
       "gradle/native-gametest-fixture.gradle", "scripts/verify-village-animal-pool-abi.groovy",
