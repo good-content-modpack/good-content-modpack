@@ -173,14 +173,21 @@ load_allowed_biomes() {
 atomic_write() {
   local target="$1"; shift
   local partial
+  # Standalone launch controls publish only their own file and directory entry.
+  # GNU sync FILE uses fsync; -f flushes the entire volume, including unrelated
+  # chunk writes. Keep those broad barriers for phases and multi-file commits.
+  local -a scope=(-f)
+  case "${1:-}" in
+    BC_PRESTIGE_SUCCESSOR_LAUNCH_INTENT_V1|BC_PRESTIGE_ACTIVE_SUCCESSOR_V2|BC_PRESTIGE_SHUTDOWN_V5) scope=() ;;
+  esac
   # A legacy/stale .partial must not redirect this write or obstruct a clean retry.
   partial="$(mktemp -- "${target}.partial.XXXXXXXX")" || return 1
   # Callers may run in an if/while condition, where Bash ignores errexit.
-  if ! printf '%s\n' "$@" > "$partial" || ! sync -f -- "$partial" || ! mv -T -- "$partial" "$target"; then
+  if ! printf '%s\n' "$@" > "$partial" || ! sync "${scope[@]}" -- "$partial" || ! mv -T -- "$partial" "$target"; then
     rm -f -- "$partial"
     return 1
   fi
-  sync -f -- "$(dirname -- "$target")"
+  sync "${scope[@]}" -- "$(dirname -- "$target")"
 }
 
 ensure_lineage() {
@@ -584,8 +591,8 @@ stop_failed_server() {
   request_successor_shutdown "$PROCESS_TRANSACTION"
   # Native shutdown owns the chunk I/O drain. Never move a candidate out
   # from under a live writer or kill it halfway through a region write.
-  local deadline=$((SECONDS+180))
-  while process_contract_is_live "$path" && (( SECONDS < deadline )); do sleep 1; done
+  local deadline=$((SECONDS+180)) delay=0.1
+  while process_contract_is_live "$path" && (( SECONDS < deadline )); do sleep "$delay"; delay=1; done
   if process_contract_is_live "$path"; then
     die "successor pid=$PROCESS_PID still draining after shutdown request; retaining process contract and world for recovery"
   fi
@@ -722,10 +729,11 @@ retain_axiom_evidence() {
       cmp -s -- "$source" "$target" && continue
       target="$root/$prefix-world-axiom-$suffix-$(date +%s%N).json"
     fi
-    cp -- "$source" "$target"
-    sync -f -- "$target"
+    cp -- "$source" "$target" || die "could not retain World Axiom evidence: $target"
+    sync -- "$target" || die "could not sync World Axiom evidence: $target"
   done
-  sync -f -- "$root"
+  # Also commit the sibling request and legacy health copies before shutdown.
+  sync -f -- "$root" || die "could not sync retained attempt evidence: $root"
 }
 
 restore_normal_axioms() {
@@ -917,9 +925,9 @@ run_successor_attempt() {
       || die "cannot publish successor process contract; Forge was not started"
     exec "$SCRIPT_DIR/run-forge.sh" "$@" 9>&-
   ) <&8 & SUCCESSOR_PID=$!
-  local handshake_deadline=$((SECONDS+10))
+  local handshake_deadline=$((SECONDS+10)) delay=0.1
   while [[ ! -e "$ACTIVE_PROCESS_FILE" && ! -L "$ACTIVE_PROCESS_FILE" ]] \
-    && kill -0 "$SUCCESSOR_PID" 2>/dev/null && (( SECONDS < handshake_deadline )); do sleep 1; done
+    && kill -0 "$SUCCESSOR_PID" 2>/dev/null && (( SECONDS < handshake_deadline )); do sleep "$delay"; delay=1; done
   if [[ ! -e "$ACTIVE_PROCESS_FILE" && ! -L "$ACTIVE_PROCESS_FILE" ]]; then
     # Only the parent can reconcile a failed publication without the contract:
     # it can wait for its own child rather than infer that a writer is gone.
