@@ -63,7 +63,24 @@ def inspect(root, name, iteration, previous):
             'license_files': git(root, 'ls-files', '--', ':(top,icase,glob)LICENSE*', ':(top,icase,glob)COPYING*').splitlines()}
 
 
-def plan(pack, baseline=None):
+def ledger_version(previous, proposed, iteration, used, promoted):
+    """Before the first promotion, record breaks but stay on the preparation line."""
+    prefix = f'{iteration}.0.'
+    if not promoted and not proposed.startswith(prefix):
+        # A minor may already have been consumed by an unqualified package.
+        # Leave its receipt untouched and resume *after* the last preparation build.
+        last = max((int(v.split('.')[2]) for v in used if v.startswith(prefix)), default=-1)
+        proposed = prefix + str(last + 1)
+    if proposed != previous:
+        # The first post-promotion break must not reclaim that old minor either.
+        while proposed in used:
+            if not proposed.endswith('.0') or proposed == prefix + '0':
+                raise ValueError(f'already consumed PT version {proposed}')
+            proposed = proposal(proposed, iteration, ['breaking'])
+    return proposed
+
+
+def plan(pack, baseline=None, *, history=None, promoted=False):
     manifest = json.loads((pack / 'gradle/active-custom-mods.json').read_text())
     names = [PACK] + [m['repository'] for m in manifest['mods']]
     if len(set(names)) != len(names) or not all(re.fullmatch('[a-z0-9-]+', n) for n in names):
@@ -79,6 +96,9 @@ def plan(pack, baseline=None):
         repo = pack if name == PACK else pack.parent / 'mod_source' / name
         try:
             report = inspect(repo, name, iteration, previous.get(name))
+            if history and not report['dirty']:
+                used = {item['components'][name]['version'] for item in history}
+                report['proposed'] = ledger_version(previous[name]['version'], report['proposed'], iteration, used, promoted)
             components[name] = report
             if report['dirty']:
                 blockers[name] = 'dirty worktree or index'
@@ -104,7 +124,11 @@ def main():
         records = Records(state)
         history = list(records.history())
         baseline = history[-1] if history else None
-    report = plan(pack, baseline)
+    if records:
+        from pt_baseline import latest
+        report = plan(pack, baseline, history=history, promoted=latest(records, history) is not None)
+    else:
+        report = plan(pack, baseline)
     if not report['blockers']:
         from pt_candidate import versions
         try:

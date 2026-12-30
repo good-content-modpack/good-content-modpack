@@ -234,7 +234,7 @@ def dispatch(opts, pack, records, control):
         reason = 'Full qualification' if opts.action == 'full' else 'No canonical baseline: bootstrapping Diff with Full'
         print(reason + ': forcing every mod rebuild and every check. For development use retry or verify-changes.', flush=True)
     capacity(records.root, 48 if opts.action in ('full', 'diff', 'build', 'release') else 32)
-    report = plan(pack, prior)
+    report = plan(pack, prior, history=history, promoted=baseline is not None)
     if report['blockers']:
         raise ValueError(json.dumps(report['blockers']))
     control.boundary('freezing')
@@ -370,7 +370,7 @@ def main():
             if not history or history[-1].get('rejected') or (state / 'pending.json').exists():
                 raise ValueError('need an intact sealed candidate and no pending package')
             prior = history[-1]
-            report = plan(pack, prior)
+            report = plan(pack, prior, history=history, promoted=pt_baseline.latest(records, history) is not None)
             planned = versions(pack, report, prior)
             commits = {n: row['commit'] for n, row in report['components'].items()}
             policy = json.loads((pack / 'gradle/pt-policy.json').read_text())

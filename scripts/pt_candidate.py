@@ -197,6 +197,10 @@ def build(records, pack, report, cache, force=False, offline=False, rebuild=(), 
     planned = versions(pack, report, prior)
     identical = prior and prior['components'][PACK]['version'] == planned[PACK]
     if prior:
+        for name, version in planned.items():
+            if version != prior['components'][name]['version'] and any(
+                    item['components'][name]['version'] == version for item in history):
+                raise ValueError(f'{name}: already consumed PT version {version}')
         validate_files(prior, ledger_only=True)
         if prior.get('rejected') and (identical or not force):
             raise ValueError('rejected package requires a fresh --force-build candidate')

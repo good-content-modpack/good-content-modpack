@@ -32,8 +32,11 @@ including failed candidates, not the last public release. Format (abbreviated):
 
 Include every active repository. This file is a planning input, not trusted evidence. For each
 commit since that baseline, include exactly one Git trailer `PT-Change: breaking`,
-`PT-Change: marginal` or `PT-Change: none`. A break takes precedence and resets the marginal
-number. Otherwise marginal changes increment it once per candidate. Use `none` only after checking
+`PT-Change: marginal` or `PT-Change: none`. Until the first successful promotion, keep the pack
+and mods on `x.0.z`: document breaking impacts and migrations, but advance `z` once per changed
+component. Never relabel an existing package. If an unpromoted minor was consumed, resume after
+the highest consumed `x.0.z` for that component. After promotion, a break takes precedence and
+uses the next unused minor with `z` reset to zero. Otherwise marginal changes increment `z` once per candidate. Use `none` only after checking
 that shipping inputs are unaffected. Test code inside `src/main` can ship. Pack changes are
 classified separately; review the pack-level effect of dependency updates before packaging.
 Versions are proposals until successful packaging. Development display suffixes describe the

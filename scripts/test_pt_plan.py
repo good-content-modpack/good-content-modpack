@@ -103,6 +103,26 @@ class Planning(unittest.TestCase):
         self.assertIn('+dev.', report['components']['example']['display'])
         self.assertEqual(report['components'][PACK]['display'], 'PT 0.2.5')
 
+    def test_preparation_stays_on_zero_minor_and_does_not_reuse_consumed_versions(self):
+        def package(pack, mod):
+            return {**self.baseline, 'components': {n: {**row, 'version': pack if n == PACK else mod}
+                    for n, row in self.baseline['components'].items()}}
+        prior = package('0.0.15', '0.0.1')
+        consumed = package('0.1.0', '0.1.0')
+        history = [prior, consumed]
+        def planned(rows, promoted=False):
+            report = plan(self.pack, rows[-1], history=rows, promoted=promoted)
+            self.assertFalse(report['blockers'])
+            return [report['components'][n]['proposed'] for n in (PACK, 'example')]
+        self.assertEqual(planned(history), ['0.0.16', '0.0.2'])
+        self.assertEqual(planned(history, True), ['0.1.0', '0.1.0'])
+        history.append(package('0.0.16', '0.0.2'))
+        self.assertEqual(planned(history), ['0.0.16', '0.0.2'])
+        self.commit(self.mod, 'PT-Change: breaking')
+        self.assertEqual(planned(history), ['0.0.16', '0.0.3'])
+        self.assertEqual(planned(history, True), ['0.0.16', '0.2.0'])
+        self.assertEqual(planned([prior], True), ['0.0.15', '0.1.0'])
+
     def test_dirty_index_and_untracked_file_are_both_blockers(self):
         self.assertEqual(plan(self.pack)['components']['example']['proposed'], '0.0.0')
         for repo in (self.pack, self.mod):

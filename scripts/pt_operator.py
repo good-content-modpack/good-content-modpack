@@ -260,7 +260,8 @@ def overview(records, pack, result, diagnostics):
     if prior:
         result['package'] = {'serial': prior['serial'], 'version': prior['components'][PACK]['version']}
     try:
-        report = plan(pack, prior)
+        from pt_baseline import latest
+        report = plan(pack, prior, history=history, promoted=latest(records, history) is not None)
         if report['blockers']:
             result['blockers'] = report['blockers']
             result['next_action'] = 'Resolve source blockers: plan --brief'
