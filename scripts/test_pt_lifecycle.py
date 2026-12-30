@@ -24,6 +24,7 @@ class StorageLifecycle(unittest.TestCase):
         base = Path(base)
         inputs = {'suite': 'repo-example', 'revision': revision or base.name}
         plan = dict(order=['repo-example'], serial=1, commits={PACK: inputs['revision']},
+                    work=str(self.root / '.tmp' / ('pt-sources-' + base.name)), owned=[1, 2],
                     inputs={'repo-example': inputs}, tests=tests)
         self.records.put(base / 'plan.json', plan)
         suite = base / 'repo-example'
@@ -89,6 +90,28 @@ class StorageLifecycle(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lifecycle.review(self.records, ref, reason, unreproducible=True)
         self.assertFalse(self.review(unreproducible=True)['verified'])
+
+    def test_consumer_release_requires_separate_operator_binding_and_is_not_a_repair(self):
+        history = [dict(serial=i) for i in range(1, 4)]
+        base = Path('attempts/1')
+        plan = self.records.get(base / 'plan.json')
+        retired = dict(work=plan['work'], owned=plan['owned'])
+        self.records.put('workspace-disposals/pt-sources-1.json', retired)
+        with patch('pathlib.Path.home', return_value=self.root):
+            self.assertEqual(lifecycle.keep_pairs(self.records, history), {1, 2, 3})
+            self.records.put('retired-consumers/attempts/1/release.json', dict(
+                package=key(history[0]), workspace=key(retired), execution=str(base),
+                reason='retire obsolete distribution', incident=lifecycle.incident(self.records, base, plan)))
+            self.assertEqual(lifecycle.keep_pairs(self.records, history), {2, 3})
+            self.assertFalse(lifecycle.reviewed(self.records, base, plan))
+            self.assertEqual(self.records.get(base / 'repo-example/result.json')['status'], 'failed')
+            with self.assertRaises(ValueError):
+                lifecycle.keep_pairs(self.records, [dict(serial=1, build=9), *history[1:]])
+            self.attempt('attempts/2', 'failed')
+            self.assertEqual(lifecycle.keep_pairs(self.records, history), {1, 2, 3})
+            Path(plan['work']).mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                lifecycle.retired_consumer(self.records, base, plan, history[0])
 
     def test_rolling_pins_and_distinct_promoted_rollback(self):
         history = [dict(serial=i, build=i+199) for i in range(1, 17)]

@@ -73,7 +73,7 @@ def stopped_install(records, base, plan, item, protected):
 
 
 def package_outputs(records, item, protected, replacement, busy, apply):
-    """Compact only superseded, retained packages. Their Git trees back source review."""
+    """Inspect build intermediates before retiring superseded package checkouts."""
     work = Path(item['work'])
     serial = item['serial']
     marker = Path('package-scratch') / f'{serial:08}.json'

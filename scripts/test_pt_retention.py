@@ -98,7 +98,7 @@ class Retirement(unittest.TestCase):
                 with Control(root, 'test').own():
                     self.fail('test admitted during cleanup')
 
-    def package(self):
+    def package(self, *, checkout=False, rejected=False):
         work = self.records.root / 'candidates/pt-sources-sealed'
         work.mkdir(parents=True, mode=0o700)
         dist = work / PACK / 'dist/pt-1-build-2'
@@ -125,8 +125,62 @@ class Retirement(unittest.TestCase):
             pair[side + '_sha256'] = proofs[str(archive)] = jar_hash(archive)
         item = dict(schema='gc.pt.packaged.v1', work=str(work), serial=2, proofs=proofs, pair=pair,
                     previous=key(self.records.get('packages/00000001.json')))
+        if checkout:
+            for path in self.clone.iterdir():
+                if path.name not in self.metadata:
+                    path.rename(work / PACK / path.name)
+            item.update(components={PACK: dict(commit=self.commits[PACK], version='0.0.2')}, typed={})
+        if rejected:
+            item['rejected'] = {PACK: dict(commit=self.commits[PACK])}
+            item['components'][PACK]['commit'] = '0' * 40
         self.records.put('packages/00000002.json', item)
         return item
+
+    def advance(self, item):
+        serial = item['serial'] + 1
+        result = dict(serial=serial, previous=key(item), proofs={}, work=str(self.home / str(serial)),
+                      components={PACK: dict(commit=self.commits[PACK], version=f'0.0.{serial}')})
+        self.records.put(f'packages/{serial:08}.json', result)
+        return result
+
+    def test_rollback_retains_proofs_without_duplicate_checkout_then_expires(self):
+        item = self.package(checkout=True)
+        work = Path(item['work'])
+        repo = work / PACK
+        self.sweep()
+        self.assertTrue((repo / '.git').exists())
+        newer = self.advance(item)
+        pin = self.records.root / 'pins/2'
+        pin.parent.mkdir()
+        pin.touch()
+        self.sweep()
+        self.assertTrue((repo / '.git').exists())
+        pin.unlink()
+        self.assertEqual(self.sweep(False)[str(work)]['checkouts'], 1)
+        self.assertTrue((repo / '.git').exists())
+        (repo / 'source').write_text('unmerged')
+        self.assertIn('unexpected edits', self.sweep()[str(work)])
+        (repo / 'source').write_text('source')
+        self.assertEqual(self.sweep()[str(work)]['checkouts'], 1)
+        self.assertFalse((repo / '.git').exists())
+        self.assertFalse((repo / 'source').exists())
+        for p, digest in item['proofs'].items():
+            self.assertEqual(jar_hash(Path(p)), digest)
+        self.advance(newer)
+        (repo / '.git').mkdir()
+        self.assertIn('retired checkout replaced', self.sweep()[str(work)])
+        (repo / '.git').rmdir()
+        self.assertEqual(self.sweep()[str(work)]['files'], 2)
+        self.assertFalse(Path(item['pair']['server']).exists())
+        self.assertEqual(len(list(self.records.history())), 4)
+
+    def test_rejected_pair_never_expires_with_checkout(self):
+        item = self.package(checkout=True, rejected=True)
+        self.advance(self.advance(item))
+        self.assertEqual(self.sweep()[item['work']]['checkouts'], 1)
+        self.sweep()
+        for p, digest in item['proofs'].items():
+            self.assertEqual(jar_hash(Path(p)), digest)
 
     def test_deferred_package_retried_from_ledger_only_when_idle(self):
         item = self.package()

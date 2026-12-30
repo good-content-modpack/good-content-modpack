@@ -511,18 +511,27 @@ def _sweep(records, live, apply, *, report_unmanaged=False):
         if Path(location).parent != records.root / 'candidates':
             continue  # never adopt legacy roots
         try:
-            if item.get('rejected'):
-                report[location] = 'retained: rejected candidate'
-                continue
             if item['serial'] not in keep:
                 shared = consumers.union(*(map(Path, other['proofs']) for other in history if other is not item))
                 report[location] = pt_disposal.expire(records, item, live, protected, shared, apply=apply,
                                                        busy=busy, inspect_clone=inspect_clone, relative=_relative)
                 continue
-            report[location] = package_inputs(records, item, protected, apply=apply)
-            scratch = pt_scratch.package_outputs(records, item, protected, latest_pair, busy, apply)
-            if scratch:
-                report[location]['iteration'] = scratch
+            if item.get('rejected'):
+                report[location] = {'retained': 'retained: rejected candidate'}
+            else:
+                report[location] = package_inputs(records, item, protected, apply=apply)
+                scratch = pt_scratch.package_outputs(records, item, protected, latest_pair, busy, apply)
+                if scratch:
+                    report[location]['iteration'] = scratch
+            # Source review, build reuse and publication select the latest candidate only.
+            # Retained pairs still need their original proofs, providers and ZIPs, not 53 clones.
+            if (latest_pair and item['serial'] < latest_pair['serial'] and item.get('pair')
+                    and not os.path.lexists(records.root / 'pins' / str(item['serial']))):
+                stats = pt_disposal.expire(records, item, live, protected, consumers, apply=apply,
+                                           busy=busy, inspect_clone=inspect_clone, relative=_relative,
+                                           checkouts_only=True)
+                if stats:
+                    report[location].update(checkouts=stats['checkouts'], tracked_files=stats['tracked_files'])
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
             report[location] = f'retained: {error}'
     for location, owner in owners.items():

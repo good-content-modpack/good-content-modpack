@@ -260,7 +260,7 @@ Additional idle cleanup is scoped to independent evidence:
   package identity in `reproductions/`, without a second consumption. Retire redundant detached
   checkouts, verified cache copies and unreferenced build outputs, not either ZIP, staged artifacts,
   typed providers or proof files. For older retained packages only pre-seal untracked build
-  intermediates are eligible after version advancement. Their Git trees remain for source review.
+  intermediates are eligible after version advancement. Source review uses the latest candidate.
 - A signed `stopped` attempt has no summary. Even while a failure remains open, a verified
   **passing** runtime session from that attempt can release private installation JARs in `mods/`
   and `libraries/` predating its result. This exception does not touch worlds, failed sessions,
@@ -287,9 +287,18 @@ manual review; successful and resolved session data are restricted to runner-own
 Keep the latest development pair, the last two distinct promoted serials, and any serial with a
 `pins/SERIAL` entry under PT state (decimal, no padding; pin before retirement). Before the first
 promotion retain Builds 212/213 and the two newest nonrejected pairs. Unresolved consumers and
-rejected candidates stay protected. Older sealed pairs and their disposable checkouts and build
-outputs retire under `disposals/` with signed intent and completion. Archived versions, hashes,
-source manifests, staged providers, canonical inventories and qualification records remain; an
+rejected pairs stay protected. An explicit operator retirement of a historical consumer's ZIP
+hold requires an absent workspace, its signed `workspace-disposals/` record, and a separate
+signed `retired-consumers/` decision binding the exact package, execution, disposal and incident. This
+neither resolves the incident nor overrides another consumer, pin or rollback hold.
+
+Once superseded by a newer nonrejected package, unpinned retained pairs (including rejected
+pairs) can shed their detached checkouts under `package-checkouts/` with signed intent and
+completion. The latest candidate retains its source for review and publication. No sealed ZIP,
+proof or typed provider is removed by checkout retirement. When no holds remain, sealed pairs
+and disposable build outputs retire under `disposals/` with signed intent and completion.
+Archived versions, hashes, source manifests, staged providers, canonical inventories and
+qualification records remain; an
 expired ZIP is not available for execution. Do not interpret an absent archive without a matching
 intent as retirement. In-flight or unbound
 fixtures, legacy directories without identity, and unexpected

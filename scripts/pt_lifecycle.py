@@ -157,6 +157,23 @@ def reviewed(records, base, plan):
     return True
 
 
+def retired_consumer(records, base, plan, package):
+    """A separate operator decision may release a disposed fixture's ZIP hold, never its failure."""
+    row = optional(records, Path('retired-consumers') / base / 'release.json')
+    if not row:
+        return False
+    work = Path(plan['work'])
+    if (work.parent != Path.home() / '.tmp' or not re.fullmatch(r'pt-sources-[\w-]+', work.name)
+            or os.path.lexists(work) or plan['serial'] != package['serial']):
+        raise ValueError('retired consumer identity conflict')
+    retired = records.get(Path('workspace-disposals') / (work.name + '.json'))
+    if (retired['work'] != str(work) or plan.get('owned', retired['owned']) != retired['owned']
+            or not row['reason'].strip() or row['package'] != key(package) or row['workspace'] != key(retired)
+            or row['execution'] != str(base) or row['incident'] != incident(records, base, plan)):
+        raise ValueError('retired consumer binding changed')
+    return True
+
+
 def keep_pairs(records, history):
     """Rolling distribution window plus explicit pins and unresolved consumers."""
     good = [item['serial'] for item in history if not item.get('rejected')]
@@ -180,6 +197,7 @@ def keep_pairs(records, history):
     for base, plan in plans(records):
         if plan['serial'] in keep or (records.root / 'disposals' / f"{plan['serial']:08}" / 'done.json').is_file():
             continue
-        if incident(records, base, plan)['issues'] and not reviewed(records, base, plan):
+        if (incident(records, base, plan)['issues'] and not reviewed(records, base, plan)
+                and not retired_consumer(records, base, plan, history[plan['serial'] - 1])):
             keep.add(plan['serial'])
     return keep
