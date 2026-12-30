@@ -1,3 +1,4 @@
+import io
 import os
 from pathlib import Path
 import signal
@@ -81,6 +82,22 @@ class LineageFixtureBoundariesUnit(unittest.TestCase):
         self.assertFalse(root.exists())
         with self.assertRaises(LookupError):
             supervisor.FIXTURE_WORKSPACE.get()
+
+    def test_fixture_timeout_reports_last_phase_before_owner_cleanup(self):
+        owner = supervisor.WorldAxiomSupervisorTests()
+        owner.setUp()
+        self.addCleanup(owner.doCleanups)
+        fixture = supervisor.SupervisorFixture(mode='bad_axiom_digest')
+        def timeout(command, *, output, **kwargs):
+            output.write('publishing archive checksum')
+            raise subprocess.TimeoutExpired(command, 120)
+        with patch.object(supervisor, 'run_isolated_fixture', side_effect=timeout) as run, \
+                patch('sys.stderr', new_callable=io.StringIO) as log:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                fixture.run()
+            run.assert_called_once()
+            self.assertIn('bad_axiom_digest', log.getvalue())
+            self.assertIn('publishing archive checksum', log.getvalue())
 
     def test_fixture_cleanup_signals_owned_group_before_reaping_even_on_timeout(self):
         for exit_state, timeout, return_code in [(object(), 1, 86), (None, 0, -9)]:

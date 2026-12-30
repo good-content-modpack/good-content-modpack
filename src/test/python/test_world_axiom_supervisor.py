@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -174,8 +175,18 @@ while request.exists() and not (control/'shutdown-request-v5.tsv').exists(): tim
 
     def run(self, interrupt=None, *, cwd=None, **env):
         invocation = self.root / ('invocation-' + str(len(list(self.root.glob('invocation-*.log')))) + '.log')
-        with invocation.open('w') as output:
-            result = run_isolated_fixture(self.command, env=self.environment(interrupt, **env), cwd=cwd, output=output)
+        started = time.monotonic()
+        try:
+            with invocation.open('w') as output:
+                result = run_isolated_fixture(self.command, env=self.environment(interrupt, **env), cwd=cwd, output=output)
+        except subprocess.TimeoutExpired as error:
+            # The test owner cleans its temporary root, and the batch watchdog
+            # can fire before unittest prints its final traceback. Emit now.
+            print(f'{self.mode}: {error}\n{invocation.read_text(errors="replace")[-2048:]}',
+                  file=sys.stderr, flush=True)
+            raise
+        print(f'{self.mode}: supervisor exit {result.returncode} after {time.monotonic()-started:.2f}s',
+              file=sys.stderr, flush=True)
         result.stdout = ''
         result.stderr = invocation.read_text()
         with (self.root / 'test-invocations.log').open('a') as log:
