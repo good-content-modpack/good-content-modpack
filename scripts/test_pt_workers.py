@@ -104,7 +104,7 @@ class WorkerTests(unittest.TestCase):
                 self.assertTrue((records.root/f'attempts/1/unit-{name[5:]}/result.json').exists())
                 pair.wait()
             if name == 'tele-soak':
-                self.assertEqual(len(list((records.root/'attempts/1').glob('repo-*/result.json'))), 2)
+                self.fail('runtime gate admitted after a failed parallel suite')
             log.write_text(name)
             if name == 'repo-a':
                 raise ValueError('fixture failure')
@@ -112,8 +112,19 @@ class WorkerTests(unittest.TestCase):
         with control.own():
             rows = execute_all(records, names, dict.fromkeys(names, {}), run, {'mode': 'shadow'}, True,
                                '1', control=control, gate=True)
-        self.assertEqual(list(rows), names)
+        self.assertEqual(list(rows), names[:-1])
+        self.assertEqual(len(list((records.root/'attempts/1').glob('repo-*/result.json'))), 2)
+        self.assertFalse((records.root/'attempts/1/tele-soak').exists())
         self.assertEqual([k for k, v in rows.items() if v['status'] != 'passed'], ['repo-a'])
+
+    def test_exclusive_gate_runs_only_after_successful_peers_drain(self):
+        finished = set()
+        def execute(name):
+            if name == 'smoke':
+                self.assertEqual(finished, {'repo-a', 'repo-b'})
+            finished.add(name)
+        workers.schedule(['repo-a', 'repo-b', 'smoke'], 2, execute, lambda _: None)
+        self.assertIn('smoke', finished)
 
     def test_rail_witness_suite_drains_peers_and_blocks_next_launch(self):
         coordinator = threading.get_ident()

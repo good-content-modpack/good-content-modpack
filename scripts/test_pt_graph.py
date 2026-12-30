@@ -185,10 +185,13 @@ class ProfileChecks(unittest.TestCase):
             calls.append(name)
             raise {'missing': PrerequisiteError, 'unknown': UnsupportedProfile, 'changed': ArtifactDrift}[name](name)
         order = ['missing', 'unknown', 'changed', 'never']
+        for i in (0, 1):
+            rows = execute_all(records, order[i:], dict.fromkeys(order, {}), fail, {'mode': 'shadow'}, False, str(i+1), 1)
+            self.assertEqual(list(rows), [order[i]])
         with self.assertRaises(ArtifactDrift):
-            execute_all(records, order, dict.fromkeys(order, {}), fail, {'mode': 'shadow'}, False, '1', 1)
+            execute_all(records, order[2:], dict.fromkeys(order, {}), fail, {'mode': 'shadow'}, False, '3', 1)
         self.assertEqual(calls, order[:-1])
-        self.assertEqual([records.get(f'attempts/1/{n}/result.json')['status'] for n in calls],
+        self.assertEqual([records.get(f'attempts/{i}/{n}/result.json')['status'] for i, n in enumerate(calls, 1)],
                          ['blocked', 'unsupported', 'interrupted'])
 
     def test_metropolis_requires_every_pure_program_not_gradle_or_junit_success(self):

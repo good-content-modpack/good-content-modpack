@@ -7,9 +7,88 @@ import subprocess
 
 from pt_candidate import closure, manifest, MOD_INPUTS
 from pt_checks import RUNTIME
-from pt_inputs import materialize, tree
+from pt_inputs import key, materialize, tree
 from pt_plan import git, PACK
 from pt_snapshot import freeze, jar_hash
+
+
+def _confirmation(records, base, name, failed, commits, serial):
+    """Only a complete, independently finalized single-suite retry is repair evidence."""
+    plan = records.get(base / 'plan.json')
+    if (plan.get('source') != str(failed) or plan['order'] != [name] or plan.get('tests')
+            or plan.get('flake') or plan.get('incident') or (records.root / base / 'end.json').exists()
+            or not (records.root / base / 'summary.json').is_file()):
+        return None
+    inputs = plan['inputs'][name]
+    if ((name in (*RUNTIME, 'server-kit') and plan['serial'] != serial) or
+            any(plan['commits'].get(n) != commits.get(n) for n in [PACK, *inputs.get('dependencies', {})])):
+        return None
+    start = records.get(base / name / 'start.json')
+    result = records.get(base / name / 'result.json')
+    summary = records.get(base / 'summary.json')
+    if (inputs['suite'] != name or result['status'] != 'passed'
+            or summary['status'] != 'diagnostic-passed' or summary['failures'] or summary['unrun']
+            or summary['results'] != {name: result} or summary['attempt'] != base.name
+            or result['attempt'] != base.name or not summary['serial'] == result['serial'] == plan['serial']
+            or start['inputs'] != inputs or result['fingerprint'] != key(inputs) or not result['proofs']
+            or any(not Path(p).is_file() or Path(p).resolve() != Path(p) or jar_hash(Path(p)) != digest
+                   for p, digest in result['proofs'].items())):
+        return None
+    return result['fingerprint']
+
+
+def pending_repairs(records, commits, serial):
+    """Walk real starts across both lanes. Stopping before summary cannot erase a failure."""
+    from pt_operator import attempts
+    from pt_control import active
+    bases = attempts(records, 'attempts') + attempts(records, 'diagnostics')
+    finished, recent, pending = set(), {}, {}
+    for base in sorted(bases, key=lambda p: int(p.name), reverse=True):
+        for start in (records.root / base).glob('*/start.json'):
+            name = start.parent.name
+            if name in finished:
+                continue
+            path = base / name / 'result.json'
+            if not (records.root / path).is_file():
+                lane = records.root if base.parts[0] == 'attempts' else records.root / 'diagnostics'
+                if (active(lane) or {}).get('attempt') == base.name:
+                    continue
+                status = 'interrupted'
+            else:
+                status = records.get(path)['status']
+            if status == 'passed' and base.parts[0] == 'diagnostics':
+                recent.setdefault(name, []).append(base)
+                continue
+            finished.add(name)
+            if status == 'passed':
+                continue  # A later actual RC pass supersedes historical incidents.
+            passes = recent.get(name, [])[:2]
+            proofs = [_confirmation(records, b, name, base, commits, serial) for b in passes]
+            if len(proofs) == 2 and proofs[0] and proofs[0] == proofs[1]:
+                continue
+            pending[name] = dict(failure=str(base), latest=(passes or [base])[0].name,
+                                 confirmed=int(bool(proofs and proofs[0])))
+    return pending
+
+
+def repair_message(pending):
+    return 'Repair gate: two consecutive matching isolated passes required. Only a shipping fix for an exact-artifact check can use build first.\n' + '\n'.join(
+        f"  {name} {row['confirmed']}/2: ./release.main.kts retry --suite {name} --attempt {row['latest']}"
+        for name, row in sorted(pending.items()))
+
+
+def admit(opts, pending, shipping):
+    if not pending:
+        return None
+    # A real runtime fix may require new bytes. Allow packaging ONLY, never a combined run.
+    if (opts.action == 'build' and shipping and not opts.force_build
+            and set(pending) <= {*RUNTIME, 'server-kit'}):
+        return None
+    if opts.action == 'retry' and opts.suite and len(opts.suite) == 1 and opts.suite[0] in pending:
+        row = pending[opts.suite[0]]
+        if opts.attempt is None or str(opts.attempt) in (row['latest'], Path(row['failure']).name):
+            return row['failure']
+    raise ValueError(repair_message(pending))
 
 
 def previous(records, attempt=None):
@@ -22,7 +101,8 @@ def previous(records, attempt=None):
 
 
 def select(records, opts, graph, names, inputs, prior):
-    base, plan = previous(records, opts.attempt)
+    repair = getattr(opts, 'repair', None)
+    base, plan = previous(records, Path(repair).name if repair else opts.attempt)
     if opts.failed:
         selected = set()
         for name in plan['order']:
@@ -53,7 +133,7 @@ def select(records, opts, graph, names, inputs, prior):
         for name in selected:
             for kind in ('diagnostics', 'attempts'):
                 for later in (records.root / kind).glob(f'*/{name}/start.json'):
-                    if int(later.parent.parent.name) > int(base.name):
+                    if not repair and int(later.parent.parent.name) > int(base.name):
                         raise ValueError(f'{name}: newer attempt exists; compare with it instead')
             old = plan['inputs'].get(name, {})
             if not relevant(name, old, inputs[name], prior):

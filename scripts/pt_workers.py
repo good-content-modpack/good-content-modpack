@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from threading import Event
 import time
 
 from pack_test_children import main as supervise
@@ -170,11 +171,26 @@ def worker(command):
         info.unlink(missing_ok=True)
 
 
-def schedule(names, width, execute, before):
-    """Drain before any pack/City/runtime gate. A repo owns its checkout through proof capture."""
+def schedule(names, width, execute, before, *, stopped=None):
+    """Stop admitting on failure. Drain all admitted work, including its proof capture."""
     running = {}
+    if stopped is None:
+        stopped = Event()
+
+    def checked(name):
+        if stopped.is_set():
+            return
+        try:
+            if execute(name) is False:
+                stopped.set()
+        except BaseException:
+            stopped.set()
+            raise
+
     with ThreadPoolExecutor(max_workers=width) as pool:
         for name in names:
+            if stopped.is_set():
+                break
             # Rail's extra witness JVM timed out connecting under concurrent
             # GameTest writeback. Drain peers for that suite, not ordinary units.
             mod = name.startswith(('unit-', 'compile-', 'repo-')) and name != 'repo-rail_beetle'
@@ -184,11 +200,14 @@ def schedule(names, width, execute, before):
                 for job in done:
                     running.pop(job)
                     job.result()
+            # Another worker may have failed even if the job we awaited passed.
+            if stopped.is_set():
+                break
             before(name)
             if mod and width > 1:
-                running[pool.submit(execute, name)] = repo
-            elif execute(name) is False:
-                break
+                running[pool.submit(checked, name)] = repo
+            else:
+                checked(name)
         for job in running:
             job.result()
 

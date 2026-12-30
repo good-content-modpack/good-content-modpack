@@ -75,7 +75,9 @@ class Workflow(unittest.TestCase):
             return []
         results = execute_all(self.records, self.order, self.inputs, run, {'mode': 'shadow'}, True,
                               '7', 1, gate=True, offline=True)
-        self.assertEqual(results['tele-soak']['status'], 'passed')
+        self.assertNotIn('tele-soak', results)
+        self.assertFalse((self.records.root / 'attempts/7/tele-soak').exists())
+        self.assertEqual(status(self.records, 7)['counts']['unrun'], 1)
         self.assertEqual(results['pack-unit']['status'], 'failed')
         report = status(self.records, 7)
         text = brief(report)

@@ -48,8 +48,9 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 Use `plan --brief` before choosing a route. A changed test does not by itself require repackaging.
 
 1. **Prototype a fix.** With a sealed package and prior attempt, commit the relevant changes and
-   use `failures --brief` → `retry --suite NAME --attempt ID` (repeat `--suite` to group checks).
-   `verify-changes` previews broader affected diagnostics and provider cost; add `--run` to execute.
+   use `failures --brief` → `retry --suite NAME --attempt ID`. While a failure is open, select
+   **only that suite**. `verify-changes` previews broader diagnostics but `--run` is blocked.
+   `plan --brief` shows the required isolated confirmations. See the repair gate below.
    Neither creates a dist, consumes a PT version nor earns qualification credit. With unchanged
    shipping inputs they use sealed providers; shipping edits can rebuild changed and typed providers
    plus dependents without packaging. Selected suites still compile and run. Exact-pair diagnostics
@@ -71,7 +72,7 @@ Use `plan --brief` before choosing a route. A changed test does not by itself re
 ./release.main.kts stop --attempt ID      # graceful stop at next workload boundary
 ./release.main.kts storage                # dry run of checkout retirement
 ./release.main.kts storage --apply        # same guarded sweep as automatic retirement
-./release.main.kts retry --failed --attempt ID --offline
+./release.main.kts retry --suite repo-rail_beetle --attempt ID --offline
 ./release.main.kts retry --suite unit-heat_pipes --tests package.Class.method --offline
 ./release.main.kts build                  # package or return an identical candidate
 ./release.main.kts test                   # latest candidate, never publish
@@ -151,7 +152,19 @@ leaves remaining suites unrun. After these gates, the planner moves suites whose
 completed RC result was unsuccessful to the front, including their unit/compile or City startup
 prerequisites. A stopped run that never reached a suite and a passing diagnostic do not erase
 that priority. `plan --explain` previews the order. This changes no suite selection, eligibility
-or evidence requirements. Independent failures after Smoke do not cancel unrelated checks.
+or evidence requirements. **Every failure stops new suite admission**, including blocked or
+unsupported checks. Already running peers finish and record their results. Everything not started
+is unrun, never a pass. There is no automatic retry.
+
+**Repair gate.** Before another package or qualification, each failed suite must pass twice in
+consecutive separate `retry --suite NAME --attempt ID` runs against the same committed fix and
+matching inputs. Use the failure ID or the latest retry ID reported by `plan --brief`. The runner
+compares both runs to the failure and rechecks their signed records and proof hashes. A subsequent
+failure resets the count. Filtered, grouped, standalone, `--incident` and `--flake` runs cannot
+clear the gate. Neither stopping an attempt nor forcing a build or test bypasses it. Diagnostics
+never count as RC checks. If **only** exact-artifact checks are pending and shipping changes need
+new bytes, incremental `build` alone is permitted first; then verify those checks individually on
+the new pair. Combined build-and-qualify commands remain blocked.
 
 Retry selects `--suite NAME` (repeatable), `--mod ID`, `--closure ID` (affected repository lanes),
 or `--failed` from a recorded attempt. `--tests` selects a JVM test within a single unit lane.
@@ -313,8 +326,8 @@ program tasks and their completion summaries; these do not replace any native ph
 Zero-case fixtures do not count.
 Malum and Timed Expeditions share an isolated flat directory containing the pinned Celestial
 compile API plus candidate providers. Their optional Celestial runtime flags are explicitly off;
-the fixture must never enter the active runtime stage. Both release routes collect independent
-tier failures and stop on unsafe drift; the strict route still requires its own qualified raw bytes.
+the fixture must never enter the active runtime stage. PT stops new suite admission on failure;
+the strict route still requires its own qualified raw bytes.
 
 Runtime
 receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
@@ -322,8 +335,8 @@ receipts bind both ZIP digests, launcher and harness inputs and environment. The
 only validated language data and the per-build identity (including the matching primary Forge
 label suffix), not changes to Forge versions or secondary mod declarations. Smoke always
 requires the exact pair. Inherited evidence retains its original attempt and paths. No stale,
-failed, missing, interrupted or modified result is a pass. Failure collection continues across
-independent suites, with both soaks last. Unresolved reproducible watchdog signatures are listed
+failed, missing, interrupted or modified result is a pass. The two soaks normally run last,
+subject to failure-first ordering. Unresolved reproducible watchdog signatures are listed
 in the attempt summary. Resolution requires a reviewed `resolutions` entry keyed by that exact
 incident set with a `reason`, a later revision and fresh successful evidence for affected suites.
 

@@ -14,7 +14,9 @@ WORKFLOW_HELP = '''PT workflow: ./release.main.kts COMMAND (see docs/releasing.m
   failures --brief               Inspect failures and their exact retry commands.
 
 Develop a fix first (clean commits; no dist, PT version or RC credit):
-  retry --suite NAME --attempt ID   Run one relevant check; repeat --suite to group checks.
+  retry --suite NAME --attempt ID   With open failures, run only one failed suite at a time.
+  First failure stops new checks. Two matching full-suite diagnostic passes on the fix
+  are required before packaging or qualification. Only exact-artifact fixes may build first.
   retry --mod ID | retry --closure ID   Check one mod or its verification dependents.
   verify-changes                    Preview affected checks and provider rebuilds; --run executes.
   Shipping edits rebuild providers and dependents as needed, not a new pack.
@@ -32,8 +34,11 @@ Qualify separately:
 def workflow(records, prior, graph, commits, same, mode, checks):
     """Explain work selection, not authority to run or reuse a receipt."""
     from pt_candidate import closure
-    from pt_retry import provider_changes
+    from pt_retry import pending_repairs, provider_changes, repair_message
     lines = []
+    if prior and (pending := pending_repairs(records, commits, prior['serial'])):
+        lines.append(repair_message(pending))
+        lines.append('After repair only:')
     if prior and not prior.get('rejected') and attempts(records, 'attempts'):
         providers = closure(graph, provider_changes(graph, commits, prior)) if not same else set()
         lines.append('Dev: retry --suite NAME --attempt ID or preview verify-changes | '
@@ -203,7 +208,11 @@ def change_text(report):
             lines.append(f"{kind} ({len(names)}): " + ', '.join(names[:5]) + (' …' if len(names) > 5 else ''))
     if report['explicit_runtime']:
         lines.append('Separate exact-artifact checks: ' + ', '.join(report['explicit_runtime']))
-    lines.append('Preview only. --json lists reasons; --run recomputes selection. Narrow scope: retry --suite NAME --attempt ID.')
+    if report.get('pending_repairs'):
+        from pt_retry import repair_message
+        lines.append('Broad --run blocked. ' + repair_message(report['pending_repairs']))
+    else:
+        lines.append('Preview only. --json lists reasons; --run recomputes selection. Narrow scope: retry --suite NAME --attempt ID.')
     return '\n'.join(lines)
 
 
@@ -272,7 +281,11 @@ def overview(records, pack, result, diagnostics):
         return
     result['proposed'] = proposed
     result['same_distribution'] = bool(prior and not prior.get('rejected') and proposed == result['package']['version'])
-    if not prior or prior.get('rejected'):
+    from pt_retry import pending_repairs, repair_message
+    if prior and (pending := pending_repairs(records, {n: row['commit'] for n, row in report['components'].items()}, prior['serial'])):
+        result['pending_repairs'] = pending
+        result['next_action'] = repair_message(pending)
+    elif not prior or prior.get('rejected'):
         result['next_action'] = 'Review plan --brief before Full'
     elif not result['same_distribution']:
         result['next_action'] = ('Dev: preview verify-changes or retry a relevant suite without packaging. '

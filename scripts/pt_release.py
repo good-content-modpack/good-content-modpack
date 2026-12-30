@@ -16,6 +16,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from threading import Event
 import time
 
 from pt_candidate import build, closure, manifest, recover, validate_files, versions
@@ -52,6 +53,7 @@ def environment_key(pack, offline):
 def execute_all(records, names, fingerprints, run, policy, force, attempt, serial=None, resume=False,
                 *, control=None, area='attempts', baseline=None, gate=False, offline=False):
     outcomes = {}
+    stopped = Event()
     workers = getattr(control, 'workers', {})
 
     def before(name):
@@ -88,12 +90,15 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             outcome['proofs'] = {str(file): jar_hash(file) for file in [log, *proofs]}
             outcome['status'] = 'passed'
         except (KeyboardInterrupt, ArtifactDrift) as error:
+            stopped.set()
             records.put(base / 'result.json', dict(outcome, status='interrupted', reason=str(error)))
             raise
         except PrerequisiteError as error:
+            stopped.set()
             outcome.update(status=error.status, reason=str(error))
             print(f'{name}: {error.status} {error}', file=sys.stderr, flush=True)
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
+            stopped.set()  # Close admission before excerpts, log scans and durable receipt writes.
             outcome['reason'] = str(error)
             if name in RUNTIME:
                 outcome['incident'] = incident(log)
@@ -108,10 +113,9 @@ def execute_all(records, names, fingerprints, run, policy, force, attempt, seria
             for line in outcome['excerpt']:
                 print(f'  {line}', file=sys.stderr)
             print('  After a relevant committed fix:', retry_command(name, attempt, offline), file=sys.stderr, flush=True)
-        if gate and name in ('server-kit', 'smoke') and outcome['status'] != 'passed':
-            return False
+            return False  # Stop admission. Already running peers still own their evidence.
 
-    pt_workers.schedule(names, int(workers.get('GC_PT_WORKERS', 1)), execute, before)
+    pt_workers.schedule(names, int(workers.get('GC_PT_WORKERS', 1)), execute, before, stopped=stopped)
     return {name: outcomes[name] for name in names if name in outcomes}
 
 
@@ -151,7 +155,9 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
                 raise ValueError('no changed non-runtime checks; no diagnostic launched')
             print(f'Executing {len(names)} affected diagnostic checks; runtime tiers excluded', flush=True)
         else:
-            changes = pt_retry.changes_since_attempt(records, pack, commits, list(records.history()), options.attempt)
+            # A second confirmation compares against the failure, not the first green run.
+            reference_id = Path(options.repair).name if options.repair else options.attempt
+            changes = pt_retry.changes_since_attempt(records, pack, commits, list(records.history()), reference_id)
             names, source = pt_retry.select(records, options, graph, names, inputs, changes)
         print(f'Dev: {len(names)} checks; no packaging, PT version or RC credit. ' +
               ('Preparing changed providers and dependents.' if options.shipping else 'Reusing sealed providers.'), flush=True)
@@ -214,6 +220,15 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
     return summary
 
 
+def repair_admission(opts, records, report, prior):
+    if not prior:
+        return None
+    commits = {n: row['commit'] for n, row in report['components'].items()}
+    pending = pt_retry.pending_repairs(records, commits, prior['serial'])
+    shipping = any(row['proposed'] != prior['components'][n]['version'] for n, row in report['components'].items())
+    return pt_retry.admit(opts, pending, shipping)
+
+
 def dispatch(opts, pack, records, control):
     if opts.action == 'recover':
         item = recover(records, pack)
@@ -237,6 +252,8 @@ def dispatch(opts, pack, records, control):
     report = plan(pack, prior, history=history, promoted=baseline is not None)
     if report['blockers']:
         raise ValueError(json.dumps(report['blockers']))
+    # Recheck after acquiring ownership: a queued request may now face a new failure.
+    opts.repair = repair_admission(opts, records, report, prior)
     control.boundary('freezing')
     # A standalone package has no subsequent verification checkout. Freeze once
     # in the durable location. Keep no-op builds in normal snapshot retirement.
@@ -379,6 +396,8 @@ def main():
             result = pt_retry.affected(records, pack, graph, commits, policy, prior,
                                        planned[PACK] != prior['components'][PACK]['version'])
             pt_retry.preview_cost(records, result, source_graph, commits, prior)
+            if pending := pt_retry.pending_repairs(records, commits, prior['serial']):
+                result['pending_repairs'] = pending
             print(pt_operator.change_text(result) if human else json.dumps(result, indent=2))
             return
         if opts.action == 'status':
@@ -388,7 +407,7 @@ def main():
             if (result.get('outcome') in ('incomplete', 'failed') and result.get('same_distribution')
                     and result['serial'] == result['package']['serial'] and not opts.diagnostics and opts.attempt is None):
                 policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
-                if recovery := recovery_commands(records, result, policy):
+                if not result.get('pending_repairs') and (recovery := recovery_commands(records, result, policy)):
                     result['recovery'] = recovery
                 # A failed attempt can also have matching passes. Show invalidations
                 # even if recovery commands are withheld (e.g. policy changed).
@@ -434,14 +453,17 @@ def main():
 def launch(opts, pack, records, control, replace, cleanup):
     state = records.root
     if cleanup:
-        pt_retention.automatic(Records(state), pack)
-    if replace:
-        # Do not cancel a healthy run for a dirty checkout or missing prerequisites.
-        capacity(state, 48)
-        admission = plan(pack)
+        # Refuse before supersession, retention, private cache seeding or snapshotting.
+        history = list(records.history())
+        prior = history[-1] if history else None
+        admission = plan(pack, prior, history=history, promoted=pt_baseline.latest(records, history) is not None)
         if admission['blockers']:
             raise ValueError(json.dumps(admission['blockers']))
-        preflight(pack, Path.home() / '.cache/good-content/pt')
+        repair_admission(opts, records, admission, prior)
+        if replace:
+            capacity(state, 48)
+            preflight(pack, Path.home() / '.cache/good-content/pt')
+        pt_retention.automatic(records, pack)
     # A diagnostic is a reader of an immutable sealed package, not a release writer.
     # Serialize diagnostics with one another, then queue at the actual Gradle and
     # runtime locks. Never hold the RC admission lock for an entire retry.

@@ -44,20 +44,25 @@ class Qualification(unittest.TestCase):
         self.runs.clear()
         return execute_all(self.records, self.names, self.inputs, self.run_suite, self.policy, force, str(attempt))
 
-    def test_continue_and_resume_on_verified_passes_only(self):
+    def test_stop_and_resume_on_verified_passes_only(self):
         self.failures = {'smoke', 'overworld-tele-soak'}
         first = self.attempt(1)
-        self.assertEqual(self.runs, self.names)
-        self.assertEqual(first['tele-soak']['status'], 'passed')
-        self.failures.clear()
+        self.assertEqual(self.runs, ['smoke'])
+        self.assertEqual(list(first), ['smoke'])
+        self.failures.remove('smoke')
         second = self.attempt(2)
-        self.assertEqual(self.runs, ['smoke', 'overworld-tele-soak'])
-        self.assertEqual(second['industrial-heat']['attempt'], '1')
-        self.assertEqual(second['industrial-heat']['status'], 'inherited')
+        self.assertEqual(self.runs, self.names[:-1])
+        self.assertNotIn('tele-soak', second)
+        self.failures.clear()
+        third = self.attempt(3)
+        self.assertEqual(self.runs, ['overworld-tele-soak', 'tele-soak'])
+        self.assertEqual(third['industrial-heat']['attempt'], '2')
+        self.assertEqual(third['industrial-heat']['status'], 'inherited')
+        self.assertEqual(third['tele-soak']['status'], 'passed')
         self.inputs['industrial-heat']['revision'] = 2
-        self.attempt(3)
+        self.attempt(4)
         self.assertEqual(self.runs, ['industrial-heat'])
-        self.attempt(4, True)
+        self.attempt(5, True)
         self.assertEqual(self.runs, self.names)
 
     def test_interruption_changed_proof_and_failure_supersede_old_green(self):
@@ -66,9 +71,12 @@ class Qualification(unittest.TestCase):
         (self.root / 'attempts/1/industrial-heat/execution.log').write_text('edited')
         self.failures = {'smoke'}
         self.attempt(3)
-        self.assertEqual(self.runs, ['smoke', 'industrial-heat'])
+        self.assertEqual(self.runs, ['smoke'])
         self.attempt(4)
         self.assertEqual(self.runs, ['smoke'])
+        self.failures.clear()
+        self.attempt(5)
+        self.assertEqual(self.runs, ['smoke', 'industrial-heat'])
 
     def test_shadow_never_skips(self):
         self.policy['mode'] = 'shadow'
