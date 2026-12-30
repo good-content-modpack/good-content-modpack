@@ -267,10 +267,10 @@ def brief(report):
             lines.append('  After a relevant committed fix: ' + row['retry'])
     if shown:
         lines.append('Details: failures --brief' if not report.get('diagnostic_view') else 'Details: status --diagnostics --json')
+    if 'harness_changed' in report and report['prior_passes']:
+        lines.append(f"Resume preview at pack HEAD: {len(report['harness_changed'])}/{len(report['prior_passes'])} "
+                     'prior passes have changed harness inputs. Other inputs and proofs not checked.')
     if commands := report.get('recovery'):
-        if 'harness_changed' in report and report['prior_passes']:
-            lines.append(f"Resume preview at pack HEAD: {len(report['harness_changed'])}/{len(report['prior_passes'])} "
-                         'prior passes have changed harness inputs. Other inputs and proofs not checked.')
         lines.append('Only for unchanged shipping inputs (check plan --explain first):')
         lines.append('  Fresh tests on the packaged pair: ' + commands['fresh'])
         lines.append('  Same-serial resume (may inherit verified passes; not fresh): ' + commands['resume'])

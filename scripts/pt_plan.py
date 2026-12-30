@@ -119,7 +119,8 @@ def main():
                 from pt_graph import dependencies, verification_graph
                 policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
                 commits = {n: row['commit'] for n, row in report['components'].items()}
-                graph = verification_graph(pack, manifest(pack), commits, policy)
+                source_graph = manifest(pack)
+                graph = verification_graph(pack, source_graph, commits, policy)
                 report['contingent_versions'] = sorted(contingent_versions(graph, report, planned, baseline))
                 report['verification'] = {'mode': policy['mode'], 'order': suites(graph, policy, records), 'components': {
                     n: {'review_matches': row['review_matches'], 'build_dependencies': row.get('dependsOn', []),
@@ -127,6 +128,10 @@ def main():
                         'build': 'initial' if not baseline else 'unchanged' if n not in report['updates'] else
                         'source' if planned[n] == report['components'][n]['proposed'] else 'provider'}
                     for n, row in graph.items()}}
+                if records and not (state / 'pending.json').exists():
+                    from pt_operator import workflow
+                    report['workflow'] = workflow(records, baseline, source_graph, commits, report['same_distribution'],
+                                                  policy['mode'], len(report['verification']['order']))
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as problem:
             report['blockers']['classification'] = str(problem)
     if (state / 'pending.json').exists():
@@ -146,6 +151,8 @@ def main():
             decision = 'unchanged distribution' if report['same_distribution'] else 'new candidate required'
             print(f"PT {planned[PACK]} | {decision} | {len(report['updates'])} proposed version updates (upper bound)")
             print(f"{len(order)} checks | {policy['mode']} | first: {', '.join(order[:6])}")
+            for line in report.get('workflow', []):
+                print(line)
             if 'snapshot' in report:
                 print('Snapshot:', report['snapshot'])
     else:

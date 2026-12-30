@@ -41,6 +41,25 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 
 ## Local workflow (shadow validation, publication disabled)
 
+**Develop first, qualify separately.** `./release.main.kts --help` summarizes these choices.
+Use `plan --brief` before choosing a route. A changed test does not by itself require repackaging.
+
+1. **Prototype a fix.** With a sealed package and prior attempt, commit the relevant changes and
+   use `failures --brief` → `retry --suite NAME --attempt ID` (repeat `--suite` to group checks).
+   `verify-changes` previews broader affected diagnostics and provider cost; add `--run` to execute.
+   Neither creates a dist, consumes a PT version nor earns qualification credit. With unchanged
+   shipping inputs they use sealed providers; shipping edits can rebuild changed and typed providers
+   plus dependents without packaging. Selected suites still compile and run. Exact-pair diagnostics
+   require the actual packaged fix and explicit selection.
+2. **Package only when needed.** `build` can reuse verified outputs from the last sealed package,
+   even before the first promotion. A new package consumes versions. `diff` is **not** this shortcut:
+   without a promotion it falls back to `full`, and shadow Diff always runs every check.
+3. **Choose the evidence required.** On unchanged bytes, `resume SERIAL` may reuse verified matching
+   passes; a shared harness change can invalidate them all. `test --force-test` runs every check fresh
+   without rebuilding the distribution. Neither proves a fresh source rebuild. Only choose `full`
+   when every mod must also be rebuilt. Forced same-version reproduction needs original mod commits;
+   use a separate clean checkout for updated verification-only revisions.
+
 ```sh
 ./release.main.kts plan --explain         # projected changes, dependencies and ordered suites
 ./release.main.kts full --offline         # fresh source build + every suite, no publishing

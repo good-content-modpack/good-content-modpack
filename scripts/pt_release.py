@@ -153,6 +153,8 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
         else:
             changes = pt_retry.changes_since_attempt(records, pack, commits, list(records.history()), options.attempt)
             names, source = pt_retry.select(records, options, graph, names, inputs, changes)
+        print(f'Dev: {len(names)} checks; no packaging, PT version or RC credit. ' +
+              ('Preparing changed providers and dependents.' if options.shipping else 'Reusing sealed providers.'), flush=True)
         if options.shipping:
             if set(names).intersection((*RUNTIME, 'server-kit')):
                 raise ValueError('exact pair diagnostics require a packaged fix; build first')
@@ -229,7 +231,8 @@ def dispatch(opts, pack, records, control):
     baseline = pt_baseline.latest(records, history)
     if opts.action == 'full' or (opts.action == 'diff' and not baseline):
         opts.force_build = opts.force_test = True
-        print('Full qualification' if opts.action == 'full' else 'No canonical baseline: bootstrapping Diff with Full')
+        reason = 'Full qualification' if opts.action == 'full' else 'No canonical baseline: bootstrapping Diff with Full'
+        print(reason + ': forcing every mod rebuild and every check. For development use retry or verify-changes.', flush=True)
     capacity(records.root, 48 if opts.action in ('full', 'diff', 'build', 'release') else 32)
     report = plan(pack, prior)
     if report['blockers']:
@@ -282,7 +285,8 @@ def dispatch(opts, pack, records, control):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog='./release.main.kts', description=pt_operator.WORKFLOW_HELP,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('action', choices=['build', 'test', 'release', 'resume', 'recover', 'review',
                                           'diff', 'full', 'retry', 'status', 'stop', 'storage', 'failures', 'verify-changes'])
     parser.add_argument('serial', nargs='?', type=int)
@@ -372,19 +376,21 @@ def main():
             result = status(records, opts.attempt, diagnostics=opts.diagnostics)
             if opts.attempt is None:
                 pt_operator.overview(records, pack, result, opts.diagnostics)
-            if result.get('outcome') == 'incomplete' and not opts.diagnostics and opts.attempt is None:
+            if (result.get('outcome') in ('incomplete', 'failed') and result.get('same_distribution')
+                    and result['serial'] == result['package']['serial'] and not opts.diagnostics and opts.attempt is None):
                 policy = json.loads((pack / 'gradle/pt-policy.json').read_text())
-                recovery = recovery_commands(records, result, policy)
-                if recovery and result.get('same_distribution'):
+                if recovery := recovery_commands(records, result, policy):
                     result['recovery'] = recovery
-                    try:
-                        harness = harness_keys(pack, 'HEAD')
-                    except (OSError, subprocess.CalledProcessError):
-                        pass  # Recovery status remains usable outside a Git checkout.
-                    else:
-                        prior_plan = records.get(f"attempts/{result['attempt']}/plan.json")
-                        result['harness_changed'] = [name for name in result['prior_passes']
-                                                     if prior_plan['inputs'][name].get('harness') != suite_harness(name, harness)]
+                # A failed attempt can also have matching passes. Show invalidations
+                # even if recovery commands are withheld (e.g. policy changed).
+                try:
+                    harness = harness_keys(pack, 'HEAD')
+                except (OSError, subprocess.CalledProcessError):
+                    pass  # Status remains usable outside a Git checkout.
+                else:
+                    prior_plan = records.get(f"attempts/{result['attempt']}/plan.json")
+                    result['harness_changed'] = [name for name in result['prior_passes']
+                                                 if prior_plan['inputs'][name].get('harness') != suite_harness(name, harness)]
         else:
             if opts.measure or opts.resolve:
                 with pt_retention.maintenance(state):

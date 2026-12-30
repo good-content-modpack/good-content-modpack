@@ -125,6 +125,44 @@ class OperatorTests(unittest.TestCase):
             self.assertIsNone(op.latest_launch(records, False))
             self.assertEqual(len(list(records.history())), 1)
 
+    def test_workflow_separates_development_from_rebuild_and_retest_cost(self):
+        self.result('attempts/10', 'failed')
+        graph = {'a': {'modId': 'a'}, 'b': {'modId': 'b', 'dependsOn': ['a']}, 'c': {'modId': 'c'}}
+        prior = {'serial': 14, 'components': {n: {'commit': 'old', 'compiled_commit': 'old'} for n in graph}}
+        def advice(same):
+            return '\n'.join(op.workflow(self.records, prior, graph, dict(a='new', b='old', c='old'), same, 'shadow', 5))
+        same = advice(True)
+        self.assertIn('0/3 planned provider rebuilds', same)
+        self.assertIn('test --force-test runs all 5 checks with 0 mod rebuilds', same)
+        self.assertIn('original packaged mod commits', same)
+        self.assertIn('diff falls back to full (3 mod rebuilds, 5 fresh checks)', same)
+        changed = advice(False)
+        self.assertIn('2/3 planned provider rebuilds', changed)
+        self.assertIn('no dist, PT version or RC credit', changed)
+        self.assertIn('build incrementally before exact-pair tests', changed)
+        self.assertNotIn('test --force-test', changed)
+        self.records.put('promotions/1.json', 'marker')
+        self.assertIn('Shadow runs all 5 checks', advice(False))
+
+    def test_failed_status_shows_harness_invalidation_without_suggesting_recovery(self):
+        self.result('attempts/1', 'passed')
+        self.records.put('attempts/1/summary.json', {'status': 'failed'})
+        report = status(self.records)
+        report['harness_changed'] = [self.name]
+        text = brief(report)
+        self.assertIn('1/1 prior passes have changed harness inputs', text)
+        self.assertNotIn('./release.main.kts resume', text)
+
+    def test_help_explains_development_without_state_or_launch(self):
+        with patch('sys.argv', ['pt', '--help']), redirect_stdout(io.StringIO()) as output, \
+                patch('pt_release.launch') as launch, self.assertRaises(SystemExit) as exit_:
+            pt_release.main()
+        self.assertEqual(exit_.exception.code, 0)
+        self.assertIn('retry --suite NAME', output.getvalue())
+        self.assertIn('verify-changes', output.getvalue())
+        self.assertIn('no mod rebuild', output.getvalue())
+        launch.assert_not_called()
+
     def test_cost_projects_dependents_and_only_times_passing_attempts(self):
         self.result('attempts/1', 'failed')
         report = {'new_candidate': True, 'selected': {self.name: {}}}

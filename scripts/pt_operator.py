@@ -9,6 +9,51 @@ from pt_control import active, birth, failure_excerpt, retry_command
 from pt_plan import PACK
 
 
+WORKFLOW_HELP = '''PT workflow: ./release.main.kts COMMAND (see docs/releasing.md)
+  plan --brief                   Read-only: compare committed sources to the latest package.
+  failures --brief               Inspect failures and their exact retry commands.
+
+Develop a fix first (clean commits; no dist, PT version or RC credit):
+  retry --suite NAME --attempt ID   Run one relevant check; repeat --suite to group checks.
+  retry --mod ID | retry --closure ID   Check one mod or its verification dependents.
+  verify-changes                    Preview affected checks and provider rebuilds; --run executes.
+  Shipping edits rebuild providers and dependents as needed, not a new pack.
+  Verification-only edits use sealed providers. Exact-pair checks need packaged bytes.
+
+Qualify separately:
+  build                 Incremental packaging; a new package consumes versions even if tests fail.
+  resume SERIAL         Same package; only matching verified passes can carry over. Not fresh.
+  test --force-test     All checks fresh on unchanged packaged bytes; no mod rebuild.
+  diff                  From the last promotion, else Full. Shadow still runs every check.
+  full                  Force every mod rebuild AND every check; not the development loop.
+  status --brief        Track progress; add --diagnostics for development runs.'''
+
+
+def workflow(records, prior, graph, commits, same, mode, checks):
+    """Explain work selection, not authority to run or reuse a receipt."""
+    from pt_candidate import closure
+    from pt_retry import provider_changes
+    lines = []
+    if prior and not prior.get('rejected') and attempts(records, 'attempts'):
+        providers = closure(graph, provider_changes(graph, commits, prior)) if not same else set()
+        lines.append('Dev: retry --suite NAME --attempt ID or preview verify-changes | '
+                     f'{len(providers)}/{len(graph)} planned provider rebuilds for non-runtime diagnostics; '
+                     'no dist, PT version or RC credit.')
+        if same:
+            lines.append(f"Same serial {prior['serial']}: test --force-test runs all {checks} checks with 0 mod rebuilds; "
+                         'resume may inherit matching verified passes only (not fresh).')
+            if any(commits[n] != prior['components'][n]['commit'] for n in graph):
+                lines.append('Forced reproduction requires the original packaged mod commits, not these verification revisions.')
+        else:
+            lines.append('Shipping changed: build incrementally before exact-pair tests. Packaging consumes versions; no resume.')
+    if not any((records.root / 'promotions').glob('*.json')):
+        lines.append(f'No promotion: diff falls back to full ({len(graph)} mod rebuilds, {checks} fresh checks).')
+    else:
+        lines.append('Diff uses the last verified promotion, not the latest package. ' +
+                     (f'Shadow runs all {checks} checks.' if mode == 'shadow' else 'Reuse requires verified evidence.'))
+    return lines
+
+
 @contextmanager
 def invocation(records, control, action):
     lane = 'diagnostics' if control.state['action'] == 'retry' else 'attempts'
@@ -145,7 +190,9 @@ def failure_text(rows):
 
 def change_text(report):
     selected = report['selected']
-    lines = [f"{len(selected)} affected diagnostics | new candidate required: {report['new_candidate']}"]
+    lines = [f"Dev: {len(selected)} affected diagnostics | no dist, PT version or RC credit",
+             'Shipping changed: package before exact-pair checks.' if report['new_candidate'] else
+             'Unchanged distribution: use sealed providers; no packaging needed.']
     lines.append(f"{len(report['provider_rebuild'])} provider rebuilds | ~{report['estimated_suite_s']/60:.0f} min of checks "
                  f"excluding preparation and {len(report['unknown_duration'])} unknown durations")
     if report['full_cohort']:
@@ -156,7 +203,7 @@ def change_text(report):
             lines.append(f"{kind} ({len(names)}): " + ', '.join(names[:5]) + (' …' if len(names) > 5 else ''))
     if report['explicit_runtime']:
         lines.append('Separate exact-artifact checks: ' + ', '.join(report['explicit_runtime']))
-    lines.append('Preview only. --json lists reasons; --run recomputes selection. No qualification credit.')
+    lines.append('Preview only. --json lists reasons; --run recomputes selection. Narrow scope: retry --suite NAME --attempt ID.')
     return '\n'.join(lines)
 
 
@@ -224,10 +271,14 @@ def overview(records, pack, result, diagnostics):
         return
     result['proposed'] = proposed
     result['same_distribution'] = bool(prior and not prior.get('rejected') and proposed == result['package']['version'])
-    if not result['same_distribution']:
-        result['next_action'] = 'New candidate required; review plan --brief before Full (no resume)'
+    if not prior or prior.get('rejected'):
+        result['next_action'] = 'Review plan --brief before Full'
+    elif not result['same_distribution']:
+        result['next_action'] = ('Dev: preview verify-changes or retry a relevant suite without packaging. '
+                                 'Shipping changed: build before exact-pair checks; no resume.')
     elif result.get('reproduced') or result.get('failures'):
-        result['next_action'] = 'Review failures and incident evidence before retesting'
+        result['next_action'] = ('Review failures --brief and incident evidence; retry targeted fixes first (no RC credit). '
+                                 'Same package: test --force-test for fresh checks without rebuilding mods.')
     elif result.get('outcome') == 'incomplete':
         result['next_action'] = 'Inspect incomplete attempt; check recovery eligibility'
     elif not result.get('promoted') or result.get('serial') != prior['serial']:
