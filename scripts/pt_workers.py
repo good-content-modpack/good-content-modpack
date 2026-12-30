@@ -115,6 +115,19 @@ def acquire(pool, count, stack):
         return free, None
 
 
+def sibling_lease(stack, repo):
+    # Machine Parts runs nested gradlew commands inside these sibling projects.
+    # Their build/ and project .gradle/ directories are not private Gradle homes.
+    machine = 'tinkers-construct-and-create-machine-parts-and-performance'
+    owners = {'farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning',
+              'thirst-was-taken-water-collection-and-purification', 'create-heat-pipes-and-coolant-loops',
+              'rail-beetle-automatic-track-layer', 'diet-nutrition-and-metabolism'}
+    if repo == machine or repo in owners:
+        handle = stack.enter_context((POOL / 'machine-parts-owners.lock').open('a'))
+        mode = fcntl.LOCK_EX if repo == machine else fcntl.LOCK_SH
+        fcntl.flock(handle, mode | fcntl.LOCK_NB)
+
+
 def worker(command):
     lane = Path(os.environ['GC_PT_LANE'])
     owner = os.environ['GC_PT_OWNER']
@@ -135,8 +148,9 @@ def worker(command):
                 lock = stack.enter_context(LOCK.open('a'))
                 try:
                     fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    sibling_lease(stack, row['repository'])
                 except BlockingIOError:
-                    home, reason = None, 'exclusive Gradle operation'
+                    home, reason = None, 'exclusive Gradle or sibling build operation'
                 else:
                     home, reason = acquire(POOL, int(os.environ['GC_PT_WORKERS']), stack)
                 if home:

@@ -42,6 +42,22 @@ class WorkerTests(unittest.TestCase):
         with mutex(self.root/'0.lock', wait=False):
             pass
 
+    def test_nested_machine_parts_build_excludes_sibling_writers_in_both_directions(self):
+        machine = 'tinkers-construct-and-create-machine-parts-and-performance'
+        rail = 'rail-beetle-automatic-track-layer'
+        heat = 'create-heat-pipes-and-coolant-loops'
+        with patch.object(workers, 'POOL', self.root):
+            with ExitStack() as owners:
+                workers.sibling_lease(owners, rail)
+                workers.sibling_lease(owners, heat)
+                with self.assertRaises(BlockingIOError), ExitStack() as other:
+                    workers.sibling_lease(other, machine)
+            with ExitStack() as nested:
+                workers.sibling_lease(nested, machine)
+                workers.sibling_lease(nested, 'hud-notification-library')
+                with self.assertRaises(BlockingIOError), ExitStack() as other:
+                    workers.sibling_lease(other, heat)
+
     def test_private_copies_and_supervised_lease(self):
         source = self.root/'.gradle'
         (source/'init.d').mkdir(parents=True)
