@@ -370,7 +370,7 @@
       "providers": [],
       "native": {
         "task": "headlessGameTest",
-        "minimum": 2
+        "minimum": 3
       }
     },
     "repo-underwater_city": {

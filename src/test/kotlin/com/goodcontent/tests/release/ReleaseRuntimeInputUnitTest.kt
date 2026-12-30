@@ -110,6 +110,20 @@ class ReleaseRuntimeInputUnitTest {
         assertNotEquals(production, productionFingerprint(repo))
     }
 
+    @Test fun `transmission spawn readiness belongs to the native run only`() {
+        val repo = Files.createDirectories(root.resolve("create-transmission-losses"))
+        val production = productionFingerprint(repo)
+        for (path in listOf("gradle/native-gametest-fixture.gradle", "src/gametest/java/SpawnReadinessGameTests.java")) {
+            val before = sourceVerificationFingerprint(repo)
+            Files.createDirectories(repo.resolve(path).parent)
+            Files.writeString(repo.resolve(path), "test fixture")
+            assertNotEquals(before, sourceVerificationFingerprint(repo))
+            assertEquals(production, productionFingerprint(repo))
+        }
+        Files.writeString(repo.resolve("gradle/runtime.gradle"), "shipping")
+        assertNotEquals(production, productionFingerprint(repo))
+    }
+
     @Test fun `native lighting probes invalidate verification but not production or unrelated files`() {
         val spices = root.resolve("farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning")
         val fixture = Files.createDirectories(spices.resolve("src/nativeFixture/java/com/goodcontent/spicesandseasoning"))

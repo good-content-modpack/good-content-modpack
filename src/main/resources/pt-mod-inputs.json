@@ -14,6 +14,7 @@
       "scripts/synthetic_case.py", "scripts/test_restart.py", "scripts/test_metropolis_captures.py",
       "scripts/test_metropolis_journey.py", "scripts/test_metropolis_native.py"
     ],
+    "create-transmission-losses": ["gradle/native-gametest-fixture.gradle"],
     "cross-mod-fixes-and-tweaks": [
       "gradle/native-gametest-fixture.gradle", "scripts/verify-village-animal-pool-abi.groovy",
       "scripts/native_default_configs.py", "scripts/test_native_default_configs.py"
