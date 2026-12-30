@@ -21,7 +21,7 @@ internal class ServerStartupLog(supervised: Boolean) {
 
 /** A connection witness consumes complete server records exactly once, including the final kick. */
 internal class PlayerConnectionLog(private val player: String) {
-    private enum class Phase { WAITING, ONLINE, KICK_SENT, REASON_SEEN, LEFT }
+    private enum class Phase { WAITING, ONLINE, KICK_SENT, KICK_CONFIRMED, REASON_SEEN, LEFT }
     private val serverLine = Regex(
         """^\[\d{2}:\d{2}:\d{2}(?:\.\d+)?] \[Server thread/INFO](?: \[([^\r\n]+)])?: (.*)$"""
     )
@@ -60,8 +60,18 @@ internal class PlayerConnectionLog(private val player: String) {
         if (server && message == "$player joined the game") {
             check(phase == Phase.WAITING) { "unexpected reconnect of $player" }
             phase = Phase.ONLINE
+        } else if (match.groupValues[1] == "minecraft/MinecraftServer" && message.startsWith("Kicked $player: ")) {
+            check(phase == Phase.KICK_SENT && message == "Kicked $player: $expectedReason") {
+                "unexpected kick for $player: $message"
+            }
+            phase = Phase.KICK_CONFIRMED
         } else if (listener && message.startsWith("$player lost connection: ")) {
-            check(phase == Phase.KICK_SENT && message == "$player lost connection: $expectedReason") {
+            // Forge can report a generic transport close after the server confirms the exact nonce.
+            val confirmed = phase == Phase.KICK_CONFIRMED
+            val exact = message == "$player lost connection: $expectedReason"
+            val transportClose = confirmed && match.groupValues[1] == "minecraft/ServerGamePacketListenerImpl" &&
+                message == "$player lost connection: Disconnected"
+            check(((phase == Phase.KICK_SENT || confirmed) && exact) || transportClose) {
                 "$player disconnected outside its controlled kick: $message"
             }
             phase = Phase.REASON_SEEN

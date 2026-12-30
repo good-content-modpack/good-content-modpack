@@ -52,6 +52,40 @@ class PlayerConnectionLogTest {
         }
     }
 
+    @Test fun serverConfirmedKickStillRequiresListenerAndDepartureForEitherPeer() {
+        for (name in listOf("SmokeClient", "HeatPeer")) {
+            for (close in listOf(reason, "Disconnected")) {
+                val witness = PlayerConnectionLog(name)
+                witness.append(line("$name joined the game"))
+                witness.expectKick(reason)
+                val ack = line("Kicked $name: $reason")
+                witness.append(ack.dropLast(3))
+                witness.append(ack.takeLast(3) + line("$name lost connection: $close", "ServerGamePacketListenerImpl"))
+                assertFalse(witness.departed)
+                witness.append(line("$name left the game"))
+                assertTrue(witness.departed)
+            }
+        }
+    }
+
+    @Test fun genericDisconnectRequiresPriorVanillaConfirmationOfThisKick() {
+        val name = "SmokeClient"
+        val ack = line("Kicked $name: $reason")
+        val close = line("$name lost connection: Disconnected", "ServerGamePacketListenerImpl")
+        for (records in listOf(
+            close + ack, line("Kicked HeatPeer: $reason") + close,
+            line("Kicked $name: $reason-old") + close, line("Kicked $name: $reason", "ExampleMod") + close,
+            line("<HeatPeer> Kicked $name: $reason") + close, ack + line("$name left the game"),
+            ack + line("$name lost connection: Timed out", "ServerGamePacketListenerImpl"),
+            ack + close + line("$name left the game") + line("$name joined the game")
+        )) {
+            val witness = PlayerConnectionLog(name)
+            witness.append(line("$name joined the game"))
+            witness.expectKick(reason)
+            assertThrows(IllegalStateException::class.java) { witness.append(records) }
+        }
+    }
+
     @Test fun chatAndOtherPlayerDoNotProduceKickEvidence() {
         val witness = PlayerConnectionLog("HeatPeer")
         witness.append(line("HeatPeer joined the game"))
