@@ -229,9 +229,9 @@ def preview_cost(records, report, graph, commits, item):
     report.update(estimated_suite_s=int(seconds), unknown_duration=sorted(missing))
 
 
-def providers(pack, report, item, cache, offline, register):
+def providers(pack, report, item, cache, offline, register, *, records=None):
     # Use the ordinary source-aware dependency waves but stop BEFORE dist, PT stamping or ledger consumption.
-    work = freeze(pack, report)
+    work = freeze(pack, report, records=records)
     register(work)
     root = work / PACK
     env = materialize(work, cache)

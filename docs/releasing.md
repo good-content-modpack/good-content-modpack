@@ -249,6 +249,23 @@ for remaining outputs, excluding files added or changed after retirement. `stora
 `iteration` counts; completed sweeps record `iteration-cleanup/` receipts. Pinned versions, live
 checkouts, independent caches, typed provider evidence and signed proof paths are not targets.
 
+Additional idle cleanup is scoped to independent evidence:
+
+- `preparations/` binds a snapshot directory to its inode and selected commits before cloning.
+  If freezing stops before `sources.json`, only verified detached checkouts may retire. Unmatched
+  `pt-sources-*` names appear as unmanaged in `storage` and never authorize deletion. A signed
+  `retirement-intents/` entry lets a subsequent sweep skip **whole** repositories already removed
+  during an interrupted checkout retirement. Damaged Git metadata still requires manual review.
+- A successful forced same-version reproduction records its own proof paths and the original
+  package identity in `reproductions/`, without a second consumption. Retire redundant detached
+  checkouts, verified cache copies and unreferenced build outputs, not either ZIP, staged artifacts,
+  typed providers or proof files. For older retained packages only pre-seal untracked build
+  intermediates are eligible after version advancement. Their Git trees remain for source review.
+- A signed `stopped` attempt has no summary. Even while a failure remains open, a verified
+  **passing** runtime session from that attempt can release private installation JARs in `mods/`
+  and `libraries/` predating its result. This exception does not touch worlds, failed sessions,
+  the shared checkout, or the incident itself. `storage --json` shows both eligibility and retention.
+
 A version change alone never resolves a failure. Without explicit review or fresh promoted coverage,
 only disposable scratch from a terminal failure with **two matching isolated confirmations of each
 failed suite** on the sealed repair can retire. Both must be the latest executions of that suite,

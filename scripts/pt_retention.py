@@ -10,12 +10,13 @@ import sys
 
 import pt_disposal
 import pt_lifecycle
+import pt_scratch
 from pt_candidate import validate_files
 from pt_control import active, birth, mutex
 from pt_inputs import key
 from pt_plan import PACK, git
 from pt_snapshot import jar_hash, pinned_jars
-from pt_storage import duplicate_inputs, identity, inventory, iteration_files
+from pt_storage import duplicate_inputs, identity, inventory, iteration_files, verified_copies
 
 
 def register(records, control, work, role):
@@ -312,9 +313,9 @@ def maintenance(root, *, owner=None):
         yield
 
 
-def sweep(records, live, *, apply=False):
+def sweep(records, live, *, apply=False, report_unmanaged=False):
     with maintenance(records.root):
-        return _sweep(records, live, apply)
+        return _sweep(records, live, apply, report_unmanaged=report_unmanaged)
 
 
 def package_inputs(records, item, protected, *, apply):
@@ -362,7 +363,115 @@ def new_package_inputs(records, item):
     return package_inputs(records, item, protected, apply=True)['bytes']
 
 
-def _sweep(records, live, apply):
+def retirement_intent(records, work, owner, commits):
+    # An interrupted sweep can leave whole repositories already retired. Never
+    # infer that from an absent .git: require the original authenticated intent.
+    path = Path('retirement-intents') / (work.name + '.json')
+    expected = dict(work=str(work), owned=owner['owned'], commits=key(commits))
+    started = (records.root / path).exists()
+    if started and records.get(path) != expected:
+        raise ValueError('changed retirement identity')
+    return path, expected, started
+
+
+def unfinished_freezes(records, live, protected, known, apply, report):
+    # Only clones completed before the snapshot manifest was written. No build
+    # outputs, untracked files or directories without an authenticated identity.
+    for path in (records.root / 'preparations').glob('*.json'):
+        row = records.get(path.relative_to(records.root))
+        work = Path(row['work'])
+        done = Path('retired-preparations') / path.name
+        if (row['work'] in known or (records.root / done).exists() or
+                os.path.lexists(work / 'sources.json') or not work.exists()):
+            continue
+        try:
+            if (work.name != path.stem or not re.fullmatch(r'pt-sources-[\w-]+', work.name) or
+                    work.parent not in (records.root / 'candidates', Path.home() / '.tmp') or
+                    work.resolve() != work or identity(work) != row['owned'] or work.stat().st_mode & 0o077 or
+                    work.stat().st_uid != os.getuid() or live.resolve().is_relative_to(work) or busy(work, {}) or
+                    any(os.path.lexists(work / p) for p in ('inputs', 'versions.json', PACK + '/generated', PACK + '/dist'))):
+                raise ValueError('unrecognized or busy partial snapshot')
+            clones = {}
+            for name, commit in row['commits'].items():
+                rel = _relative(name)
+                repo = work / rel
+                if os.path.lexists(repo / '.git'):
+                    clones[repo] = inspect_clone(repo, live.parent / rel, commit, {}, protected)
+            stats = dict(checkouts=len(clones), tracked_files=sum(map(len, clones.values())))
+            if apply:
+                if (busy(work, {}) or work.resolve() != work or identity(work) != row['owned'] or
+                        os.path.lexists(work / 'sources.json')):
+                    raise ValueError('snapshot changed during cleanup')
+                remove_clones(clones)
+                records.put(done, dict(stats, preparation=key(row)))
+            report[str(work)] = stats
+        except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+            report[str(work)] = f'retained: {error}'
+
+
+def remove_clones(clones):
+    for repo, paths in clones.items():
+        for path in paths:
+            path.unlink()
+        shutil.rmtree(repo / '.git')
+
+
+def reproduction_scratch(records, history, live, protected, apply, report):
+    sealed = {item['work'] for item in history}
+    for path in (records.root / 'reproductions').glob('*.json'):
+        row = records.get(path.relative_to(records.root))
+        work = Path(row['work'])
+        marker = Path('retired-reproductions') / path.name
+        if (records.root / marker).exists():
+            continue
+        try:
+            number = row['serial']
+            if (work.name != path.stem or not re.fullmatch(r'pt-sources-[\w-]+', work.name) or
+                    str(work) in sealed or work.parent != records.root / 'candidates' or work.resolve() != work or
+                    work.stat().st_uid != os.getuid() or work.stat().st_mode & 0o077 or identity(work) != row['owned'] or
+                    live.resolve().is_relative_to(work) or not 1 <= number <= len(history) or
+                    key(history[number - 1]) != row['original'] or history[number - 1].get('rejected') or
+                    jar_hash(work / 'sources.json') != row['sources'] or busy(work, {}) or
+                    os.path.lexists(records.root / 'pins' / str(number))):
+                raise ValueError('unrecognized, pinned or busy reproduction')
+            proofs = {Path(p) for p in row['proofs']}
+            if any(not p.is_relative_to(work) or p.resolve() != p or jar_hash(p) != row['proofs'][str(p)] for p in proofs):
+                raise ValueError('changed reproduction evidence')
+            meta = {work / PACK / n: row['proofs'][str(work / PACK / n)] for n in ('pack.toml', 'index.toml')}
+            intent, binding, started = retirement_intent(records, work, row, row['commits'])
+            clones = {}
+            for name, commit in row['commits'].items():
+                rel = _relative(name)
+                repo = work / rel
+                if not started or os.path.lexists(repo / '.git'):
+                    clones[repo] = inspect_clone(repo, live.parent / rel, commit, meta, protected | proofs)
+            plan = dict(row, provider_work=str(work))
+            cutoff = path.stat().st_mtime_ns
+            exclude = protected.union(proofs, *clones.values())
+            files = iteration_files(work, plan, {}, exclude, retired_at=cutoff, build_only=True)
+
+            def recheck():
+                if (busy(work, {}) or work.resolve() != work or identity(work) != row['owned'] or
+                        os.path.lexists(records.root / 'pins' / str(number))):
+                    raise ValueError('reproduction became active or pinned')
+
+            stats = verified_copies(records, work, Path.home() / '.cache/good-content/pt', exclude,
+                                    apply, recheck, cutoff=cutoff)
+            stats.update(checkouts=len(clones), tracked_files=sum(map(len, clones.values())),
+                         iteration=dict(files=len(files), bytes=sum(v.st_size for v in files.values())))
+            if apply:
+                recheck()
+                if not started:
+                    records.put(intent, binding)
+                pt_scratch.discard(files)
+                remove_clones(clones)
+                records.put(marker, dict(stats, reproduction=key(row)))
+            report[str(work)] = stats
+        except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+            report[str(work)] = f'retained: {error}'
+
+
+def _sweep(records, live, apply, *, report_unmanaged=False):
     if (records.root / 'pending.json').exists():
         return {'pending': 'retained: recover pending package first'}
     running = [state for lane in (records.root, records.root / 'diagnostics') if (state := active(lane))]
@@ -384,6 +493,19 @@ def _sweep(records, live, apply):
         for item in history:
             if item['serial'] in keep and not item.get('rejected') and item.get('pair'):
                 validate_files(item)
+    latest_pair = next((i for i in reversed(history) if not i.get('rejected')), None)
+    managed = set(owners) | {item['work'] for item in history}
+    managed.update(str(records.root / 'candidates' / p.stem) for p in (records.root / 'reproductions').glob('*.json'))
+    known = managed | {plan['work'] for _, plan in pt_lifecycle.plans(records)}
+    unfinished_freezes(records, live, protected, known, apply, report)
+    if report_unmanaged:
+        # List unmatched names only. Neither a legacy plan nor a directory prefix
+        # authorizes inspecting its payload or assuming ownership.
+        for root in (records.root / 'candidates', Path.home() / '.tmp'):
+            for work in root.glob('pt-sources-*'):
+                if str(work) not in managed and not (records.root / 'retired-preparations' / (work.name + '.json')).exists():
+                    report.setdefault(str(work), 'retained: unmanaged snapshot; manual review only')
+    reproduction_scratch(records, history, live, protected, apply, report)
     for item in history:
         location = item['work']
         if Path(location).parent != records.root / 'candidates':
@@ -398,9 +520,11 @@ def _sweep(records, live, apply):
                                                        busy=busy, inspect_clone=inspect_clone, relative=_relative)
                 continue
             report[location] = package_inputs(records, item, protected, apply=apply)
+            scratch = pt_scratch.package_outputs(records, item, protected, latest_pair, busy, apply)
+            if scratch:
+                report[location]['iteration'] = scratch
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
             report[location] = f'retained: {error}'
-    latest_pair = next((i for i in reversed(history) if not i.get('rejected')), None)
     for location, owner in owners.items():
         work = Path(location)
         marker = Path('retired') / (work.name + '.json')
@@ -433,6 +557,21 @@ def _sweep(records, live, apply):
                 completion = completed(records, base, plan, last, replacement)
                 if completion is None:
                     report[location] = 'retained unresolved fixture'
+                    serial = plan['serial']
+                    done = Path('stopped-installs') / (work.name + '.json')
+                    if (not retired and owner['role'] == 'verification' and location == plan['work'] and
+                            1 <= serial <= len(history) and not (records.root / done).exists() and
+                            not os.path.lexists(records.root / 'pins' / str(serial))):
+                        files = pt_scratch.stopped_install(records, base, plan, history[serial - 1], protected)
+                        if files:
+                            stats = dict(files=len(files), bytes=sum(s.st_size for s in files.values()))
+                            report[location] = dict(retained='retained unresolved fixture', iteration=stats)
+                            if apply:
+                                check_root(work, owner)
+                                if busy(work, owner) or os.path.lexists(records.root / 'pins' / str(serial)):
+                                    raise ValueError('stopped workspace became active or pinned')
+                                pt_scratch.discard(files)
+                                records.put(done, dict(stats, plan=key(plan), owned=owner['owned']))
                     continue
                 results, orphaned = completion
                 commits = plan['commits']
@@ -450,11 +589,12 @@ def _sweep(records, live, apply):
                 commits = {n: c['commit'] for n, c in json.loads((work / 'sources.json').read_text())['sources']['components'].items()}
             if PACK not in commits or live.resolve().is_relative_to(work):
                 raise ValueError('invalid checkout cohort')
+            intent, binding, started = retirement_intent(records, work, owner, commits)
             clones = {}
             for name, commit in commits.items():
                 rel = _relative(name)
                 repo = work / rel
-                if retired:
+                if retired or (started and not os.path.lexists(repo / '.git')):
                     if repo.resolve() != repo or os.path.lexists(repo / '.git'):
                         raise ValueError('retired checkout replaced')
                 else:
@@ -476,16 +616,10 @@ def _sweep(records, live, apply):
                 check_root(work, owner)
                 if busy(work, owner) or (replacement and os.path.lexists(records.root / 'pins' / str(plan['serial']))):
                     raise ValueError('workspace became active or pinned')
-                for path, info in extra.items():
-                    current = path.lstat()
-                    if (path.resolve() != path or current.st_ctime_ns != info.st_ctime_ns or
-                            current.st_ino != info.st_ino or current.st_dev != info.st_dev):
-                        raise ValueError('iteration output changed during cleanup')
-                    path.unlink()
-                for repo, files in clones.items():
-                    for path in files:
-                        path.unlink()
-                    shutil.rmtree(repo / '.git')
+                if not retired and not started:
+                    records.put(intent, binding)
+                pt_scratch.discard(extra)
+                remove_clones(clones)
                 if not retired:
                     records.put(marker, dict(row, work=location, owned=owner['owned']))
                 if 'iteration' in row:

@@ -69,8 +69,9 @@ class Planning(unittest.TestCase):
                 records.root.mkdir()
                 records.history.return_value = []
                 opts = SimpleNamespace(action=action, force_build=False, offline=False)
-                def snapshot(pack, report, parent=None):
-                    return freeze(pack, report, parent or records.root)
+                def snapshot(pack, report, parent=None, **kwargs):
+                    self.assertIs(kwargs['records'], records)
+                    return freeze(pack, report, parent or records.root, **kwargs)
                 with patch('pt_release.capacity'), patch('pt_release.pt_baseline.latest', return_value=None), \
                      patch('pt_release.preflight'), patch('pt_release.pt_retention.register') as register, \
                      patch('pt_release.freeze', side_effect=snapshot), \

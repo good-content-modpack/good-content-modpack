@@ -38,10 +38,17 @@ def pinned_jars(pack):
     return pins
 
 
-def freeze(pack, report, parent=None):
+def freeze(pack, report, parent=None, *, records=None):
     if report['blockers']:
         raise ValueError('cannot snapshot blocked sources')
     destination = Path(tempfile.mkdtemp(prefix='pt-sources-', dir=parent or Path.home() / '.tmp'))
+    # Register the private inode before the first clone. A crash before sources.json
+    # otherwise leaves a multi-GB checkout indistinguishable from a user directory.
+    if records is not None:
+        info = destination.stat()
+        records.put(f'preparations/{destination.name}.json', dict(
+            work=str(destination), owned=[info.st_dev, info.st_ino],
+            commits={n: c['commit'] for n, c in report['components'].items()}))
     print(f'Snapshot directory: {destination}', file=sys.stderr)
     for name, source in report['components'].items():
         relative = Path(PACK) if name == PACK else Path('mod_source') / name

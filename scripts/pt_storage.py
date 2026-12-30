@@ -25,10 +25,14 @@ def duplicate_inputs(records, item, cache, *, apply=False, protected=(), check=N
     if (work.parent != records.root / 'candidates' or work.resolve() != work or item.get('rejected')
             or item != records.get(f"packages/{item['serial']:08}.json")):
         raise ValueError('not a sealed candidate')
-    downloads = Path(os.getenv('BC_PACKAGE_ARTIFACT_CACHE', Path.home() / '.cache/bc/packwiz-downloads'))
     if records.get(f"consumed/{item['serial']:08}.json") != key(item):
         raise ValueError('package consumption mismatch')
     protected = set(protected) | {Path(p) for p in item['proofs']}
+    return verified_copies(records, work, cache, protected, apply, check)
+
+
+def verified_copies(records, work, cache, protected, apply, check, *, cutoff=None):
+    downloads = Path(os.getenv('BC_PACKAGE_ARTIFACT_CACHE', Path.home() / '.cache/bc/packwiz-downloads'))
     report = {'files': 0, 'bytes': 0, 'skipped': {}}
 
     def skip(reason):
@@ -51,6 +55,7 @@ def duplicate_inputs(records, item, cache, *, apply=False, protected=(), check=N
                 continue
             info = path.lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.resolve() != path
+                    or (cutoff is not None and info.st_ctime_ns >= cutoff)
                     or info.st_uid != os.getuid() or info.st_dev != work.stat().st_dev):
                 skip('shared or unsafe input')
                 continue
@@ -79,12 +84,12 @@ def duplicate_inputs(records, item, cache, *, apply=False, protected=(), check=N
     return report
 
 
-def iteration_files(work, plan, results, protected, *, retired_at=None):
+def iteration_files(work, plan, results, protected, *, retired_at=None, build_only=False):
     """Additional reproducible outputs in a superseded, authenticated temporary checkout."""
     provider = str(work) == plan.get('provider_work')
     if not provider and str(work) != plan['work']:
         raise ValueError('unbound iteration workspace')
-    folders = [work / 'inputs/maven', work / 'inputs/libraries']
+    folders = [] if build_only else [work / 'inputs/maven', work / 'inputs/libraries']
     worlds = set()
     for name in plan['commits']:
         if name == PACK:

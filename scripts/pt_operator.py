@@ -308,6 +308,8 @@ def storage_summary(records, report):
         if isinstance(row, str):
             retained[work] = {'reason': row}
             continue
+        if row.get('retained'):
+            retained[work] = {'reason': row['retained']}
         totals['cache_bytes'] += row.get('bytes', 0)
         payloads = list(row.get('payloads', {}).values())
         if 'iteration' in row:

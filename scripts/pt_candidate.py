@@ -11,6 +11,7 @@ from pt_inputs import key, materialize, tree
 from pt_plan import git, PACK, proposal
 from pt_records import store
 from pt_snapshot import freeze, jar_hash
+from pt_storage import identity
 
 MOD_INPUTS = json.loads((Path(__file__).resolve().parents[1] / 'src/main/resources/pt-mod-inputs.json').read_text())
 
@@ -221,7 +222,7 @@ def build(records, pack, report, cache, force=False, offline=False, rebuild=(), 
                 or json.loads((work / 'sources.json').read_text())['sources'] != report):
             raise ValueError('expected a fresh durable package snapshot')
     else:
-        work = freeze(pack, report, durable)
+        work = freeze(pack, report, durable, records=records)
     env = materialize(work, cache)
     env.update(workers or {})
     frozen = work / PACK
@@ -265,6 +266,25 @@ def build(records, pack, report, cache, force=False, offline=False, rebuild=(), 
     return recover(records, pack, quarantine=False)
 
 
+def record_reproduction(records, prior, item):
+    # This is NOT a second package or a consumption record. Keep enough of the
+    # verified reproduction to retire its private scratch after pending clears.
+    work = Path(item['work'])
+    if (work.parent != records.root / 'candidates' or work.resolve() != work or
+            prior.get('rejected') or item.get('rejected') or item['work'] == prior['work'] or
+            item['build'] != prior['build'] or any(item['pair'][s + '_sha256'] != prior['pair'][s + '_sha256']
+                                                   for s in ('client', 'server'))):
+        raise ValueError('invalid reproduction binding')
+    path = Path('reproductions') / (work.name + '.json')
+    row = dict(serial=prior['serial'], original=key(prior), owned=identity(work),
+               sources=jar_hash(work / 'sources.json'), work=str(work), proofs=item['proofs'],
+               commits={n: c['commit'] for n, c in item['components'].items()}, typed=item['typed'])
+    if not (records.root / path).exists():
+        records.put(path, row)
+    elif records.get(path) != row:
+        raise ValueError('reproduction identity changed')
+
+
 def recover(records, pack, *, quarantine=True):
     pending = records.get('pending.json')
     work = Path(pending['work'])
@@ -289,6 +309,7 @@ def recover(records, pack, *, quarantine=True):
     if prior and prior['components'][PACK]['version'] == item['components'][PACK]['version']:
         if any(item['pair'][s] != prior['pair'][s] for s in ('client_sha256', 'server_sha256')):
             raise ValueError('forced rebuild failed reproducibility check; not a replacement')
+        record_reproduction(records, prior, item)
         item = prior
     else:
         records.put(f"packages/{item['serial']:08}.json", item)

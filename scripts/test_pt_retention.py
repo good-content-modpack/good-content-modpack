@@ -5,9 +5,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pt_retention
+from pt_candidate import record_reproduction
 from pt_control import Control, mutex
 from pt_inputs import key
 from pt_operator import storage_summary
@@ -75,7 +77,7 @@ class Retirement(unittest.TestCase):
                     pt_retention.automatic(self.records, self.live)
             scan.assert_not_called()
             self.sweep(False)
-            scan.assert_called_once_with(self.records, self.live, False)
+            scan.assert_called_once_with(self.records, self.live, False, report_unmanaged=False)
 
     def test_per_run_cleanup_yields_to_peer_and_blocks_new_work_during_scan(self):
         root = self.records.root
@@ -546,6 +548,145 @@ class Retirement(unittest.TestCase):
         self.assertFalse(any(p.exists() for p in [*paths, self.mapping, self.clone / '.git', self.clone / 'source']))
         self.assertTrue(all(p.is_file() for p in [*self.preserve, proof, self.proof, self.log, self.region, run]))
         self.assertEqual(self.records.get(self.base / 'repo-rail/result.json')['status'], 'failed')
+        self.assertFalse(self.sweep())
+
+    def later_file(self, late):
+        # A single filesystem tick can cover both sides of the simulated seal.
+        # Give this one file a deterministically post-seal change time.
+        lstat = Path.lstat
+        def info(path):
+            st = lstat(path)
+            if path != late:
+                return st
+            return SimpleNamespace(st_ctime_ns=st.st_ctime_ns + 10**12, st_nlink=st.st_nlink,
+                                   st_mode=st.st_mode, st_dev=st.st_dev, st_uid=st.st_uid)
+        self.enterContext(patch.object(Path, 'lstat', info))
+
+    def test_stopped_only_verified_pass_install_jars_not_failed_fixture_or_shared_inputs(self):
+        session = self.log.parent
+        package = self.package()
+        run = session / 'run.json'
+        run.write_text(json.dumps(dict(schema='bc.session_run.v2', tier='smoke', run_id='pt-1',
+                                       fixture=str(session / 'fixture'), candidates=package['pair'], status='passed')))
+        jar = session / 'fixture/client/mods/ok.jar'
+        keep = [session / 'fixture/server/good-content-server/world/data.jar',
+                session / 'fixture/client/mods/backups/a.jar', self.work / 'inputs/lib.jar',
+                session.parent / 'emi-pages/fixture/client/mods/broken.jar']
+        for file in [jar, *keep]:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b'test')
+        inputs = {'suite': 'smoke'}
+        self.plan.update(order=['smoke', 'emi-pages'], serial=2, inputs={'smoke': inputs})
+        self.records.put(self.base / 'plan.json', self.plan)
+        self.records.put(self.base / 'smoke/start.json', dict(inputs=inputs))
+        self.records.put(self.base / 'smoke/result.json', dict(self.result, serial=2, fingerprint=key(inputs),
+                         proofs={str(run): jar_hash(run), str(self.log): jar_hash(self.log)}))
+        self.records.put(self.base / 'emi-pages/result.json', dict(self.result, serial=2, status='failed'))
+        self.records.put(self.base / 'end.json', dict(attempt='1', reason='stopped'))
+        self.log.write_text('changed')
+        self.assertIn('unverified', self.sweep()[str(self.work)])
+        self.assertTrue(jar.exists())
+        self.log.write_text('log')
+        late = jar.with_name('late.jar')
+        late.write_bytes(b'new')
+        self.later_file(late)
+        os.utime(self.records.root / self.base / 'smoke/result.json', ns=(1, jar.stat().st_ctime_ns + 1))
+        preview = self.sweep(False)[str(self.work)]
+        self.assertEqual(preview['iteration']['files'], 1)
+        self.assertEqual(preview, self.sweep()[str(self.work)])
+        self.assertFalse(jar.exists())
+        self.assertTrue(all(p.exists() for p in [run, self.log, late, self.clone / '.git', *keep]))
+        self.assertEqual(self.sweep()[str(self.work)], 'retained unresolved fixture')
+
+    def test_interrupted_clone_removal_requires_matching_intent(self):
+        self.seal()
+        with patch('pt_retention.remove_clones', side_effect=InterruptedError('shutdown')):
+            self.assertIn('shutdown', self.sweep()[str(self.work)])
+        pt_retention.remove_clones({self.clone: [self.clone / 'source']})
+        self.assertEqual(self.sweep()[str(self.work)]['checkouts'], 0)
+        self.assertTrue(self.proof.exists())
+        self.assertFalse(self.sweep())
+
+    def test_unmanaged_is_visible_to_operator_but_never_adopted(self):
+        with patch('pathlib.Path.home', return_value=self.home):
+            report = pt_retention.sweep(self.records, self.live, apply=True, report_unmanaged=True)
+        self.assertIn('unmanaged', report[str(self.work)])
+        self.assertTrue((self.clone / '.git').exists() and self.proof.exists())
+        self.assertFalse((self.records.root / 'retired').exists())
+
+    def test_pre_manifest_crash_requires_signed_identity_and_clean_git(self):
+        (self.work / 'sources.json').unlink()
+        self.log.unlink()
+        for p in [self.log.parent, *list(self.log.parents)[1:4]]:
+            p.rmdir()
+        self.assertFalse(self.sweep())
+        self.records.put('preparations/pt-sources-control.json', dict(work=str(self.work),
+                         owned=identity(self.work), commits=self.commits))
+        (self.clone / 'source').write_text('dirty')
+        self.assertIn('unexpected edits', self.sweep()[str(self.work)])
+        (self.clone / 'source').write_text('source')
+        self.assertEqual(self.sweep(False)[str(self.work)]['checkouts'], 1)
+        self.assertTrue((self.clone / '.git').exists())
+        self.sweep()
+        self.assertFalse((self.clone / '.git').exists())
+        self.assertTrue(self.proof.exists())
+        self.assertFalse(self.sweep())
+
+    def test_older_package_compaction_keeps_typed_proofs_new_files_and_git(self):
+        from pt_scratch import package_outputs
+        work = self.records.root / 'candidates/pt-sources-output'
+        repo = work / 'mod_source/example'
+        repo.parent.mkdir(parents=True)
+        self.clone.rename(repo)
+        folder = repo / 'build'
+        files = [folder / p for p in ('classes/main/A.class', 'libs/protected.jar', 'extractSrg/a.srg',
+                                        'tmp/world/level.dat', 'libs/new.jar')]
+        for p in files:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b'test')
+        self.later_file(files[-1])
+        original = self.records.root / 'consumed/00000001.json'
+        os.utime(original, ns=(1, files[2].stat().st_ctime_ns + 1))
+        item = dict(serial=1, work=str(work), typed={'example': 'typed'},
+                    components={PACK: dict(version='1'), 'example': dict(commit=self.commits[PACK])})
+        later = dict(serial=2, components={PACK: dict(version='2')})
+
+        def compact(pair, apply=True):
+            return package_outputs(self.records, item, {files[1]}, pair, lambda *_: False, apply)
+        self.assertIsNone(compact(item))
+        self.assertEqual(compact(later, False)['files'], 1)
+        self.assertTrue(files[2].exists())
+        self.assertEqual(compact(later)['files'], 1)
+        self.assertFalse(files[2].exists())
+        self.assertTrue(all(p.exists() for p in [*files[:2], *files[3:], repo / '.git']))
+        self.assertIsNone(compact(later))
+
+    def test_reproduction_retirement_requires_prior_and_keeps_proofs(self):
+        prior = self.records.get('packages/00000001.json')
+        self.records = Records(self.home / 'second')
+        work = self.records.root / 'candidates' / self.work.name
+        work.parent.mkdir()
+        self.work.rename(work)
+        archive = work / PACK / 'dist/pt-1-build-1/server/good-content.zip'
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b'zip')
+        pair = dict(client_sha256='a', server_sha256=jar_hash(archive))
+        proofs = {str(work / PACK / n): sha for n, sha in self.metadata.items()}
+        proofs[str(archive)] = jar_hash(archive)
+        item = dict(work=str(work), pair=pair, build=1, components=prior['components'], typed={}, proofs=proofs)
+        prior.update(pair=pair, build=1)
+        self.records.put('packages/00000001.json', prior)
+        with self.assertRaises(ValueError):
+            record_reproduction(self.records, prior, dict(item, pair=dict(pair, client_sha256='wrong')))
+        record_reproduction(self.records, prior, item)
+        record_reproduction(self.records, prior, item)
+        archive.write_bytes(b'changed')
+        self.assertIn('changed reproduction', self.sweep()[str(work)])
+        archive.write_bytes(b'zip')
+        self.assertEqual(self.sweep()[str(work)]['checkouts'], 1)
+        self.assertFalse((work / PACK / '.git').exists())
+        self.assertTrue(archive.exists() and (work / PACK / 'pack.toml').exists())
+        self.assertEqual(list(self.records.history()), [prior])
         self.assertFalse(self.sweep())
 
     def test_open_file_blocks_sweep(self):

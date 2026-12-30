@@ -165,7 +165,8 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
             if set(names).intersection((*RUNTIME, 'server-kit')):
                 raise ValueError('exact pair diagnostics require a packaged fix; build first')
             providers = pt_retry.providers(pack, report, item, cache, options.offline,
-                                           lambda path: pt_retention.register(records, control, path, 'provider'))
+                                           lambda path: pt_retention.register(records, control, path, 'provider'),
+                                           records=records)
             for data in inputs.values():
                 for owner, row in data.get('dependencies', {}).items():
                     row[1] = providers['components'][owner]['sha256']
@@ -262,9 +263,9 @@ def dispatch(opts, pack, records, control):
     if package_only:
         durable = records.root / 'candidates'
         durable.mkdir(exist_ok=True)
-        pack = freeze(pack, report, durable) / PACK
+        pack = freeze(pack, report, durable, records=records) / PACK
     else:
-        pack = freeze(pack, report) / PACK
+        pack = freeze(pack, report, records=records) / PACK
         pt_retention.register(records, control, pack.parent, 'verification')
     planned = versions(pack, report, prior)
     opts.shipping = not prior or planned[PACK] != prior['components'][PACK]['version']
@@ -428,7 +429,7 @@ def main():
                         records, opts.resolve, opts.because, unreproducible=opts.unreproducible, apply=opts.apply)
                 print(json.dumps(result, indent=2))
                 return
-            result = pt_retention.sweep(records, pack, apply=opts.apply)
+            result = pt_retention.sweep(records, pack, apply=opts.apply, report_unmanaged=True)
             if human or opts.json:
                 summary = pt_operator.storage_summary(records, result)
                 print(pt_operator.storage_text(summary, opts.apply) if human else
