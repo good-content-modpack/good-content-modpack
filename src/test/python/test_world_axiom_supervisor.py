@@ -24,6 +24,27 @@ TEMP.mkdir(exist_ok=True)
 FIXTURE_WORKSPACE = ContextVar('world_axiom_supervisor_fixture_workspace')
 
 
+def await_fixture_io():
+    """Admission only. The JVM bounds the entire probe, including blocked sync calls."""
+    with tempfile.TemporaryDirectory(prefix='world-axiom-io-', dir=TEMP) as folder:
+        root = Path(folder)
+        partial = root / 'phase.partial'
+        ready = 0
+        while ready < 3:
+            start = time.monotonic()
+            partial.write_bytes(b'fixture journal probe\n')
+            subprocess.run(['sync', '-f', '--', partial], check=True)
+            partial.replace(root / 'phase')
+            subprocess.run(['sync', '-f', '--', root], check=True)
+            elapsed = time.monotonic() - start
+            # Eight failed successors require over 100 flushes plus health waits.
+            # Reserve most of the 120 seconds for the actual supervisor work.
+            ready = ready + 1 if elapsed < 0.25 else 0
+            print(f'fixture publication: {elapsed:.3f}s; ready {ready}/3', flush=True)
+            if ready < 3:
+                time.sleep(1)
+
+
 def run_isolated_fixture(command, *, env, cwd, output, timeout=120):
     """Stop only this disposable process group, including children of an exited supervisor."""
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, text=True, stdout=output, stderr=output,
