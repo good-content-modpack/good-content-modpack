@@ -7,7 +7,7 @@ const root = path.resolve(__dirname,'../../../kubejs/client_scripts')
 const guidance = 'guidance/10_hover_annotations.js'
 const staticPath='kubejs/config/hover_annotations.json', formalPath='kubejs/config/formal_magic_domains.json', combatPath='kubejs/config/tcon_edps_catalogue.json'
 const label = (selector, rest={}) => ({selector, category:'correction', concept_id:'fixture.label', owner:'actual/source', domain:'fixture', lines:['One fact'], ...rest})
-const form = data => ({schema:'bc.formal_magic_domains.v3', glyphs:[], addon_glyphs:[], quarantined_glyphs:[], origin_overrides:{},...data})
+const form = data => ({schema:'bc.formal_magic_domains.v4', glyphs:[], addon_glyphs:[], quarantined_glyphs:[], origin_overrides:{},...data})
 function compile({rows=[],catalogue=form({}),combat={},loaded=()=>true,exists=()=>true}={}) {
     const warnings=[], reads=[]
     let hover

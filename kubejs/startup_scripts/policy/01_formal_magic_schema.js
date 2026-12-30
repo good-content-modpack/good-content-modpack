@@ -14,12 +14,15 @@
     }
     function key(fullId) { return fullId.substring(fullId.indexOf(':')+1).replace(/^glyph_/,'') }
     function glyphId(name) { return name.indexOf(':') >= 0 ? name : 'ars_nouveau:glyph_' + name }
+    function specimen(id) {
+        return matches(resource,id) && id !== 'bloodmagic:blankslate' && !/^ars_(nouveau|elemental):/.test(id)
+    }
     function fail(message) { throw new Error('[formal-magic] ' + message) }
     function knownOrigin(origin) { return origins.indexOf(origin) >= 0 }
     function tier(value) { return Number.isInteger(value) && value >= 1 && value <= 3 }
 
     global.bcValidateFormalMagic = function (data) {
-        if (!object(data) || data.schema !== 'bc.formal_magic_domains.v3') fail('missing or invalid v3 catalogue')
+        if (!object(data) || data.schema !== 'bc.formal_magic_domains.v4') fail('missing or invalid v4 catalogue')
         if (!object(data.proofs) || Object.keys(data.proofs).length !== proofs.length) fail('expected all five proof tiers')
         proofs.forEach(function (depth) {
             if (!list(data.proofs[depth],function (id) { return matches(resource,id) })) fail('invalid proof items for ' + depth)
@@ -45,10 +48,12 @@
             output.push(full)
         }
         function tuple(spec, addon) {
-            if (!Array.isArray(spec) || (spec.length !== 4 && spec.length !== 5) ||
+            // [glyph, tier, discipline, catalyst, alternative specimens, optional part material]
+            if (!Array.isArray(spec) || (spec.length !== 5 && spec.length !== 6) ||
                 !(matches(resource,spec[0]) || (!addon && matches(shortName,spec[0]))) ||
                 !tier(spec[1]) || !knownOrigin(spec[2]) || !matches(selector,spec[3]) ||
-                (spec.length === 5 && (!matches(resource,spec[4]) || spec[3].charAt(0) === '#'))) {
+                !specimen(spec[3].replace(/^#/,'')) || !list(spec[4],specimen) || spec[4].indexOf(spec[3]) >= 0 ||
+                (spec.length === 6 && (!specimen(spec[5]) || spec[3].charAt(0) === '#'))) {
                 fail('invalid glyph tuple: ' + JSON.stringify(spec))
             }
             record(glyphId(spec[0]),obtainable)

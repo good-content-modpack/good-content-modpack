@@ -10,8 +10,9 @@ const kube = resolve(__dirname,'../../../kubejs')
 function fixture(data, available = () => true) {
     const callbacks = [], removals = [], recipes = new Map(), tags = new Map(), globals = {}
     const create = data => ({id:id=>recipes.set(id,data)})
+    const shaped = (output, pattern, key) => create({output, pattern, key})
     const context = vm.createContext({global:globals,JsonIO:{readString:()=>JSON.stringify(data)},Item:{exists:available},
-        ServerEvents:{recipes: fn=>callbacks.push(()=>fn({remove: row=>removals.push(row),custom:create,shaped:create})),
+        ServerEvents:{recipes: fn=>callbacks.push(()=>fn({remove: row=>removals.push(row),custom:create,shaped})),
             tags: (_,fn)=>callbacks.push(()=>fn({add: (tag,ids)=>tags.set(tag,[...(tags.get(tag)||[]),...ids])}))}
     })
     const load = path => vm.runInContext(readFileSync(resolve(kube,path+'.js'),'utf8'),context)
@@ -20,8 +21,26 @@ function fixture(data, available = () => true) {
     return {callbacks,removals,recipes,tags,load:()=>load('server_scripts/compat/retained/refactor__balance__127_ars_manuscript_progression')}
 }
 
+test('novice book binds three paper between six Archwood planks without an alloy or leather gate', () => {
+    const f = fixture(base)
+    f.load()
+    f.callbacks.forEach(run=>run())
+    const id = 'ars_nouveau:novice_spell_book'
+    assert(f.removals.some(row=>row.output===id))
+    const book = f.recipes.get(id)
+    assert.equal(book.output,id)
+    assert.deepEqual(Array.from(book.pattern.join(''), symbol=>book.key[symbol]), [
+        ...Array(3).fill('ars_nouveau:archwood_planks'),
+        ...Array(3).fill('minecraft:paper'),
+        ...Array(3).fill('ars_nouveau:archwood_planks')
+    ])
+})
+
 test('formal magic rejects same-normalized-key substitutions of exact item IDs', () => {
-    assert.equal(validateCatalogue(base).obtainable.length,106)
+    const inventory = validateCatalogue(base)
+    assert.equal(inventory.obtainable.length,105)
+    assert.equal(inventory.quarantined.length,3)
+    assert(inventory.quarantined.includes('ars_elemental:glyph_conjure_terrain'))
     const wrong = structuredClone(base)
     wrong.quarantined_glyphs.find(row=>row.id === 'ars_nouveau:rewind').id = 'ars_nouveau:glyph_rewind'
     assert.throws(() => validateCatalogue(wrong), /quarantined glyph IDs.*missing: ars_nouveau:rewind.*extra: ars_nouveau:glyph_rewind/)
@@ -55,11 +74,52 @@ test('formal source audit rejects unknown overrides and missing quarantine origi
     for(const row of [missing,empty]) assert.throws(()=>validateCatalogue(row),/invalid quarantined glyph/)
 })
 
+test('every ordinary glyph consumes one slate, its own specimen and a distinct catalyst at the original tier price', () => {
+    const f = fixture(base)
+    f.load()
+    f.callbacks.forEach(run=>run())
+    const profiles = new Set()
+    for (const [name,tier,,catalyst,specimens] of [...base.glyphs,...base.addon_glyphs]) {
+        const key = name.split(':').at(-1).replace(/^glyph_/,'')
+        const tag = 'kubejs:formal_magic/glyph_origin/' + key
+        const recipe = f.recipes.get('kubejs:formal_magic/ars/glyph/' + name.replace(':','/'))
+        assert.equal(recipe.exp,[0,27,55,160][tier])
+        assert.equal(recipe.inputItems.length,3)
+        const [surface,origin,part] = recipe.inputItems.map(row=>row.item)
+        assert.equal(surface.item,'bloodmagic:blankslate')
+        assert.equal(origin.tag,tag)
+        assert.deepEqual(f.tags.get(tag),specimens)
+        assert.equal(part.item || '#' + part.tag,catalyst)
+        for (const specimen of specimens) {
+            const profile = [catalyst,specimen].sort().join(' ')
+            assert(!profiles.has(profile),profile)
+            profiles.add(profile)
+        }
+    }
+    assert.deepEqual(f.tags.get('kubejs:formal_magic/glyph_origin/harm'),['per_life_rpg_stats:heart_fragment'])
+    assert.deepEqual(f.tags.get('kubejs:formal_magic/glyph_origin/launch'),['spirit_shard_trading:motion_spirit'])
+    for (const {id} of base.quarantined_glyphs) {
+        assert(f.removals.some(row=>row.output===id))
+        assert(require('../../../kubejs/config/quarantined_items.json').items.includes(id))
+    }
+})
+
+test('missing specimens, duplicate payments and Ars reagents are rejected', () => {
+    for (const bad of [[],['bloodmagic:blankslate'],['ars_nouveau:air_essence'],['ars_elemental:anima_essence'],['minecraft:powered_rail']]) {
+        const invalid = structuredClone(base)
+        invalid.glyphs[0][4] = bad
+        assert.throws(()=>validateCatalogue(invalid),/invalid glyph tuple/)
+    }
+    const absent = fixture(base,id=>id!=='per_life_rpg_stats:heart_fragment')
+    absent.load()
+    assert.throws(()=>absent.callbacks[1](),/missing inscription material.*glyph_harm/)
+})
+
 test('one validated snapshot serves both events without requiring optional addon registrations', () => {
     const all = fixture(base)
     all.load()
     all.callbacks.forEach(run=>run())
-    assert.equal([...all.recipes.keys()].filter(id=>id.startsWith('kubejs:formal_magic/ars/glyph/')).length,106)
+    assert.equal([...all.recipes.keys()].filter(id=>id.startsWith('kubejs:formal_magic/ars/glyph/')).length,105)
     assert(all.tags.get('kubejs:formal_magic/proof/legendary').length > 0)
     const withoutAddon = fixture(base,id=>!id.startsWith('ars_elemental:') && !id.startsWith('hexerei:'))
     withoutAddon.load()

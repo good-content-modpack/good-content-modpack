@@ -2,7 +2,7 @@
   "review_commit": "acb6612b221a9aa3b044c8db6e4d2079bb1892b4",
   "obtainable": [
     "ars_elemental:glyph_aerial_filter", "ars_elemental:glyph_aquatic_filter", "ars_elemental:glyph_arc_projectile",
-    "ars_elemental:glyph_bubble_shield", "ars_elemental:glyph_charm", "ars_elemental:glyph_conjure_terrain",
+    "ars_elemental:glyph_bubble_shield", "ars_elemental:glyph_charm",
     "ars_elemental:glyph_discharge", "ars_elemental:glyph_envenom", "ars_elemental:glyph_fiery_filter",
     "ars_elemental:glyph_homing_projectile", "ars_elemental:glyph_insect_filter", "ars_elemental:glyph_life_link",
     "ars_elemental:glyph_not_aerial_filter", "ars_elemental:glyph_not_aquatic_filter", "ars_elemental:glyph_not_fiery_filter",
@@ -32,5 +32,5 @@
     "ars_nouveau:glyph_underfoot", "ars_nouveau:glyph_wall", "ars_nouveau:glyph_wind_shear", "ars_nouveau:glyph_wither",
     "ars_nouveau:reset", "ars_nouveau:wololo"
   ],
-  "quarantined": ["ars_nouveau:glyph_conjure_water", "ars_nouveau:rewind"]
+  "quarantined": ["ars_elemental:glyph_conjure_terrain", "ars_nouveau:glyph_conjure_water", "ars_nouveau:rewind"]
 }

@@ -18,7 +18,7 @@
     {
       "type": "patchouli:crafting",
       "recipe": "per_life_rpg_stats:still_beating_heart",
-      "text": "Final death at XP level 4 or above grants Heart Fragments. Level 10 grants four. Craft the heart shown above, then combine it with more fragments or hearts in any arrangement to increase output."
+      "text": "Final death grants Heart Fragments based on the highest XP level of that life. Spending XP is safe. Peak 4 grants one; peak 10 grants four. Craft the heart shown above, then combine it with more fragments or hearts in any arrangement to increase output."
     },
     {
       "type": "patchouli:text",
@@ -32,13 +32,13 @@
     },
     {
       "type": "patchouli:text",
-      "text": "Insert a $(item)Still Beating Heart$() for 1 LP per tick per fragment. Remove it to craft. The heart is reusable. At Tier 3, make an Infused Slate to unlock the $(item)Sacrificial Knife$(). By pressing [$(k:use)] while aiming at air with the knife, you can \"extract\" $(blood)200 LP$() for the cost of one heart, placing it into a nearby Altar. The Altar starts with a maximum capacity of 10,000LP, and the blood level in the basin indicates the percentage filled. The $(l:bloodmagic:alchemy_array/sigil/divination)Divination Sigil$(/l) allows more detailed information about the Altar."
+      "text": "Insert a $(item)Still Beating Heart$() for 1 LP per fragment every 10 ticks. Swap it for stone to make a Blank Slate for 1,000 LP. The heart is reusable. At Tier 3, make an Imbued Slate to unlock the $(item)Sacrificial Knife$(). By pressing [$(k:use)] while aiming at air with the knife, you can \"extract\" $(blood)200 LP$() for the cost of one heart, placing it into a nearby Altar. The Altar starts with a maximum capacity of 10,000LP, and the blood level in the basin indicates the percentage filled. The $(l:bloodmagic:alchemy_array/sigil/divination)Divination Sigil$(/l) allows more detailed information about the Altar."
     },
     {
       "type": "patchouli:crafting",
       "recipe": "bloodmagic:sacrificial_dagger",
       "anchor": "knife",
-      "text": "Keep in mind that 10% of the total $(blood)LP$() the altar can hold will be absorbed into an invisible internal 'tank' used for extracting and inserting $(blood)Life Essence$() into the Altar."
+      "text": "A fresh altar reserves the first 1,000 LP for pipes. With a four-fragment heart, allow about four minutes for the first slate's charge, then two minutes each. Wait for 1,000 LP in the basin before inserting stone."
     },
     {
       "type": "patchouli:text",
@@ -46,7 +46,7 @@
     },
     {
       "type": "patchouli:text",
-      "text": "The first item that you will want to craft is a $(l:bloodmagic:altar/soul_network)Weak Blood Orb$(/l), which by default is a diamond plus $(blood)2000 LP$() inside of a Tier 1 Blood Altar. Look up Blood Altar recipes in EMI."
+      "text": "Spend XP at the Scribe's Table to inscribe a Blank Slate with a specimen and a catalyst. Use the resulting glyph to learn it, or trade it. For Blood Magic progression, craft a $(l:bloodmagic:altar/soul_network)Weak Blood Orb$(/l), which by default is a diamond plus $(blood)2000 LP$() inside of a Tier 1 Blood Altar. Look up Blood Altar recipes in EMI."
     },
     {
       "type": "patchouli:text",
@@ -70,13 +70,13 @@
     {
       "type": "patchouli:text",
       "anchor": "dagger_of_sacrifice",
-      "text": "The Dagger of Sacrifice normally requires Tier 4 and 120,000 LP. Check EMI for your world's recipe. The $(item)Dagger of Sacrifice$() will allow you to sacrifice any mob (monster or passive) that stands within 2 blocks of your Altar, instantly killing them and granting you a decent sum of $(blood)LP$(). You can increase the amount you get per kill with $(l:bloodmagic:altar/blood_rune/sacrifice_rune)Runes of Sacrifice$(). Different entities give different amounts of $(blood)LP$(). Check your configs for more info."
+      "text": "The Dagger of Sacrifice normally requires Tier 4 and 120,000 LP. Check EMI for your world's recipe. The dagger can still execute creatures near an altar, but killing them grants no LP. Only hearts and voluntary self-sacrifice generate LP. The Well of Suffering and Feathered Knife do not operate here."
     },
     {
       "type": "bloodmagic:crafting_altar",
       "heading": "Dagger of Sacrifice",
       "recipe": "kubejs:bloodmagic/deep_dagger_of_sacrifice",
-      "text": "Slaughtering villagers for fun and profit!"
+      "text": "For self-sacrifice use the Sacrificial Knife instead. An Incense Altar rewards careful preparation."
     },
     {
       "type": "patchouli:text",

@@ -27,15 +27,18 @@
           "S": {
             "item": "create:shaft"
           },
+          "A": {
+            "item": "create:precision_mechanism"
+          },
           "P": {
             "item": "tconstruct:tough_handle"
           }
         },
         "pattern": [
-          " ICI ",
+          "MICIM",
           "CMSMC",
-          " ICI ",
-          " P E "
+          "CICIC",
+          " PAE "
         ],
         "result": {
           "item": "powergrid:electric_motor"
@@ -77,13 +80,16 @@
           },
           "S": {
             "item": "create:shaft"
+          },
+          "A": {
+            "item": "create:precision_mechanism"
           }
         },
         "pattern": [
-          " ICI ",
+          "MICIM",
           "CMSMC",
-          " ICI ",
-          "  E  "
+          "CICIC",
+          "  AE "
         ],
         "result": {
           "item": "powergrid:electric_motor"

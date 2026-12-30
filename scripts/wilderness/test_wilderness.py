@@ -30,6 +30,30 @@ class Finds(unittest.TestCase):
         policy = tomllib.loads((ROOT/'config/lootr-common.toml').read_text())
         self.assertLessEqual(set(LOOT.values()), set(policy['loot_table_blacklist']))
 
+    def test_novice_glyphs_use_only_shared_supply_roots_and_castable_tier_one_items(self):
+        plan = load(ROOT/'scripts/loot/rewards.json')
+        pools = {'novice_form': .25, 'novice_glyph': .40}
+        expected = {
+            'novice_form': {'touch', 'self', 'projectile'},
+            'novice_glyph': {'light', 'break', 'launch', 'gust', 'pull', 'leap', 'bounce',
+                             'snare', 'pickup', 'delay', 'sensitive'},
+        }
+        for name, glyphs in expected.items():
+            theme = plan['themes'][name]
+            self.assertEqual(set(theme), {'ars_nouveau:glyph_' + glyph for glyph in glyphs})
+            for glyph in glyphs:
+                self.assertEqual(theme['ars_nouveau:glyph_' + glyph][:2], [1, 1])
+                config = ROOT / 'config/ars_nouveau' / f'glyph_{glyph}.toml'
+                rule = tomllib.loads(config.read_text())['general']
+                self.assertTrue(rule['enabled'], glyph)
+                self.assertFalse(rule['starter'], glyph)
+                self.assertEqual(rule['glyph_tier'], 1, glyph)
+        for key, site in plan['locations'].items():
+            draws = [(name, rate) for name, rate in site.get('pools', []) if name in pools]
+            self.assertEqual(draws, list(pools.items()) if key in LOOT.values() else [], key)
+            if key in LOOT.values() and key.startswith('takesapillage:'):
+                self.assertTrue(site['supplement'], key)  # Keep the native table intact.
+
     def test_template_contract(self):
         templates = list((DATA/'structures/wilderness').glob('*.nbt'))
         self.assertEqual(len(templates), 30)

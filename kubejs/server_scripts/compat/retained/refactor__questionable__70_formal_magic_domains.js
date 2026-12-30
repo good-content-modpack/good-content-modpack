@@ -20,15 +20,12 @@ global.bcRegisterFormalMagicTags = function (event, catalogue) {
         add('kubejs:formal_magic/domain/' + domain, domains[domain])
     }
 
-    var originOverrides = catalogue.origin_overrides
     var glyphs = catalogue.glyphs.concat(catalogue.addon_glyphs)
     for (var g = 0; g < glyphs.length; g++) {
         var spec = glyphs[g]
         var rawName = String(spec[0])
         var glyphName = rawName.substring(rawName.lastIndexOf(':') + 1).replace(/^glyph_/, '')
-        var origins = originOverrides[glyphName] || [spec[2]]
-        for (var o = 0; o < origins.length; o++) {
-            add('kubejs:formal_magic/glyph_origin/' + glyphName, domains[origins[o]])
-        }
+        // Lore origins label the glyph; only specimens with the right property qualify.
+        add('kubejs:formal_magic/glyph_origin/' + glyphName, spec[4])
     }
 }

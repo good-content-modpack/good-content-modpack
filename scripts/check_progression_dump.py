@@ -78,6 +78,33 @@ def check(root):
     slab = 'goety:silt/cobbled_siltstone_slab_from_cobbled_siltstone_slab_stonecutting'
     assert counts(slab) == {'goety:cobbled_siltstone': 1} and produces(slab, 'goety:cobbled_siltstone_slab') == 2
 
+    # Assert the loaded products, not only the authoring scripts: late material
+    # substitutions have previously changed both tools and book requirements.
+    assert counts('ars_nouveau:novice_spell_book') == {'ars_nouveau:archwood_planks': 6, 'minecraft:paper': 3}
+    assert counts('kubejs:bloodmagic/heart_bound_blood_altar') == {
+        'minecraft:bone': 2, 'minecraft:bowl': 1, 'minecraft:bone_block': 1, 'forge:cobblestone': 3}
+    assert recipes['bloodmagic:altar/slate']['requirements']['energy'] == 1000
+    assert counts('bloodmagic:sacrificial_dagger')['bloodmagic:infusedslate'] == 1
+    assert 'bloodmagic:incense_altar' in recipes and 'bloodmagic:blood_rune_self_sacrifice' in recipes
+    magic = json.loads((Path(__file__).resolve().parents[1] / 'kubejs/config/formal_magic_domains.json').read_bytes())
+    excluded = {row['id'] for row in magic['quarantined_glyphs']} | {'bloodmagic:sacrificerune', 'bloodmagic:sacrificerune2'}
+    for key, recipe in recipes.items():
+        assert not excluded.intersection(item.get('id') for item in recipe['outputs']), key
+    for name, tier, _, catalyst, specimens, *material in magic['glyphs'] + magic['addon_glyphs']:
+        key = 'kubejs:formal_magic/ars/glyph/' + name.replace(':', '/')
+        origin = 'kubejs:formal_magic/glyph_origin/' + name.split(':')[-1].removeprefix('glyph_')
+        assert produces(key, name if ':' in name else 'ars_nouveau:glyph_' + name) == 1, key
+        assert counts(key) == {'bloodmagic:blankslate': 1, origin: 1, catalyst.lstrip('#'): 1}, key
+        assert set(tags[origin]) == set(specimens), key
+        if catalyst.startswith('#'):
+            assert any(not item.startswith(('ars_nouveau:', 'ars_elemental:')) for item in tags[catalyst[1:]]), key
+        if material:
+            part = recipes[key]['input_groups'][2]['ingredient']
+            assert part['type'] == 'forge:partial_nbt' and material[0] in part['nbt'], key
+        # Ars 4.12.7 serializes the experience price as the trailing signed int.
+        payload = b64decode(recipes[key]['serializer_payload']['base64'], validate=True)
+        assert int.from_bytes(payload[-4:], 'big', signed=True) == (0, 27, 55, 160)[tier], key
+
     assert produces('occultism:crushing/nickel_dust_from_ingot', 'creatingspace:nickel_dust') == 1
     for size in ('64k', '256k'):
         assert counts('arseng:portable_source_cell_' + size) == {

@@ -11,7 +11,7 @@ vm.runInNewContext(validation, { global: binding }, {filename:'01_formal_magic_s
 
 function validateCatalogue(contract) {
   const actual = binding.bcValidateFormalMagic(contract)
-  for (const [group, count] of [['obtainable',106],['quarantined',2]]) {
+  for (const [group, count] of [['obtainable',105],['quarantined',3]]) {
     const expected = new Set(inventory[group])
     if (expected.size !== count || inventory[group].length !== count) {
       throw new Error(`invalid independent ${group} inventory`)

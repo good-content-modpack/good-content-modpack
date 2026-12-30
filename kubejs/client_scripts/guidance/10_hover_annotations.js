@@ -167,7 +167,7 @@ function bcHoverCompileCombatGroup(rows, name, workFirst) {
 }
 
 bcHoverCompileStatic(bcHoverRead('kubejs/config/hover_annotations.json', 'bc.hover_annotations.v2'))
-bcHoverCompileFormal(bcHoverRead('kubejs/config/formal_magic_domains.json', 'bc.formal_magic_domains.v3'))
+bcHoverCompileFormal(bcHoverRead('kubejs/config/formal_magic_domains.json', 'bc.formal_magic_domains.v4'))
 var BC_COMBAT_DATA = bcHoverRead('kubejs/config/tcon_edps_catalogue.json', 'bc.tcon_edps_catalogue.v1')
 if (BC_COMBAT_DATA) {
     bcHoverCompileCombatGroup(BC_COMBAT_DATA.tools, 'tools', true)

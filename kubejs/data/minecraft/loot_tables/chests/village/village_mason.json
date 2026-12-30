@@ -133,6 +133,100 @@
           ]
         }
       ]
+    },
+    {
+      "name": "good_content:novice_form_1",
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_touch",
+          "weight": 1
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_self",
+          "weight": 1
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_projectile",
+          "weight": 1
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:random_chance",
+          "chance": 0.25
+        }
+      ]
+    },
+    {
+      "name": "good_content:novice_glyph_2",
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_light",
+          "weight": 6
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_break",
+          "weight": 6
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_launch",
+          "weight": 6
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_gust",
+          "weight": 6
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_pull",
+          "weight": 6
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_leap",
+          "weight": 3
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_bounce",
+          "weight": 3
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_snare",
+          "weight": 3
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_pickup",
+          "weight": 3
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_delay",
+          "weight": 1
+        },
+        {
+          "type": "minecraft:item",
+          "name": "ars_nouveau:glyph_sensitive",
+          "weight": 1
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:random_chance",
+          "chance": 0.4
+        }
+      ]
     }
   ],
   "random_sequence": "minecraft:chests/village/village_mason"

@@ -25,6 +25,8 @@ ServerEvents.recipes(function (event) {
     // The sole thermopneumatic plant root is in 85_dimension_font_ecology.js.
 
     event.remove({ output: 'pneumaticcraft:assembly_controller' })
+    // Leave headroom below the basic chamber's 5-bar danger threshold and default regulator.
+    const advancedAssemblyPressure = 4.5
     // Reinforced tubes come from the thermo plant. Advanced tubes need this controller's laser.
     var assemblyControllerInputs = [
         'pneumaticcraft:reinforced_pressure_tube', 'pneumaticcraft:printed_circuit_board',
@@ -32,7 +34,7 @@ ServerEvents.recipes(function (event) {
     ]
     if (partVariants) assemblyControllerInputs.push('tconstruct:large_plate')
     global.bcPncrPressure(event, 'kubejs:tech/pneumatic/assembly_controller',
-        'pneumaticcraft:assembly_controller', 1, 5.0, assemblyControllerInputs)
+        'pneumaticcraft:assembly_controller', 1, advancedAssemblyPressure, assemblyControllerInputs)
 
     // Plastic remains PneumaticCraft's native petroleum and heat product. The
     // assembly and PCB gates below consume it once that processing route exists.
@@ -44,7 +46,7 @@ ServerEvents.recipes(function (event) {
     ]
     if (partVariants) droneInputs.push('tconstruct:tool_handle')
     global.bcPncrPressure(event, 'kubejs:tech/pneumatic/drone',
-        'pneumaticcraft:drone', 1, 5.0, droneInputs)
+        'pneumaticcraft:drone', 1, advancedAssemblyPressure, droneInputs)
 
     event.remove({ output: 'pneumaticcraft:armor_upgrade' })
     event.shaped('pneumaticcraft:armor_upgrade', ['PSP', 'ICI', 'PSP'], {

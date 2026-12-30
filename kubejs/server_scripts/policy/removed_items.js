@@ -215,6 +215,8 @@ ServerEvents.recipes(function (event) {
 // A bound orb normally converts health straight into network LP. Leave initial
 // binding and altar charging alone; direct payment starts with the Magician orb.
 if (Platform.isLoaded('bloodmagic')) {
+    // The native single-use ampoule directly fills the main tank. Block old stacks too.
+    ItemEvents.rightClicked('bloodmagic:slate_ampoule', function (event) { event.cancel() })
     ;['bloodmagic:weakbloodorb', 'bloodmagic:apprenticebloodorb'].forEach(function (id) {
         ItemEvents.rightClicked(id, function (event) {
             var stack = event.item

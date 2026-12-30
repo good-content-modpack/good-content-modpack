@@ -29,7 +29,8 @@
         "pressure": 1.0,
         "results": [
           {
-            "item": "pneumaticcraft:turbine_blade"
+            "item": "pneumaticcraft:turbine_blade",
+            "count": 4
           }
         ]
       }
@@ -59,7 +60,8 @@
         "pressure": 1.0,
         "results": [
           {
-            "item": "pneumaticcraft:turbine_blade"
+            "item": "pneumaticcraft:turbine_blade",
+            "count": 4
           }
         ]
       }

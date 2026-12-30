@@ -125,7 +125,7 @@
       "server-config/config-overrides/quark-common.toml": [
         "\"Loot Tables\" = [\"minecraft:chests/stronghold_library,20\", \"minecraft:chests/simple_dungeon,20\", \"minecraft:chests/bastion_treasure,25\", \"minecraft:chests/woodland_mansion,15\", \"minecraft:chests/nether_bridge,0\", \"minecraft:chests/underwater_ruin_big,0\", \"minecraft:chests/underwater_ruin_small,0\", \"minecraft:chests/ancient_city,4\", \"quark:misc/monster_box,5\"]"
       ],
-      "kubejs/config/quarantined_items.json": "606d300aa31cd86877200573ac5df6ffd1f673bdc21d2a44cc28b30bd18dff51",
+      "kubejs/config/quarantined_items.json": "88e69bfc0e830738159c3950d103b930e06ed8022f26d5f893654cada9221843",
       "kubejs/config/crafting_policy.json#families": "3dd2cde6068822d3ae3799e745b0a1ac2cf238cd596f135d8975101742830111"
     },
     "placement_rules": "3d599da6a1462890dff425bf8b795e891daf7dfa3e03f0c05adcb640fc1509e2",

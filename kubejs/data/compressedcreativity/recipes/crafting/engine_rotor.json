@@ -9,12 +9,11 @@
         }
       ],
       "recipe": {
-        "type": "machine_parts:mechanical_part_variant",
+        "type": "machine_parts:part_variant",
         "pattern": [
-          "BBB",
+          "LB ",
           "BSB",
-          "BBB",
-          "LU "
+          " BU"
         ],
         "key": {
           "B": {
@@ -37,11 +36,11 @@
         "parts": [
           {
             "role": "plate",
-            "slot": 9
+            "slot": 0
           },
           {
             "role": "handle",
-            "slot": 10
+            "slot": 8
           }
         ]
       }
@@ -59,9 +58,9 @@
       "recipe": {
         "type": "minecraft:crafting_shaped",
         "pattern": [
-          "BBB",
+          " B ",
           "BSB",
-          "BBB"
+          " B "
         ],
         "key": {
           "S": {

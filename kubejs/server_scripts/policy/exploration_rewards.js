@@ -480,6 +480,26 @@ LootJS.modifiers(event => {
         roll(ctx, 1, 3, [["minecraft:book", 2, 4, 1], ["minecraft:lapis_lazuli", 3, 6, 1], ["minecraft:experience_bottle", 1, 2, 1]])
         roll(ctx, 0.023, 6, [["relics:midnight_robe", 1, 1, 3], ["artifacts:villager_hat", 1, 1, 2], ["relics:magic_mirror", 1, 1, 1]])
     })
+    event.addLootTableModifier('takesapillage:chests/villager_campsite/abandoned').apply(ctx => {
+        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
+        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
+    })
+    event.addLootTableModifier('takesapillage:chests/villager_campsite/market').apply(ctx => {
+        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
+        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
+    })
+    event.addLootTableModifier('takesapillage:chests/villager_campsite/storage').apply(ctx => {
+        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
+        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
+    })
+    event.addLootTableModifier('takesapillage:chests/villager_campsite/tent').apply(ctx => {
+        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
+        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
+    })
+    event.addLootTableModifier('takesapillage:chests/villager_campsite/tradepost').apply(ctx => {
+        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
+        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
+    })
     event.addLootTableModifier('twilightforest:chests/labyrinth_room').apply(ctx => {
         roll(ctx, 1, 7, [["twilightforest:maze_wafer", 2, 4, 2], ["twilightforest:red_thread", 4, 7, 3], ["minecraft:paper", 5, 8, 2]])
         roll(ctx, 0.08, 1, [["twilightforest:maze_map_focus", 1, 1, 1]])

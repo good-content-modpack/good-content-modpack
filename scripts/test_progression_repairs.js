@@ -82,7 +82,8 @@ function run(manufacturing) {
   assert.equal(controller.results[0].count || 1, 1)
   assert.equal(controller.inputs.find(i => i.item === 'create:electron_tube').count, 2)
   const assembly = output.get('kubejs:tech/pneumatic/assembly_controller')
-  assert.equal(assembly.pressure, 5)
+  assert.equal(assembly.pressure, 4.5)
+  assert.equal(output.get('kubejs:tech/pneumatic/drone').pressure, 4.5)
   const components = assembly.inputs.map(i => i.item)
   assert.ok(components.includes('pneumaticcraft:reinforced_pressure_tube'))
   assert.ok(!components.includes('pneumaticcraft:advanced_pressure_tube'))
@@ -94,10 +95,12 @@ function run(manufacturing) {
   }
   execute('compat/retained/refactor__questionable__70_formal_magic_domains')
   execute('compat/retained/refactor__balance__127_ars_manuscript_progression')
-  const catalyst = glyph => output.get('kubejs:formal_magic/ars/glyph/' + glyph).inputItems[3].item
+  const catalyst = glyph => output.get('kubejs:formal_magic/ars/glyph/' + glyph).inputItems[2].item
   for (const [id] of json('kubejs/config/formal_magic_domains.json').addon_glyphs) {
     const recipe = output.get('kubejs:formal_magic/ars/glyph/' + id.replace(':', '/'))
-    assert.equal(recipe.inputItems[2].item.tag, 'kubejs:formal_magic/glyph_origin/' + id.split(':glyph_')[1])
+    assert.equal(recipe.inputItems.length, 3)
+    assert.equal(recipe.inputItems[0].item.item, 'bloodmagic:blankslate')
+    assert.equal(recipe.inputItems[1].item.tag, 'kubejs:formal_magic/glyph_origin/' + id.split(':glyph_')[1])
   }
   assert.equal(catalyst('break').nbt.Material, 'tconstruct:bronze')
   assert.equal(catalyst('amplify').item, 'wom:diamond_greataxe')
@@ -147,10 +150,19 @@ function run(manufacturing) {
   execute('compat/retained/refactor__balance__82_blood_magic_lifeforce_rework')
   for (const [recipe, oldInput, slate] of [
     ['sacrificial_dagger', '#forge:ingots/iron', 'infusedslate'],
-    ['blood_rune_sacrifice', 'bloodmagic:reinforcedslate', 'demonslate'],
     ['blood_rune_self_sacrifice', 'bloodmagic:reinforcedslate', 'infusedslate'],
     ['blood_rune_self_sac_2', 'bloodmagic:etherealslate', 'demonslate']
   ]) assert.ok(replacements.some(([id, from, to]) => id === 'bloodmagic:' + recipe && from === oldInput && to === 'bloodmagic:' + slate), recipe)
+  assert.ok(removed.has('bloodmagic:sacrificerune') && removed.has('bloodmagic:sacrificerune2'))
+  assert.ok(!removed.has('bloodmagic:selfsacrificerune') && !removed.has('bloodmagic:selfsacrificerune2'))
+  let blocked = false
+  uses.get('bloodmagic:slate_ampoule')({cancel: () => { blocked = true }})
+  assert.ok(blocked)
+  assert.ok(removed.has('bloodmagic:blood_altar'))
+  assert.deepEqual(output.get('kubejs:bloodmagic/heart_bound_blood_altar'), {
+    result: 'bloodmagic:altar', pattern: ['BWB', ' X ', 'CCC'],
+    key: {B:'minecraft:bone', W:'minecraft:bowl', X:'minecraft:bone_block', C:'#forge:cobblestone'}
+  })
   assert.deepEqual(altars, [{ result: 'bloodmagic:daggerofsacrifice', input: ['epicfight:diamond_longsword', 'minecraft:diamond_sword'],
     upgradeLevel: 3, altarSyphon: 120000, consumptionRate: 80, drainRate: 80, id: 'kubejs:bloodmagic/deep_dagger_of_sacrifice' }])
 

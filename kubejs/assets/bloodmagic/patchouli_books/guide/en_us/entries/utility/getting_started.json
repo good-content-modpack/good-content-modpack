@@ -12,7 +12,7 @@
       "type": "patchouli:spotlight",
       "item": "bloodmagic:altar",
       "title": "Blood Altar (Tier-1)",
-      "text": "Build a $(l:bloodmagic:altar/blood_altar)Blood Altar$(). Normally, combine four Heart Fragments and rotten flesh for a Still Beating Heart. Insert it to generate LP, then remove it to craft. Save the reusable heart. The Sacrificial Knife needs a Tier III Infused Slate.$(br2)Use this $(blood)LP$() to craft a $(l:bloodmagic:altar/soul_network)Weak Blood Orb$(), several $(l:bloodmagic:altar/slates)Blank Slates$(), and a few $(l:bloodmagic:demon_will/will_manipulation/soul_snare)Soul Snares$()."
+      "text": "Build a $(l:bloodmagic:altar/blood_altar)Blood Altar$(). Combine four Heart Fragments from past lives and rotten flesh for a Still Beating Heart. Insert it to generate LP, then remove it to craft. Save the reusable heart. The Sacrificial Knife needs a Tier III Imbued Slate.$(br2)Use this $(blood)LP$() to craft a $(l:bloodmagic:altar/soul_network)Weak Blood Orb$(), several $(l:bloodmagic:altar/slates)Blank Slates$(), and a few $(l:bloodmagic:demon_will/will_manipulation/soul_snare)Soul Snares$()."
     },
     {
       "type": "patchouli:spotlight",
@@ -36,7 +36,7 @@
       "type": "patchouli:spotlight",
       "item": "bloodmagic:daggerofsacrifice",
       "title": "Tier Two",
-      "text": "Keep charging with your heart at Tier II. The $(l:bloodmagic:altar/blood_altar#dagger_of_sacrifice)Dagger of Sacrifice$() requires Tier IV and 120,000 LP. Various $(item)Upgrade Runes$() should be available for your $(item)Blood Altar$(), and some more $(item)Sigils$() will be available. As before, you should focus on further upgrading your $(l:bloodmagic:altar/blood_altar)Altar$()."
+      "text": "Keep charging with your heart at Tier II. The $(l:bloodmagic:altar/blood_altar#dagger_of_sacrifice)Dagger of Sacrifice$() does not produce LP. Use the Sacrificial Knife and Incense Altar at Tier III. Various $(item)Upgrade Runes$() should be available for your $(item)Blood Altar$(), and some more $(item)Sigils$() will be available. As before, you should focus on further upgrading your $(l:bloodmagic:altar/blood_altar)Altar$()."
     },
     {
       "type": "patchouli:spotlight",
@@ -60,7 +60,7 @@
       "type": "patchouli:spotlight",
       "item": "bloodmagic:duskscribetool",
       "title": "Tier Four",
-      "text": "at Tier 4, you will gain access to the $(l:bloodmagic:rituals/ritual_diviner#dusk)Ritual Diviner [Dusk]$(/l), and with it, a plethora of more advanced $(thing)Rituals$(), allowing such feats as $(l:bloodmagic:rituals/ritual_list/ritual_well_of_suffering)automating your LP supply$(), unlimited $(l:bloodmagic:rituals/ritual_list/ritual_condor)creative flight within your base$(), and even $(l:bloodmagic:rituals/ritual_list/ritual_meteor)summoning a devastating meteor$() from the heavens, chock full of goodies!"
+      "text": "at Tier 4, you will gain access to the $(l:bloodmagic:rituals/ritual_diviner#dusk)Ritual Diviner [Dusk]$(/l), and with it, a plethora of more advanced $(thing)Rituals$(), allowing such feats as unlimited $(l:bloodmagic:rituals/ritual_list/ritual_condor)creative flight within your base$(), and even $(l:bloodmagic:rituals/ritual_list/ritual_meteor)summoning a devastating meteor$() from the heavens, chock full of goodies!"
     },
     {
       "type": "patchouli:spotlight",

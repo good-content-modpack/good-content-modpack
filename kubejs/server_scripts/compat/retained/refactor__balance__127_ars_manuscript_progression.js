@@ -1,5 +1,5 @@
 // Ars is the programmable formal-magic system. Its book and writing desk are early
-// shells; depth proofs set complexity and per-glyph origin tags preserve provenance.
+// shells; proofs gate book upgrades, while glyph tags select matching specimens.
 
 const BC_FORMAL_MAGIC = global.bcReadFormalMagic()
 ServerEvents.tags('item', function (event) { global.bcRegisterFormalMagicTags(event, BC_FORMAL_MAGIC) })
@@ -21,29 +21,26 @@ function bcFormalGlyphInput(input) {
 function bcFormalGlyph(event, spec) {
     const name = spec[0]
     const tier = spec[1]
-    // A fifth field constrains a part catalyst to its actual Tinkers material.
+    // One catalyst and one of the glyph's specimens, written on a tradeable slate.
     const catalyst = bcFormalGlyphInput(spec[3])
-    if (spec.length > 4) {
+    if (spec.length === 6) {
         catalyst.item.type = 'forge:partial_nbt'
-        catalyst.item.nbt = { Material: String(spec[4]) }
+        catalyst.item.nbt = { Material: String(spec[5]) }
     }
     const output = name.indexOf(':') >= 0 ? name : 'ars_nouveau:glyph_' + name
     if (!bcFormalExists(output)) return
     const glyphName = output.substring(output.indexOf(':') + 1).replace(/^glyph_/, '')
 
-    const tierData = {
-        1: { exp: 27, proof: '#kubejs:formal_magic/proof/common' },
-        2: { exp: 55, proof: '#kubejs:formal_magic/proof/rare' },
-        3: { exp: 160, proof: '#kubejs:formal_magic/proof/epic' }
-    }[tier]
+    if (!spec[4].some(bcFormalExists) || (spec[3].charAt(0) !== '#' && !bcFormalExists(spec[3]))) {
+        throw new Error('[formal-magic] missing inscription material for ' + output)
+    }
 
     event.custom({
         type: 'ars_nouveau:glyph',
         count: 1,
-        exp: tierData.exp,
+        exp: [0, 27, 55, 160][tier],
         inputItems: [
-            bcFormalGlyphInput('ars_nouveau:blank_parchment'),
-            bcFormalGlyphInput(tierData.proof),
+            bcFormalGlyphInput('bloodmagic:blankslate'),
             bcFormalGlyphInput('#kubejs:formal_magic/glyph_origin/' + glyphName),
             catalyst
         ],
@@ -71,12 +68,11 @@ ServerEvents.recipes(function (event) {
     event.remove({ output: 'ars_nouveau:scribes_table' })
 
     event.shaped('ars_nouveau:novice_spell_book', [
-        ' AP',
-        'ABA',
-        'PA '
+        'AAA',
+        'PPP',
+        'AAA'
     ], {
-        A: 'create:andesite_alloy',
-        B: 'minecraft:book',
+        A: 'ars_nouveau:archwood_planks',
         P: 'minecraft:paper'
     }).id('ars_nouveau:novice_spell_book')
 

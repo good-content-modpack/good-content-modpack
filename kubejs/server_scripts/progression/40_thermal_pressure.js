@@ -19,10 +19,8 @@ ServerEvents.recipes(function (event) {
 
     event.remove({ output: 'compressedcreativity:rotational_compressor' })
     if (Platform.isLoaded('machine_parts')) {
-        // The complete 3x3 assembly already contains aerogel, a gear and a
-        // brass casing. Use the real aerogel directly, not a hidden receipt.
         event.custom({ type: 'machine_parts:part_variant', pattern: ['XSP', 'GAL', 'CHB'],
-            key: { X: { item: 'aether:aerogel' }, S: { item: 'create:shaft' },
+            key: { X: { tag: 'forge:plates/copper' }, S: { item: 'create:shaft' },
                 P: { item: 'create:propeller' }, G: { item: 'pneumaticcraft:compressed_iron_gear' },
                 A: { item: 'kubejs:pressure_seal' }, C: { item: 'create:brass_casing' },
                 B: { item: 'pneumaticcraft:pressure_tube' }, L: { item: 'tconstruct:large_plate' },
@@ -35,7 +33,7 @@ ServerEvents.recipes(function (event) {
         event.shaped('compressedcreativity:rotational_compressor', ['XSP', 'GAG', 'CBC'], {
             P: 'create:propeller', S: 'create:shaft', G: 'pneumaticcraft:compressed_iron_gear',
             A: 'kubejs:pressure_seal', C: 'create:brass_casing', B: 'pneumaticcraft:pressure_tube',
-            X: 'aether:aerogel'
+            X: '#forge:plates/copper'
         }).id('kubejs:thermal_pressure/direct_root/rotational_compressor')
     }
 

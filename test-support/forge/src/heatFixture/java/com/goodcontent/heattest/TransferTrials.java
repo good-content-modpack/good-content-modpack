@@ -193,7 +193,9 @@ final class TransferTrials {
                 seeded=tick;
                 for (var p : PAIR) {
                     Surfaces.place(this,p,PIPE);
-                    near(heat(p).getMaxHeat(),300,.01,"rated capacity");
+                    near(heat(p).getMaxHeat(),400,.01,"native pipe capacity");
+                    heat(p).setHeat(401);
+                    near(h(p),400,.01,"fitted pipe must clamp at the native ceiling");
                     heat(p).setHeat(280);
                     for (int i : new int[]{-1,1,2}) { put(p.east(i),PIPE); heat(p.east(i)).setHeat(100); }
                     if (p.equals(A)) { put(p.south(),PIPE); heat(p.south()).setHeat(100); }
@@ -205,7 +207,7 @@ final class TransferTrials {
                 double total=h(p)+leaf+h(p.west())+h(p.east())+h(p.east(2));
                 sample(p.equals(A)?"connected":"cut", "total",total,"hub",h(p),"leaf",leaf,"tail",h(p.east(2)));
                 near(total,680,.02,"unaccounted heat in closed branch");
-                require(h(p)>=0 && h(p)<=300,"rated bounds");
+                require(h(p)>=0 && h(p)<=280,"hub exceeded its initial heat without a source");
             }
             if (tick-seeded < 15) return false;
             require(h(A.south())>101 && h(A.east(2))>101 && h(B.south(2))==100,"branch did not selectively deliver");

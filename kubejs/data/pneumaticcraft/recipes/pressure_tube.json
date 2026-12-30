@@ -27,11 +27,10 @@
         },
         "pattern": [
           "XGA",
-          "0  ",
-          "   "
+          "0  "
         ],
         "result": {
-          "count": 8,
+          "count": 16,
           "item": "pneumaticcraft:pressure_tube"
         },
         "show_notification": true,
@@ -69,7 +68,7 @@
           "IGI"
         ],
         "result": {
-          "count": 8,
+          "count": 16,
           "item": "pneumaticcraft:pressure_tube"
         },
         "show_notification": true
