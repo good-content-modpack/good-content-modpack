@@ -79,6 +79,71 @@ def duplicate_inputs(records, item, cache, *, apply=False, protected=(), check=N
     return report
 
 
+def iteration_files(work, plan, results, protected, *, retired_at=None):
+    """Additional reproducible outputs in a superseded, authenticated temporary checkout."""
+    provider = str(work) == plan.get('provider_work')
+    if not provider and str(work) != plan['work']:
+        raise ValueError('unbound iteration workspace')
+    folders = [work / 'inputs/maven', work / 'inputs/libraries']
+    worlds = set()
+    for name in plan['commits']:
+        if name == PACK:
+            continue
+        repo = work / 'mod_source' / name
+        if not re.fullmatch('[a-z0-9-]+', name) or repo.resolve() != repo:
+            raise ValueError('unsafe iteration repository')
+        build = repo / 'build'
+        folders.extend(build / sub for sub in ('createSrgToMcp', 'createMcpToSrg', 'extractSrg', 'fg_cache',
+                       'downloadMcpConfig', 'reobfJar', 'reobfJarJar', 'development-dependencies',
+                       'native-dependencies', 'intermediate-jars', 'resources', 'libs', 'kotlin', 'generated'))
+        if name not in plan.get('typed', {}):
+            folders.append(build / 'classes')
+        mid = plan.get('graph', {}).get(name, {}).get('modId')
+        result = results.get(f'repo-{mid}', {})
+        if not provider and mid and result.get('status') == 'passed' and result.get('proofs'):
+            # Only generated UUID GameTest worlds of a passing suite. Never infer ownership
+            # of a generic world/ or saves/ directory, or touch a failed native reproduction.
+            for runs in (build / 'gametest', repo / 'run-gametest/attempts'):
+                if runs.resolve() != runs:
+                    raise ValueError('linked GameTest runs')
+                for run in runs.glob('*'):
+                    if not re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', run.name):
+                        continue
+                    world = run / 'world'
+                    if world.resolve() != world:
+                        raise ValueError('linked GameTest world')
+                    if world.is_dir() and not any((world / 'playerdata').glob('*')):
+                        if any(Path(p).resolve() != Path(p) or jar_hash(Path(p)) != sha
+                               for p, sha in result['proofs'].items()):
+                            raise ValueError('changed native suite evidence')
+                        worlds.add(world)
+    files = {}
+    device = work.stat().st_dev
+    for folder in folders + sorted(worlds):
+        if not folder.is_dir():
+            continue
+        if folder.resolve() != folder or folder.stat().st_dev != device:
+            raise ValueError('unsafe iteration output')
+        for root, dirs, names in os.walk(folder):
+            dirs[:] = [d for d in dirs if d.lower() not in {'saves', 'backups', 'logs', '.git', 'test-results',
+                                                              'crash-reports', 'reports', 'world', 'playerdata'}]
+            for name in names:
+                path = Path(root) / name
+                if path in protected or re.search('receipt|report|proof|evidence|crash|backup', name, re.I):
+                    continue
+                if folder in worlds:
+                    if path.parent.name not in ('region', 'entities', 'poi') or not re.fullmatch(r'r\.-?\d+\.-?\d+\.mca', name):
+                        continue
+                elif path.suffix not in ('.jar', '.zip', '.srg', '.tsrg', '.lzma', '.class', '.bin', '.png', '.json', '.pom'):
+                    continue
+                info = path.lstat()
+                if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_dev == device
+                        and (retired_at is None or info.st_ctime_ns < retired_at)
+                        and info.st_uid == os.getuid() and path.resolve() == path):
+                    files[path] = info
+    return files
+
+
 def resolved_sessions(records, base, plan, name):
     # Failed suites don't have passing proofs. Require the original attempt log,
     # generated session identity and exact candidate pair, not a folder name.
@@ -134,6 +199,9 @@ def reclaimable(records, base, *, completed_results=None, protected=(), resolved
             if (session.parent.parent != work / PACK / 'generated/test-evidence' or session.name != name
                     or not re.fullmatch('pt-[0-9]+', session.parent.name)):
                 raise ValueError('unknown session root')
+            if retired and result['status'] == 'passed' and (proof.resolve() != proof or
+                    jar_hash(proof) != result['proofs'][str(proof)]):
+                raise ValueError('changed runtime session proof')
             fixture = session / 'fixture'
             for install in (fixture / 'client', fixture / 'heat-peer', fixture / 'server/good-content-server'):
                 folders.extend(install / target for target in ('mods', 'libraries', 'tacz', 'kubejs', 'world',
@@ -144,6 +212,7 @@ def reclaimable(records, base, *, completed_results=None, protected=(), resolved
         folders += [work / '.cache/bc/packwiz-downloads', work / 'inputs', work / 'celestial-compile-only']
         for repo in [work / PACK, *(work / 'mod_source').iterdir()]:
             folders.extend(repo / 'build' / sub for sub in ('classes', 'kotlin', 'tmp', 'generated'))
+    device = work.stat().st_dev
     for folder in folders:
         if not folder.is_dir():
             continue
@@ -153,8 +222,10 @@ def reclaimable(records, base, *, completed_results=None, protected=(), resolved
             dirs[:] = [d for d in dirs if d.lower() not in {'logs', 'crash-reports', 'backups', 'saves', '.git'}]
             for name in files:
                 path = Path(root) / name
+                info = path.lstat()
                 if (path in protected or re.search('log|receipt|report|proof|evidence|crash|backup', name, re.I)
-                        or path.suffix in ('.txt', '.jsonl', '.xml') or not stat.S_ISREG(path.lstat().st_mode)):
+                        or path.suffix in ('.txt', '.jsonl', '.xml', '.patch', '.diff') or not stat.S_ISREG(info.st_mode)
+                        or info.st_dev != device or info.st_uid != os.getuid() or info.st_nlink != 1):
                     continue
                 yield path
 

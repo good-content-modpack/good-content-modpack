@@ -309,8 +309,11 @@ def storage_summary(records, report):
             retained[work] = {'reason': row}
             continue
         totals['cache_bytes'] += row.get('bytes', 0)
-        totals['fixture_bytes'] += sum(v['bytes'] for v in row.get('payloads', {}).values())
-        for part in (row, *row.get('payloads', {}).values()):
+        payloads = list(row.get('payloads', {}).values())
+        if 'iteration' in row:
+            payloads.append(row['iteration'])
+        totals['fixture_bytes'] += sum(v['bytes'] for v in payloads)
+        for part in (row, *payloads):
             for field in totals:
                 totals[field] += part.get(field, 0)
             skipped.update(part.get('skipped', {}))

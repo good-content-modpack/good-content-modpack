@@ -233,8 +233,24 @@ idle, even for a dry run. Automatic sweeps defer rather than competing with an a
 per-run disposal also defers if the other lane is occupied. Run bulk disk inventories and external
 cleanup only when both lanes are idle. At startup and exit, PT sweeps registered temporary clones and
 signed attempts with an authenticated workspace identity. Successful, superseded and abandoned
-snapshots are eligible when inactive. Without an explicit review, outstanding failures need a later
-promoted fresh pass; crash orphans additionally need promoted fresh interrupted and unrun coverage.
+snapshots are eligible when inactive. Crash orphans require promoted fresh interrupted and unrun
+coverage or an explicit storage review.
+
+**On version iteration**, the first idle sweep after a different nonrejected pack version is sealed
+also checks older temporary verification and diagnostic provider workspaces. No separate cleanup
+command is required. A proposal, same-version rebuild or rejected package does not advance this
+trigger. The sweep retires eligible passed Smoke installations, local Maven/library copies, clean
+tracked files and duplicate Git histories, plus allowlisted Gradle/Forge outputs and region files
+from passing UUID GameTest fixtures without player data. It revisits signed retired checkouts once
+for remaining outputs, excluding files added or changed after retirement. `storage --json` includes
+`iteration` counts; completed sweeps record `iteration-cleanup/` receipts. Pinned versions, live
+checkouts, independent caches, typed provider evidence and signed proof paths are not targets.
+
+A version change alone never resolves a failure. Without explicit review or fresh promoted coverage,
+only disposable scratch from a terminal failure with **two matching isolated confirmations of each
+failed suite** on the sealed repair can retire. Both must be the latest executions of that suite,
+reference the original failure and have intact proofs. Failed installations, failed native worlds,
+logs and the incident's package protection remain. This does not grant RC credit or write a review.
 
 Keep complete failed installations while useful. After investigating **all** failures of one attempt,
 preview `storage --resolve attempts/ID --because 'fix commits and why verification covers each incident'`

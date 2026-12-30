@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pt_retention
 from pt_control import Control, mutex
 from pt_inputs import key
+from pt_operator import storage_summary
 from pt_plan import PACK, git
 from pt_records import Records
 from pt_snapshot import jar_hash
@@ -40,7 +41,8 @@ class Retirement(unittest.TestCase):
         self.commits = {PACK: git(self.live, 'rev-parse', 'HEAD')}
         (self.work / 'sources.json').write_text(json.dumps({'sources': {'components': {PACK: {'commit': self.commits[PACK]}}}}))
         self.metadata = {name: jar_hash(self.clone / name) for name in ('pack.toml', 'index.toml')}
-        self.records.put('packages/00000001.json', dict(serial=1, previous=None, proofs={}, work=str(self.home / 'candidate')))
+        self.records.put('packages/00000001.json', dict(serial=1, previous=None, proofs={}, work=str(self.home / 'candidate'),
+                                                       components={PACK: dict(version='0.0.1', commit=self.commits[PACK])}))
         self.proof = self.clone / 'build/test-results/test/TEST-main.xml'
         self.proof.parent.mkdir(parents=True)
         self.proof.write_text('signed proof')
@@ -402,6 +404,149 @@ class Retirement(unittest.TestCase):
             (parent / 'exe').symlink_to('/usr/lib/systemd/systemd')
             (child / 'cgroup').write_text('0::/unrelated.scope')
             self.assertFalse(pt_retention.session_keeper(child))
+
+    def iterate(self, version='0.0.2', **changes):
+        prior = list(self.records.history())[-1]
+        serial = prior['serial'] + 1
+        item = dict(serial=serial, previous=key(prior), proofs={}, work=str(self.home / f'pair{serial}'),
+                    components={PACK: dict(version=version, commit='fixed'), 'rail': dict(commit='fixed')})
+        self.records.put(f'packages/{serial:08}.json', dict(item, **changes))
+
+    def scratch(self):
+        mod = self.home / 'mod_source/rail'
+        mod.parent.mkdir()
+        subprocess.run(['git', 'clone', '-q', '--no-hardlinks', str(self.live), str(mod)], check=True)
+        clone = self.work / 'mod_source/rail'
+        subprocess.run(['git', 'clone', '-q', '--no-hardlinks', str(mod), str(clone)], check=True)
+        git(clone, 'checkout', '-q', '--detach')
+        git(clone, 'remote', 'set-url', 'origin', git(mod, 'remote', 'get-url', 'origin'))
+        self.commits['rail'] = git(mod, 'rev-parse', 'HEAD')
+        self.plan['graph'] = {'rail': {'modId': 'rail'}}
+        self.plan['order'].append('repo-rail')
+        self.plan['inputs'] = {n: {'suite': n, 'dependencies': {'rail': ['old', 'hash']}} for n in self.plan['order']}
+        self.mapping = clone / 'build/createSrgToMcp/output.srg'
+        self.region = clone / 'build/gametest/12345678-1234-1234-1234-123456789abc/world/region/r.0.0.mca'
+        self.scratch_proof = clone / 'build/libs/protected.jar'
+        self.preserve = [self.scratch_proof, clone / 'build/libs/notes.txt', clone / 'build/libs/saves/user/data.bin',
+                         clone / 'run-gametest/world/region/r.0.0.mca', clone / 'build/reports/results.json']
+        for path in [self.mapping, self.region, *self.preserve]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'fixture')
+        self.result['proofs'][str(self.scratch_proof)] = jar_hash(self.scratch_proof)
+
+    def rail_result(self, status):
+        inputs = self.plan['inputs']['repo-rail']
+        self.records.put(self.base / 'repo-rail/start.json', dict(inputs=inputs))
+        self.records.put(self.base / 'repo-rail/result.json', dict(self.result, status=status, fingerprint=key(inputs)))
+
+    def test_iteration_revisits_retired_clones_only_after_new_sealed_version(self):
+        self.scratch()
+        self.rail_result('passed')
+        self.seal()
+        self.sweep()
+        self.assertFalse((self.clone / '.git').exists())
+        later = self.mapping.with_name('new.srg')
+        later.write_text('not part of the retired attempt')
+        self.preserve.append(later)
+        self.iterate('0.0.1')
+        self.iterate(rejected={'rail': 'rejected'})
+        self.assertFalse(self.sweep())
+        self.iterate()
+        pin = self.records.root / 'pins/1'
+        pin.parent.mkdir()
+        pin.touch()
+        self.assertIn('pinned', self.sweep()[str(self.work)])
+        pin.unlink()
+        preview = self.sweep(False)[str(self.work)]
+        self.assertEqual(preview['iteration'], {'from': 1, 'to': 4, 'files': 2, 'bytes': 14})
+        totals = storage_summary(self.records, {str(self.work): preview})['eligible']
+        self.assertEqual((totals['files'], totals['bytes'], totals['fixture_bytes']), (2, 14, 14))
+        self.assertTrue(self.mapping.exists() and self.region.exists())
+        self.assertEqual(self.sweep()[str(self.work)], preview)
+        self.assertFalse(self.mapping.exists() or self.region.exists())
+        self.assertTrue(all(path.is_file() for path in self.preserve))
+        self.assertFalse(self.sweep())
+
+    def test_iteration_skips_player_data_and_refuses_changed_native_proof(self):
+        self.scratch()
+        self.rail_result('passed')
+        self.seal()
+        self.iterate()
+        self.proof.write_text('tampered')
+        self.assertIn('changed native suite evidence', self.sweep()[str(self.work)])
+        self.assertTrue(self.mapping.exists() and self.region.exists())
+        self.proof.write_text('signed proof')
+        data = self.region.parents[1] / 'playerdata/player.dat'
+        data.parent.mkdir()
+        data.write_text('keep')
+        self.sweep()
+        self.assertFalse(self.mapping.exists())
+        self.assertTrue(self.region.exists() and data.exists())
+
+    def test_iteration_provider_preserves_typed_classes_and_refuses_linked_cache(self):
+        self.scratch()
+        self.plan.update(provider_work=str(self.work), work=str(self.home / 'verification'),
+                         owned=[0, 0], typed={'rail': 'digest'})
+        self.records.put('workspaces/1/provider.json', dict(role='provider', work=str(self.work),
+                         owned=identity(self.work), sources=jar_hash(self.work / 'sources.json')))
+        self.rail_result('passed')
+        self.seal()
+        self.iterate()
+        inputs = self.work / 'inputs'
+        inputs.mkdir()
+        (inputs / 'maven').symlink_to(self.live)
+        self.assertIn('unsafe iteration output', self.sweep()[str(self.work)])
+        self.assertTrue(self.mapping.exists())
+        (inputs / 'maven').unlink()
+        typed = self.work / 'mod_source/rail/build/classes/java/main/Provider.class'
+        typed.parent.mkdir(parents=True)
+        typed.write_text('typed provider')
+        self.sweep()
+        self.assertTrue(typed.exists() and self.region.exists())
+        self.assertFalse(self.mapping.exists())
+
+    def confirm(self, number):
+        base = Path('diagnostics') / str(number)
+        inputs = {'suite': 'repo-rail', 'dependencies': {'rail': ['fixed', 'hash']}}
+        self.records.put(base / 'plan.json', dict(order=['repo-rail'], inputs={'repo-rail': inputs}, serial=1,
+                         commits={PACK: 'fixed', 'rail': 'fixed'}, source='attempts/1', work=str(self.home / str(number))))
+        self.records.put(base / 'repo-rail/start.json', dict(inputs=inputs))
+        proof = self.records.root / base / 'repo-rail/execution.log'
+        proof.write_text('pass')
+        result = dict(self.result, attempt=str(number), fingerprint=key(inputs), proofs={str(proof): jar_hash(proof)})
+        self.records.put(base / 'repo-rail/result.json', result)
+        self.records.put(base / 'summary.json', dict(status='diagnostic-passed', attempt=str(number), serial=1,
+                         failures=[], unrun=[], results={'repo-rail': result}))
+        return proof
+
+    def test_automatic_iteration_after_confirmed_repair_keeps_failed_native_world_and_proofs(self):
+        self.scratch()
+        self.rail_result('failed')
+        self.plan['order'].insert(0, 'smoke')
+        session = self.log.parent
+        run = session / 'run.json'
+        run.write_text('session')
+        self.records.put(self.base / 'smoke/result.json', dict(self.result, proofs={str(run): jar_hash(run)}))
+        paths = [session / f'fixture/{side}/mods/mod.jar' for side in ('client', 'server/good-content-server')]
+        paths += [self.work / 'inputs/maven/repo/a.jar', self.work / 'inputs/libraries/b.jar']
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('copy')
+        self.seal('stopped')
+        self.confirm(2)
+        self.iterate()
+        self.assertEqual(self.sweep()[str(self.work)], 'retained unresolved fixture')
+        proof = self.confirm(3)
+        proof.write_text('tampered')
+        self.assertEqual(self.sweep()[str(self.work)], 'retained unresolved fixture')
+        self.assertTrue(all(p.exists() for p in [*paths, self.mapping, self.clone / '.git']))
+        proof.write_text('pass')
+        with patch('pathlib.Path.home', return_value=self.home), patch('pt_retention.busy', return_value=False):
+            pt_retention.automatic(self.records, self.live)
+        self.assertFalse(any(p.exists() for p in [*paths, self.mapping, self.clone / '.git', self.clone / 'source']))
+        self.assertTrue(all(p.is_file() for p in [*self.preserve, proof, self.proof, self.log, self.region, run]))
+        self.assertEqual(self.records.get(self.base / 'repo-rail/result.json')['status'], 'failed')
+        self.assertFalse(self.sweep())
 
     def test_open_file_blocks_sweep(self):
         with self.log.open():

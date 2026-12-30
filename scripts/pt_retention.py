@@ -15,7 +15,7 @@ from pt_control import active, birth, mutex
 from pt_inputs import key
 from pt_plan import PACK, git
 from pt_snapshot import jar_hash, pinned_jars
-from pt_storage import duplicate_inputs, identity, inventory
+from pt_storage import duplicate_inputs, identity, inventory, iteration_files
 
 
 def register(records, control, work, role):
@@ -212,7 +212,33 @@ def fresh_passes(records, last, required):
     return True
 
 
-def completed(records, base, plan, last):
+def confirmed_repairs(records, base, plan, required, replacement):
+    """Only a pair of isolated confirmations of this exact failure on the sealed repair.
+
+    This permits scratch retirement, not disposal of failed installations or package pairs.
+    """
+    from pt_retry import _confirmation, relevant
+    if set(pt_lifecycle.incident(records, base, plan)['issues']) != required:
+        return False
+    commits = {name: row['commit'] for name, row in replacement['components'].items()}
+    changed = {n for n, c in commits.items() if n in plan['commits'] and c != plan['commits'][n]}
+    for name in required:
+        later = sorted((path.parent.parent.relative_to(records.root)
+                        for lane in ('attempts', 'diagnostics')
+                        for path in (records.root / lane).glob(f'*/{name}/start.json')
+                        if int(path.parent.parent.name) > int(base.name)), key=lambda p: int(p.name), reverse=True)[:2]
+        if len(later) != 2 or any(p.parts[0] != 'diagnostics' for p in later):
+            return False
+        fingerprints = [_confirmation(records, p, name, base, commits, replacement['serial']) for p in later]
+        if not fingerprints[0] or fingerprints[0] != fingerprints[1]:
+            return False
+        inputs = records.get(later[0] / 'plan.json')['inputs'][name]
+        if not relevant(name, plan['inputs'][name], inputs, changed):
+            return False
+    return True
+
+
+def completed(records, base, plan, last, replacement=None):
     path = records.root / base
     summary = records.get(base / 'summary.json') if (path / 'summary.json').exists() else None
     end = records.get(base / 'end.json') if (path / 'end.json').exists() else {}
@@ -245,7 +271,10 @@ def completed(records, base, plan, last):
     elif required or (summary and summary['status'] == 'failed'):
         if (not required or not last or int(last['attempt']) <= int(base.name) or last['serial'] < plan['serial']
                 or not fresh_passes(records, last, required)):
-            return None
+            if (not replacement or not required or orphaned or
+                    any(results[n]['status'] != 'failed' for n in required) or
+                    not confirmed_repairs(records, base, plan, required, replacement)):
+                return None
     elif end.get('reason') not in (None, 'superseded', 'stopped'):
         return None
     elif summary and summary['status'] not in ('shadow', 'qualified', 'diagnostic-passed'):
@@ -371,20 +400,37 @@ def _sweep(records, live, apply):
             report[location] = package_inputs(records, item, protected, apply=apply)
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
             report[location] = f'retained: {error}'
+    latest_pair = next((i for i in reversed(history) if not i.get('rejected')), None)
     for location, owner in owners.items():
         work = Path(location)
         marker = Path('retired') / (work.name + '.json')
-        if (records.root / marker).exists():
-            continue
+        rollover = Path('iteration-cleanup') / marker.name
+        retired = (records.root / marker).exists()
         base, plan = plans.get(location, (None, None))
         try:
+            replacement = None
+            if plan and latest_pair and 1 <= plan['serial'] < latest_pair['serial']:
+                old = history[plan['serial'] - 1]
+                if os.path.lexists(records.root / 'pins' / str(plan['serial'])):
+                    report[location] = 'retained: pinned version'
+                    continue
+                if (not old.get('rejected') and old.get('components') and latest_pair.get('components') and
+                        old['components'][PACK]['version'] != latest_pair['components'][PACK]['version']):
+                    replacement = latest_pair
+            if retired:
+                if not replacement or (records.root / rollover).exists():
+                    continue
+                prior = records.get(marker)
+                if (prior['work'] != location or prior['owned'] != owner['owned'] or
+                        ('payloads' not in prior and owner['role'] != 'provider')):
+                    continue  # orphans, bare snapshots and unbound roots are never backfilled
             check_root(work, owner)
             if busy(work, owner):
                 report[location] = 'in use'
                 continue
             metadata = {}
             if plan:
-                completion = completed(records, base, plan, last)
+                completion = completed(records, base, plan, last, replacement)
                 if completion is None:
                     report[location] = 'retained unresolved fixture'
                     continue
@@ -393,8 +439,9 @@ def _sweep(records, live, apply):
                 if not 1 <= plan['serial'] <= len(history):
                     raise ValueError('unknown package serial')
                 item = history[plan['serial'] - 1]
-                for name in ('index.toml', 'pack.toml'):
-                    metadata[work / PACK / name] = plan.get('metadata', {}).get(name) or item['proofs'][str(Path(item['work']) / PACK / name)]
+                if not retired:
+                    for name in ('index.toml', 'pack.toml'):
+                        metadata[work / PACK / name] = plan.get('metadata', {}).get(name) or item['proofs'][str(Path(item['work']) / PACK / name)]
             else:
                 # Only bare snapshots abandoned before any builds/fixtures ran are eligible.
                 if (work / 'inputs').exists() or (work / PACK / 'generated').exists():
@@ -407,21 +454,44 @@ def _sweep(records, live, apply):
             for name, commit in commits.items():
                 rel = _relative(name)
                 repo = work / rel
-                clones[repo] = inspect_clone(repo, live.parent / rel, commit, metadata, protected)
+                if retired:
+                    if repo.resolve() != repo or os.path.lexists(repo / '.git'):
+                        raise ValueError('retired checkout replaced')
+                else:
+                    clones[repo] = inspect_clone(repo, live.parent / rel, commit, metadata, protected)
             row = {'checkouts': len(clones), 'tracked_files': sum(map(len, clones.values()))}
-            if plan and not orphaned and owner['role'] == 'verification':
-                row['payloads'] = inventory(records, base, apply=apply, completed_results=results, protected=protected,
-                                            resolved=pt_lifecycle.reviewed(records, base, plan))
+            extra = {}
+            if plan and not orphaned:
+                if replacement:
+                    # A signed retirement covers old scratch, not files added or modified afterwards.
+                    cutoff = (records.root / marker).stat().st_mtime_ns if retired else None
+                    extra = iteration_files(work, plan, results, protected.union(*clones.values()), retired_at=cutoff)
+                    row['iteration'] = {'from': plan['serial'], 'to': replacement['serial'],
+                                        'files': len(extra), 'bytes': sum(s.st_size for s in extra.values())}
+                if not retired and owner['role'] == 'verification':
+                    row['payloads'] = inventory(records, base, apply=apply, completed_results=results,
+                                                protected=protected.union(extra, *clones.values()),
+                                                resolved=pt_lifecycle.reviewed(records, base, plan))
             if apply:
                 check_root(work, owner)
-                if busy(work, owner):
-                    raise ValueError('workspace became active')
+                if busy(work, owner) or (replacement and os.path.lexists(records.root / 'pins' / str(plan['serial']))):
+                    raise ValueError('workspace became active or pinned')
+                for path, info in extra.items():
+                    current = path.lstat()
+                    if (path.resolve() != path or current.st_ctime_ns != info.st_ctime_ns or
+                            current.st_ino != info.st_ino or current.st_dev != info.st_dev):
+                        raise ValueError('iteration output changed during cleanup')
+                    path.unlink()
                 for repo, files in clones.items():
                     for path in files:
                         path.unlink()
                     shutil.rmtree(repo / '.git')
-                records.put(marker, dict(row, work=location, owned=owner['owned']))
-            report[location] = row
+                if not retired:
+                    records.put(marker, dict(row, work=location, owned=owner['owned']))
+                if 'iteration' in row:
+                    records.put(rollover, dict(row['iteration'], work=location, owned=owner['owned'], plan=key(plan)))
+            if not retired or extra:
+                report[location] = row
         except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
             report[location] = f'retained: {error}'
     return report
