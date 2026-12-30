@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 
+import pt_disposal
+import pt_lifecycle
 from pt_candidate import validate_files
 from pt_control import active, birth, mutex
 from pt_inputs import key
@@ -164,6 +166,7 @@ def candidates(records):
             for result in path.parent.glob('*/result.json'):
                 row = records.get(result.relative_to(records.root))
                 protected.update(Path(p) for p in row['proofs'])
+            protected.update(Path(row['artifact']) for row in plan.get('providers', {}).values() if 'artifact' in row)
             if 'owned' not in plan:
                 continue  # no authenticated inode: never infer ownership from a directory name
             owners.setdefault(plan['work'], dict(work=plan['work'], owned=plan['owned'], role='verification'))
@@ -186,7 +189,6 @@ def candidates(records):
                     for name in ('pack.toml', 'index.toml'):
                         plan['metadata'][name] = jar_hash(Path(plan['work']) / PACK / name)
                         protected.update(Path(p) / PACK / name for p in (plan['work'], peer['work']))
-            protected.update(Path(row['artifact']) for row in plan.get('providers', {}).values() if 'artifact' in row)
     return owners, plans, protected
 
 
@@ -237,7 +239,10 @@ def completed(records, base, plan, last):
         required.update(set(plan['order']) - results.keys())
     elif not summary and not end:
         return None  # insufficient evidence to distinguish a missing start from an abandoned plan
-    if required or (summary and summary['status'] == 'failed'):
+    decision = pt_lifecycle.reviewed(records, base, plan)
+    if decision:
+        pass  # Storage only: a reviewed incident need not wait for unrelated qualification.
+    elif required or (summary and summary['status'] == 'failed'):
         if (not required or not last or int(last['attempt']) <= int(base.name) or last['serial'] < plan['serial']
                 or not fresh_passes(records, last, required)):
             return None
@@ -246,7 +251,7 @@ def completed(records, base, plan, last):
     elif summary and summary['status'] not in ('shadow', 'qualified', 'diagnostic-passed'):
         return None
     if orphaned:
-        # Never hash an abandoned cohort's proofs until promotion covers its gaps.
+        # Revalidate an orphan's original results even with explicit disposition.
         for name, result in results.items():
             inputs = records.get(base / name / 'start.json')['inputs']
             if (inputs != plan['inputs'][name] or inputs['suite'] != name or key(inputs) != result['fingerprint']
@@ -336,12 +341,20 @@ def _sweep(records, live, apply):
         return {state.get('work') or state['id']: 'active' for state in running}
     owners, plans, protected = candidates(records)
     history = list(records.history())
+    consumers = protected.copy()
     package_proofs(history, protected)
     from pt_baseline import latest
     last = latest(records, history)
     if last and (not last['attempt'].isdigit() or records.get(f"promotions/{last['attempt']}.json") != key(last)):
         raise ValueError('promotion attempt mismatch')
     report = {}
+    keep = pt_lifecycle.keep_pairs(records, history)
+    expiring = [i for i in history if i['serial'] not in keep and not
+                (records.root / 'disposals' / f"{i['serial']:08}" / 'done.json').exists()]
+    if expiring:
+        for item in history:
+            if item['serial'] in keep and not item.get('rejected') and item.get('pair'):
+                validate_files(item)
     for item in history:
         location = item['work']
         if Path(location).parent != records.root / 'candidates':
@@ -350,8 +363,13 @@ def _sweep(records, live, apply):
             if item.get('rejected'):
                 report[location] = 'retained: rejected candidate'
                 continue
+            if item['serial'] not in keep:
+                shared = consumers.union(*(map(Path, other['proofs']) for other in history if other is not item))
+                report[location] = pt_disposal.expire(records, item, live, protected, shared, apply=apply,
+                                                       busy=busy, inspect_clone=inspect_clone, relative=_relative)
+                continue
             report[location] = package_inputs(records, item, protected, apply=apply)
-        except (ValueError, KeyError, OSError) as error:
+        except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
             report[location] = f'retained: {error}'
     for location, owner in owners.items():
         work = Path(location)
@@ -392,7 +410,8 @@ def _sweep(records, live, apply):
                 clones[repo] = inspect_clone(repo, live.parent / rel, commit, metadata, protected)
             row = {'checkouts': len(clones), 'tracked_files': sum(map(len, clones.values()))}
             if plan and not orphaned and owner['role'] == 'verification':
-                row['payloads'] = inventory(records, base, apply=apply, completed_results=results, protected=protected)
+                row['payloads'] = inventory(records, base, apply=apply, completed_results=results, protected=protected,
+                                            resolved=pt_lifecycle.reviewed(records, base, plan))
             if apply:
                 check_root(work, owner)
                 if busy(work, owner):

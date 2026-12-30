@@ -5,6 +5,7 @@ import pt_retry
 import pt_operator
 import pt_storage
 import pt_retention
+import pt_lifecycle
 from pt_control import (Control, StopRun, brief, capacity, failure_excerpt, mutex, recovery_commands,
                         retry_command, signal_run, status)
 import json
@@ -283,6 +284,11 @@ def main():
     output.add_argument('--json', action='store_true', help='structured operator view')
     parser.add_argument('--run', action='store_true', help='execute verify-changes diagnostics instead of preview')
     parser.add_argument('--apply', action='store_true', help='retire eligible PT workspaces (storage only)')
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument('--measure', action='store_true', help='measure allocated home bytes while idle')
+    storage.add_argument('--resolve', metavar='LANE/ID', help='review a specific storage incident, not qualification')
+    parser.add_argument('--because', help='required justification for --resolve')
+    parser.add_argument('--unreproducible', action='store_true', help='record reviewed impossibility instead of a repair')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--suite', action='append')
     selection.add_argument('--mod')
@@ -301,8 +307,12 @@ def main():
         parser.error('output selection requires a reporting command')
     if opts.action in ('verify-changes', 'failures') and (opts.force_build or opts.force_test or opts.force_all):
         parser.error('forcing is not supported here')
-    if opts.apply and opts.action != 'storage':
-        parser.error('--apply is only valid for storage')
+    if (opts.apply or opts.measure or opts.resolve) and opts.action != 'storage':
+        parser.error('storage flags require storage')
+    if opts.measure and opts.apply:
+        parser.error('measurement is read-only')
+    if bool(opts.resolve) != bool(opts.because) or (opts.unreproducible and not opts.resolve):
+        parser.error('use --resolve LANE/ID --because REASON [--unreproducible]')
     if opts.force_all:
         opts.force_build = opts.force_test = True
     if opts.action == 'retry' and not any((opts.suite, opts.mod, opts.closure, opts.failed)):
@@ -367,6 +377,14 @@ def main():
                         result['harness_changed'] = [name for name in result['prior_passes']
                                                      if prior_plan['inputs'][name].get('harness') != suite_harness(name, harness)]
         else:
+            if opts.measure or opts.resolve:
+                with pt_retention.maintenance(state):
+                    if (state / 'pending.json').exists() and opts.resolve:
+                        raise ValueError('recover pending package before incident review')
+                    result = pt_lifecycle.allocation() if opts.measure else pt_lifecycle.review(
+                        records, opts.resolve, opts.because, unreproducible=opts.unreproducible, apply=opts.apply)
+                print(json.dumps(result, indent=2))
+                return
             result = pt_retention.sweep(records, pack, apply=opts.apply)
             if human or opts.json:
                 summary = pt_operator.storage_summary(records, result)
@@ -405,6 +423,19 @@ def launch(opts, pack, records, control, replace, cleanup):
     # runtime locks. Never hold the RC admission lock for an entire retry.
     try:
         with control.own(replace=replace):
+            if opts.action in ('build', 'release', 'full', 'diff', 'test', 'resume'):
+                control.boundary('checking storage budget')
+                while True:
+                    try:
+                        with pt_retention.maintenance(state, owner=control):
+                            usage = pt_lifecycle.allocation()
+                        break
+                    except pt_retention.StorageBusy:
+                        time.sleep(2)
+                        control.boundary('waiting for idle storage measurement')
+                print('Workspace storage:', usage, flush=True)
+                if usage['review_required']:
+                    raise ValueError('300 GB workspace budget reached; investigate storage before continuing')
             dispatch(opts, pack, records, control)
     finally:
         if cleanup:

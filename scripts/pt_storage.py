@@ -1,4 +1,5 @@
 """Allowlist disposable PT outputs. Never walk arbitrary user-provided or legacy roots."""
+import json
 import os
 from pathlib import Path
 import re
@@ -78,7 +79,28 @@ def duplicate_inputs(records, item, cache, *, apply=False, protected=(), check=N
     return report
 
 
-def reclaimable(records, base, *, completed_results=None, protected=()):
+def resolved_sessions(records, base, plan, name):
+    # Failed suites don't have passing proofs. Require the original attempt log,
+    # generated session identity and exact candidate pair, not a folder name.
+    log = records.root / base / name / 'execution.log'
+    if not log.is_file() or log.resolve() != log:
+        return
+    pair = records.get(f"packages/{plan['serial']:08}.json")['pair']
+    root = Path(plan['work']) / PACK / 'generated/test-evidence'
+    for receipt in root.glob(f'pt-*/{name}/run.json'):
+        if receipt.resolve() != receipt:
+            raise ValueError('linked session')
+        session = receipt.parent
+        data = json.loads(receipt.read_bytes())
+        if (data.get('schema') == 'bc.session_run.v2' and data.get('tier') == name
+                and data.get('status') in ('failed', 'passed') and data.get('run_id') == session.parent.name
+                and data.get('fixture') == str(session / 'fixture') and data.get('candidates') == pair):
+            with log.open('rb') as stream:
+                if any(str(session).encode() in line for line in stream):
+                    yield receipt
+
+
+def reclaimable(records, base, *, completed_results=None, protected=(), resolved=False):
     plan = records.get(base / 'plan.json')
     work = Path(plan['work'])
     if 'owned' not in plan or not work.is_dir():
@@ -99,8 +121,12 @@ def reclaimable(records, base, *, completed_results=None, protected=()):
     for name, result in completed_results.items():
         proofs = {Path(p) for p in result['proofs']}
         protected.update(proofs)
-        if result['status'] != 'passed' or result['attempt'] != base.name:
+        if result['attempt'] != base.name:
             continue
+        if result['status'] != 'passed':
+            if not retired or not resolved:
+                continue
+            proofs = set(resolved_sessions(records, base, plan, name))
         for proof in proofs:
             if proof.name != 'run.json':
                 continue
@@ -109,8 +135,9 @@ def reclaimable(records, base, *, completed_results=None, protected=()):
                     or not re.fullmatch('pt-[0-9]+', session.parent.name)):
                 raise ValueError('unknown session root')
             fixture = session / 'fixture'
-            for install in (fixture / 'client', fixture / 'server/good-content-server'):
+            for install in (fixture / 'client', fixture / 'heat-peer', fixture / 'server/good-content-server'):
                 folders.extend(install / target for target in ('mods', 'libraries', 'tacz', 'kubejs', 'world',
+                                                               'resourcepacks', 'defaultconfigs', 'config',
                                                                'Distant_Horizons_server_data'))
     # Keep all shared inputs on a failed attempt for incident diagnosis.
     if retired or summary['status'] in ('qualified', 'shadow', 'diagnostic-passed'):
@@ -132,7 +159,7 @@ def reclaimable(records, base, *, completed_results=None, protected=()):
                 yield path
 
 
-def inventory(records, base=None, *, apply=False, completed_results=None, protected=()):
+def inventory(records, base=None, *, apply=False, completed_results=None, protected=(), resolved=False):
     if apply and base is None:
         raise ValueError('cleanup requires a completed owned attempt')
     bases = [base] if base else [p.parent.relative_to(records.root) for kind in ('attempts', 'diagnostics')
@@ -140,7 +167,8 @@ def inventory(records, base=None, *, apply=False, completed_results=None, protec
     rows = {}
     for location in bases:
         count = size = 0
-        for file in reclaimable(records, location, completed_results=completed_results, protected=protected):
+        for file in reclaimable(records, location, completed_results=completed_results, protected=protected,
+                                resolved=resolved):
             size += file.stat().st_size
             count += 1
             if apply:

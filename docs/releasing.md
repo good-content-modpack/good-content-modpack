@@ -92,7 +92,7 @@ which can prevent qualification even when every suite passed.
   selection on frozen sources and executes only non-exact-artifact diagnostics. It never packages
   or qualifies. Exact-pair tiers are listed separately; use explicit retry on eligible artifacts
   or a fresh candidate. A preview is not approval to run.
-- `storage --brief` groups retention reasons and required fresh promoted coverage. `storage --json`
+- `storage --brief` groups retention reasons and coverage needed without an incident review. `storage --json`
   includes workspace owners and detailed sweep output. Logical payload sizes exclude checkout
   bytes and retained data; they are not free-space measurements. Promotion alone does not bypass
   ownership, process, proof or checkout checks.
@@ -169,6 +169,13 @@ request; do not fabricate a package or a passing result. Each verification attem
 fixtures under `~/.tmp/`. Removing evidence there invalidates reuse. A development snapshot, a
 shadow run and an ordinary `package-ready.json` confer **no** PT publication rights.
 
+The workspace budget is **300 GB** (300,000,000,000 allocated bytes). `storage --measure` runs
+one `du -sx -B1` traversal of the home filesystem under both workload locks. This counts hardlinks
+once and excludes other mounts; it is not whole-drive usage or an atomic snapshot. Build, release,
+Full, Diff, test and resume check this before heavy work and stop for investigation at the budget.
+Targeted diagnostic retries remain available. Cleanup runs even below budget; pressure alone never
+makes a protected file disposable.
+
 Free-space admission reserves 48 GiB for packaging or 32 GiB for verification, then rechecks
 18 GiB before runtime and 12 GiB before other checks. These are operating floors, not quotas.
 After a new package is sealed the runner discards only private dependency-cache JARs that still
@@ -182,15 +189,34 @@ idle, even for a dry run. Automatic sweeps defer rather than competing with an a
 per-run disposal also defers if the other lane is occupied. Run bulk disk inventories and external
 cleanup only when both lanes are idle. At startup and exit, PT sweeps registered temporary clones and
 signed attempts with an authenticated workspace identity. Successful, superseded and abandoned
-snapshots are eligible when inactive. Outstanding failures need a later promoted fresh pass of
-those checks. An authenticated start orphaned by a crash additionally needs promoted fresh
-passes covering all interrupted and unrun checks. Only reproducible checkout files may then be
-retired; the orphan's generated payloads and original evidence remain. In-flight or unbound
+snapshots are eligible when inactive. Without an explicit review, outstanding failures need a later
+promoted fresh pass; crash orphans additionally need promoted fresh interrupted and unrun coverage.
+
+Keep complete failed installations while useful. After investigating **all** failures of one attempt,
+preview `storage --resolve attempts/ID --because 'fix commits and why verification covers each incident'`
+(or `diagnostics/ID`), inspect the selected executions, then repeat with `--apply` to write a private
+signed storage decision. A repair needs a newer actual unfiltered pass for every affected suite with
+changed inputs or revisions, finalized results and intact proofs. Never look past a more recent
+interruption. Review the applicable fix and outcome, not just the suite name. Only if reproduction
+is no longer meaningful (e.g. the affected implementation was removed) use `--unreproducible` and
+explain the evidence instead. A single failed reproduction or an old date is not sufficient.
+The decision itself removes nothing. Preview `storage` before `storage --apply`; subsequent idle
+sweeps may also act. This is not qualification credit or incident waiver. Orphan payloads still need
+manual review; successful and resolved session data are restricted to runner-owned paths.
+
+Keep the latest development pair, the last two distinct promoted serials, and any serial with a
+`pins/SERIAL` entry under PT state (decimal, no padding; pin before retirement). Before the first
+promotion retain Builds 212/213 and the two newest nonrejected pairs. Unresolved consumers and
+rejected candidates stay protected. Older sealed pairs and their disposable checkouts and build
+outputs retire under `disposals/` with signed intent and completion. Archived versions, hashes,
+source manifests, staged providers, canonical inventories and qualification records remain; an
+expired ZIP is not available for execution. Do not interpret an absent archive without a matching
+intent as retirement. In-flight or unbound
 fixtures, legacy directories without identity, and unexpected
 Git edits are retained. The sweep checks detached commits against the original repositories,
 removes Git metadata and reproducible tracked inputs but leaves evidence at its absolute paths.
 A remaining directory is not necessarily a checkout. Signed retirement receipts, logs, proofs,
-player saves and candidate distributions remain. Never manually prune a referenced checkout or
+player saves and retained distributions remain. Never manually prune a referenced checkout or
 share writable live fixtures via hardlinks.
 
 Smoke captures connected client and server registries, tags and loaded mods. The server also records
