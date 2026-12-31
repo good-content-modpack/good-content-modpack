@@ -574,8 +574,19 @@ while ('attempt-1-running' not in phase.read_text() or
  if time.monotonic()>deadline: raise SystemExit(91)
  time.sleep(0.01)
 contract=control/'active-successor-process-v2.tsv'
-contract.unlink()
-if fault.endswith('wrong-type'): contract.mkdir()
+if fault.endswith('wrong-type'):
+ # Atomically exchange the file and an empty directory on Linux. Unlink + mkdir
+ # briefly injects the separate missing-contract fault into the supervisor poll.
+ import ctypes
+ directory=root/'wrong-type'
+ directory.mkdir()
+ libc=ctypes.CDLL(None,use_errno=True)
+ AT_FDCWD,RENAME_EXCHANGE=-100,2
+ if libc.renameat2(AT_FDCWD,os.fsencode(contract),AT_FDCWD,os.fsencode(directory),RENAME_EXCHANGE):
+  raise OSError(ctypes.get_errno(), 'cannot exchange fixture contract')
+ assert contract.is_dir() and directory.is_file()
+else:
+ contract.unlink()
 (root/'writer-still-running').write_text(str(os.getpid()))
 while time.monotonic()<deadline: time.sleep(0.05)
 ''')
