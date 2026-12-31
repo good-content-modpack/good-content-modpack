@@ -311,7 +311,8 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             checkStartingClients()
             response.anyLine { serverTickReply(it, marker) }
         }
-        evidence.event("server_ready", mapOf("marker" to marker))
+        probeServerList(port, startupDeadline)
+        evidence.event("server_ready", mapOf("marker" to marker, "loopback_status_pong" to true))
         if (request.tier.isTeleSoak) captureDimensionRegistry()
         checkStartingClients()
         while (!connection.poll()) startupDeadline.requireOpen("pre-login log drain")

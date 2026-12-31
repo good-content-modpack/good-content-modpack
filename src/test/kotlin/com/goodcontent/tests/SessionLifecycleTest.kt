@@ -69,6 +69,18 @@ class SessionLifecycleTest {
         assertFalse("validate" in failed.calls)
     }
 
+    @Test fun serverListRequiresCompleteStatusForTheFixtureProtocol() {
+        fun frame(protocol: Int): ByteArray {
+            val json = """{"version":{"protocol":$protocol},"description":"${"x".repeat(200)}"}""".toByteArray()
+            return byteArrayOf(0, (json.size or 128).toByte(), 1) + json
+        }
+        val good = frame(763)
+        validateServerList(good)
+        assertThrows(IllegalStateException::class.java) { validateServerList(good.copyOf(good.size - 1)) }
+        assertThrows(IllegalStateException::class.java) { validateServerList(frame(762)) }
+        assertThrows(IllegalStateException::class.java) { validateServerList(good.apply { this[0] = 1 }) }
+    }
+
     @Test fun fontPadClearsHighSpawnAndLeavesFourBlocksForTheFont() {
         assertEquals(300, DimensionFonts.padY(71.0))
         assertEquals(335, DimensionFonts.padY(303.0))
