@@ -1,30 +1,25 @@
 // Only for the native phase. Never applied to packaging or stand-alone builds.
 gradle.beforeProject { p ->
-    // ForgeGradle's live RunConfig includes non-serializable providers. Adding an
-    // upToDateWhen predicate to a JavaExec without outputs triggers fingerprinting
-    // even when that predicate returns false. Always launch Forge, never cache it.
-    p.tasks.withType(JavaExec).configureEach { task ->
-        if (task.hasProperty('runConfig')) {
-            task.doNotTrackState('Forge launches must execute against a fresh native fixture')
-        }
-    }
-    // Preserve test's dependencies (including JaCoCo's compile dependencies).
     // Only a completed same-workspace unit lane supplies this flag.
-    if (System.getenv('GC_PT_COMPLETED_UNIT') == p.rootProject.projectDir.canonicalPath) {
-        // The paired lane starts without --rerun-tasks. Let Gradle recheck only
-        // regular compiler, resource and mapping outputs from the fresh unit run.
-        // Everything else (including custom verification and fixture generation)
-        // must run again. This does not apply to standalone or provider builds.
-        p.tasks.configureEach { task ->
+    def paired = System.getenv('GC_PT_COMPLETED_UNIT') == p.rootProject.projectDir.canonicalPath
+    p.tasks.configureEach { task ->
+        // Even a false upToDateWhen predicate makes Gradle fingerprint these
+        // outputless tasks. ForgeGradle holds a live RunConfig and MixinGradle
+        // holds the remapped Jar task itself. Always execute both without caching.
+        if ((task instanceof JavaExec && task.hasProperty('runConfig')) ||
+                (task.name.startsWith('addMixinsTo') && task.hasProperty('remappedJar'))) {
+            task.doNotTrackState('Native verification requires fresh Forge launches and Mixin wiring')
+        } else if (paired) {
+            // Recheck only compiler, resource and mapping outputs from the fresh
+            // unit run. All other verification and fixture work must run again.
             def compile = task.name in ['compileJava', 'compileTestJava', 'compileKotlin', 'compileTestKotlin',
                                         'processResources', 'processTestResources', 'extractSrg', 'createMcpToSrg']
-            if (task instanceof JavaExec && task.hasProperty('runConfig')) return
             if (!compile || task instanceof Test || task instanceof JavaExec || task instanceof Exec) {
                 task.outputs.upToDateWhen { false }
             }
         }
     }
-    if (p == p.rootProject && System.getenv('GC_PT_COMPLETED_UNIT') == p.projectDir.canonicalPath) {
+    if (p == p.rootProject && paired) {
         p.tasks.withType(Test).matching { it.name == 'test' }.configureEach { task ->
             task.onlyIf('unit evidence already captured for this invocation') { false }
         }
