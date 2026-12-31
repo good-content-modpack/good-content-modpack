@@ -32,6 +32,7 @@ internal class PlayerConnectionLog(private val player: String) {
     )
     private var phase = Phase.WAITING
     private var expectedReason: String? = null
+    private var kickAcknowledged = false
     private var tail = ""
     val online get() = phase == Phase.ONLINE
     val departed get() = phase == Phase.LEFT
@@ -66,10 +67,13 @@ internal class PlayerConnectionLog(private val player: String) {
             check(phase == Phase.WAITING) { "unexpected reconnect of $player" }
             phase = Phase.ONLINE
         } else if (match.groupValues[1] == "minecraft/MinecraftServer" && message.startsWith("Kicked $player: ")) {
-            check(phase == Phase.KICK_SENT && message == "Kicked $player: $expectedReason") {
-                "unexpected kick for $player: $message"
-            }
-            phase = Phase.KICK_CONFIRMED
+            // Vanilla may finish the listener callback (including departure) before
+            // logging command success. Without a prior ack only the exact reason can
+            // reach REASON_SEEN or LEFT; never retroactively authorize a generic close.
+            check(!kickAcknowledged && phase in setOf(Phase.KICK_SENT, Phase.REASON_SEEN, Phase.LEFT) &&
+                message == "Kicked $player: $expectedReason") { "unexpected kick for $player: $message" }
+            kickAcknowledged = true
+            if (phase == Phase.KICK_SENT) phase = Phase.KICK_CONFIRMED
         } else if (listener && message.startsWith("$player lost connection: ")) {
             // Forge can report a generic transport close after the server confirms the exact nonce.
             val confirmed = phase == Phase.KICK_CONFIRMED

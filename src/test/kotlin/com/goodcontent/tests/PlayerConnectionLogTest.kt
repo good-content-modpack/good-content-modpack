@@ -68,6 +68,28 @@ class PlayerConnectionLogTest {
         }
     }
 
+    @Test fun exactListenerReasonAllowsOneMatchingCommandReceiptEvenAfterDeparture() {
+        for (name in listOf("SmokeClient", "HeatPeer")) {
+            val ack = line("Kicked $name: $reason")
+            val close = line("$name lost connection: $reason", "ServerGamePacketListenerImpl")
+            val left = line("$name left the game")
+            fun kicked() = PlayerConnectionLog(name).apply {
+                append(line("$name joined the game"))
+                expectKick(reason)
+            }
+            for (records in listOf(close + left + ack, close + ack + left, ack + close + left)) {
+                val witness = kicked()
+                records.chunked(17).forEach(witness::append)
+                assertTrue(witness.departed)
+                assertThrows(IllegalStateException::class.java) { witness.append(ack) }
+            }
+            assertThrows(IllegalStateException::class.java) {
+                kicked().append(close + left + line("Kicked $name: $reason-old"))
+            }
+            assertFalse(kicked().apply { append(close + ack) }.departed)
+        }
+    }
+
     @Test fun genericDisconnectRequiresPriorVanillaConfirmationOfThisKick() {
         val name = "SmokeClient"
         val ack = line("Kicked $name: $reason")
