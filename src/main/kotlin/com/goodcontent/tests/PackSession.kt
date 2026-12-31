@@ -587,6 +587,18 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             evidence.event("font_round_trip_passed", mapOf("font" to font, "destination" to destination,
                 "origin" to listOf(x.toInt(), y.toInt(), z.toInt()), "returned" to listOf(landing.x, landing.y, landing.z)))
         }
+        // The last return receipt can be queued behind a long client dimension reload.
+        // Verify continued play after that backlog, not just delivery of the queued marker,
+        // before initiating the controlled kick. Keep the same strict departure witness.
+        val settle = bounded(responseTimeout)
+        heartbeatFor(overworld, settle)
+        repeat(5) {
+            Thread.sleep(1000)
+            ensureConnected()
+        }
+        heartbeatFor(overworld, settle)
+        probe("font list_runs", Regex("No active or pending font runs\\."))
+        evidence.event("font_return_settled", mapOf("dimension" to overworld))
     }
 
     override fun registeredDimensions(progress: () -> Unit): List<String> {
