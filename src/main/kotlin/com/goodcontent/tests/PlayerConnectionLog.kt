@@ -19,6 +19,11 @@ internal class ServerStartupLog(supervised: Boolean) {
     }
 }
 
+private val serverSay = Regex("""^\[\d{2}:\d{2}:\d{2}(?:\.\d+)?] \[Server thread/INFO] \[minecraft/MinecraftServer]: (?:\[Not Secure] )?\[Server] (.+)$""")
+
+internal fun serverTickReply(line: String, marker: String): Boolean =
+    serverSay.matchEntire(line)?.groupValues?.get(1) == marker
+
 /** A connection witness consumes complete server records exactly once, including the final kick. */
 internal class PlayerConnectionLog(private val player: String) {
     private enum class Phase { WAITING, ONLINE, KICK_SENT, KICK_CONFIRMED, REASON_SEEN, LEFT }

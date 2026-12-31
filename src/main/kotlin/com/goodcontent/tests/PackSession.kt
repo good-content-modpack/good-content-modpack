@@ -302,7 +302,16 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             update.lines.forEach(readiness::accept)
             readiness.ready && cursor.nextOffset == update.observedEnd
         }
-        evidence.event("server_ready")
+        // DedicatedServer prints Done before Forge finishes its started hooks. A console
+        // command is processed on a subsequent server tick; never race the single login.
+        val marker = "BC_READY_${UUID.randomUUID()}"
+        val response = LogCursor(serverLog, Files.size(serverLog))
+        server!!.send("say $marker")
+        server!!.waitUntil(startupDeadline.requireOpen("first playable tick"), "server tick after Forge startup") {
+            checkStartingClients()
+            response.anyLine { serverTickReply(it, marker) }
+        }
+        evidence.event("server_ready", mapOf("marker" to marker))
         if (request.tier.isTeleSoak) captureDimensionRegistry()
         checkStartingClients()
         while (!connection.poll()) startupDeadline.requireOpen("pre-login log drain")

@@ -65,6 +65,24 @@ class BoundedLogProbeUnitTest {
         assertThrows(IllegalStateException::class.java) { witness.accept("Failed to start the minecraft server") }
     }
 
+    @Test fun forgeLoginWaitsForAFreshServerThreadReplyAfterDone() {
+        val marker = "BC_READY_this-boot"
+        val line = "[00:44:40] [Server thread/INFO] [minecraft/MinecraftServer]: [Not Secure] [Server] $marker"
+        val log = Files.writeString(root.resolve("join.log"), "$line\n[00:44:38] [Server thread/INFO]: Done (1.4s)! For help\n")
+        val response = LogCursor(log, Files.size(log))
+        fun ready() = response.anyLine { serverTickReply(it, marker) }
+        assertFalse(ready())
+        for (wrong in listOf("say $marker", line.replace("Server thread", "main"), line.replace(marker, "BC_READY_old"), "$line extra")) {
+            Files.writeString(log, "$wrong\n", APPEND)
+            assertFalse(ready())
+        }
+        Files.writeString(log, line, APPEND)
+        assertFalse(ready())
+        Files.writeString(log, "\n", APPEND)
+        assertTrue(ready())
+        assertTrue(serverTickReply(line.replace("[Not Secure] ", ""), marker))
+    }
+
     @Test fun onePollIsBoundedAcrossLargeBacklogAndUnterminatedLineFailsClosed() {
         val log = Files.writeString(root.resolve("large.log"), "line\n".repeat(200_000))
         val cursor = LogCursor(log, maxPollBytes = 100)
