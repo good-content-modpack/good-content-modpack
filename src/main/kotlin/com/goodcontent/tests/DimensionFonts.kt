@@ -6,6 +6,10 @@ internal interface DimensionFontDriver {
 
 /** Independent expectations, not a pass derived from whatever destinations happen to load. */
 internal object DimensionFonts {
+    // Mountain spawns can be above Y=300. Leave space above the local terrain,
+    // and four clear blocks for the Font below the pack's exclusive Y=512 cap.
+    fun padY(spawnY: Double): Int = (kotlin.math.ceil(spawnY).toInt() + 32).coerceIn(300, 507)
+
     val destinations = mapOf(
         "aether" to "aether:the_aether",
         "bumblezone" to "the_bumblezone:the_bumblezone",

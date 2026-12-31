@@ -552,14 +552,16 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         val spawn = readPlayerLanding()
         val sx = kotlin.math.floor(spawn.x).toInt()
         val sz = kotlin.math.floor(spawn.z).toInt()
-        server!!.send("fill ${sx-2} 300 ${sz-2} ${sx+10} 300 ${sz+10} minecraft:bedrock keep")
+        val floor = DimensionFonts.padY(spawn.y)
+        val feet = floor + 1
+        server!!.send("fill ${sx-2} $floor ${sz-2} ${sx+10} $floor ${sz+10} minecraft:bedrock keep")
         val ready = "BC_FONT_PAD_${UUID.randomUUID()}"
-        probe("execute as $username if block $sx 300 $sz minecraft:bedrock if block $sx 301 $sz minecraft:air " +
-            "if block $sx 302 $sz minecraft:air run say $ready", Regex("\\[$username] $ready"))
-        server!!.send("tp $username ${sx + 0.5} 301 ${sz + 0.5}")
+        probe("execute as $username if block $sx $floor $sz minecraft:bedrock if block $sx $feet $sz minecraft:air " +
+            "if block $sx ${feet+1} $sz minecraft:air run say $ready", Regex("\\[$username] $ready"))
+        server!!.send("tp $username ${sx + 0.5} $feet ${sz + 0.5}")
         heartbeatFor(overworld)
-        check(readPlayerLanding().y == 301.0) { "Font fixture pad landing failed" }
-        evidence.event("font_fixture_pad", mapOf("x" to sx, "y" to 300, "z" to sz))
+        check(readPlayerLanding().y == feet.toDouble()) { "Font fixture pad landing failed" }
+        evidence.event("font_fixture_pad", mapOf("x" to sx, "y" to floor, "z" to sz, "spawn_y" to spawn.y))
         for ((font, destination) in DimensionFonts.destinations) {
             evidence.event("font_case_started", mapOf("font" to font, "destination" to destination))
             val asPlayer = "execute as $username at @s run font"

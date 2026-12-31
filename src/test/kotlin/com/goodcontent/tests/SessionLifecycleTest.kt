@@ -69,6 +69,13 @@ class SessionLifecycleTest {
         assertFalse("validate" in failed.calls)
     }
 
+    @Test fun fontPadClearsHighSpawnAndLeavesFourBlocksForTheFont() {
+        assertEquals(300, DimensionFonts.padY(71.0))
+        assertEquals(335, DimensionFonts.padY(303.0))
+        assertEquals(336, DimensionFonts.padY(303.5))
+        assertEquals(507, DimensionFonts.padY(485.0))
+    }
+
     @Test fun fontSuiteRejectsMissingExtraOrDuplicateLiveRoutes() {
         val roster = "nether=0.3333, aether=0.3333, bumblezone=0.3333"
         DimensionFonts.requireAudit(roster)
