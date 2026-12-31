@@ -36,10 +36,6 @@
 	#Range: 1 ~ 160
 	spawns_per_second = 24
 
-[scaling]
-	#Range: 1 ~ 12000000
-	eligible_ticks_per_intensity = 144000
-
 [approach]
 	#Range: 8 ~ 256
 	minimum_blocks = 48
