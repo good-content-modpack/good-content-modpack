@@ -90,6 +90,35 @@ class PlayerConnectionLogTest {
         }
     }
 
+    @Test fun onlyTheRenderThreadFixtureReceiptForThisKickIsProof() {
+        val receipt = kickScreenReceipt(reason)
+        val record = "[09:04:26] [Render thread] [INFO] gc_session_join.js#25: BC_DISCONNECT_SCREEN $reason"
+        assertTrue(receipt.matches(record))
+        assertFalse(receipt.matches(record + "-old"))
+        assertFalse(receipt.matches(record.replace("Render thread", "Server thread")))
+        assertFalse(receipt.matches(record.replace("gc_session_join.js#25:", "[System] [CHAT]")))
+        assertFalse(receipt.matches(record.replace("01234567", "99999999")))
+    }
+
+    @Test fun genericCallbackBeforeAckNeedsIndependentPeerProofAsWellAsTheExactAckAndDeparture() {
+        for (name in listOf("SmokeClient", "HeatPeer")) {
+            var rendered = false
+            val witness = PlayerConnectionLog(name)
+            witness.append(line("$name joined the game"))
+            witness.expectKick(reason) { rendered }
+            witness.append(line("$name lost connection: Disconnected", "ServerGamePacketListenerImpl"))
+            witness.append(line("$name left the game"))
+            rendered = true
+            assertFalse(witness.departed)
+            rendered = false
+            witness.append(line("Kicked $name: $reason"))
+            assertFalse(witness.departed)
+            rendered = true
+            assertTrue(witness.departed)
+            assertThrows(IllegalStateException::class.java) { witness.append(line("$name joined the game")) }
+        }
+    }
+
     @Test fun genericDisconnectRequiresPriorVanillaConfirmationOfThisKick() {
         val name = "SmokeClient"
         val ack = line("Kicked $name: $reason")

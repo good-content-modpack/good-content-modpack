@@ -24,6 +24,9 @@ private val serverSay = Regex("""^\[\d{2}:\d{2}:\d{2}(?:\.\d+)?] \[Server thread
 internal fun serverTickReply(line: String, marker: String): Boolean =
     serverSay.matchEntire(line)?.groupValues?.get(1) == marker
 
+internal fun kickScreenReceipt(reason: String) = Regex(
+    """^\[\d\d:\d\d:\d\d] \[Render thread] \[INFO] gc_session_join\.js#\d+: BC_DISCONNECT_SCREEN ${Regex.escape(reason)}$""")
+
 /** A connection witness consumes complete server records exactly once, including the final kick. */
 internal class PlayerConnectionLog(private val player: String) {
     private enum class Phase { WAITING, ONLINE, KICK_SENT, KICK_CONFIRMED, REASON_SEEN, LEFT }
@@ -33,13 +36,20 @@ internal class PlayerConnectionLog(private val player: String) {
     private var phase = Phase.WAITING
     private var expectedReason: String? = null
     private var kickAcknowledged = false
+    private var screenProof: (() -> Boolean)? = null
+    private var needsScreenProof = false
     private var tail = ""
     val online get() = phase == Phase.ONLINE
-    val departed get() = phase == Phase.LEFT
+    val departed: Boolean get() {
+        if (phase != Phase.LEFT) return false
+        if (needsScreenProof && kickAcknowledged && screenProof?.invoke() == true) needsScreenProof = false
+        return !needsScreenProof
+    }
 
-    fun expectKick(reason: String) {
+    fun expectKick(reason: String, clientScreen: (() -> Boolean)? = null) {
         check(online && reason.isNotBlank() && '\n' !in reason && '\r' !in reason) { "$player is not ready for a controlled kick" }
         expectedReason = reason
+        screenProof = clientScreen
         phase = Phase.KICK_SENT
     }
 
@@ -68,8 +78,7 @@ internal class PlayerConnectionLog(private val player: String) {
             phase = Phase.ONLINE
         } else if (match.groupValues[1] == "minecraft/MinecraftServer" && message.startsWith("Kicked $player: ")) {
             // Vanilla may finish the listener callback (including departure) before
-            // logging command success. Without a prior ack only the exact reason can
-            // reach REASON_SEEN or LEFT; never retroactively authorize a generic close.
+            // logging command success. A late ack alone cannot prove a generic close.
             check(!kickAcknowledged && phase in setOf(Phase.KICK_SENT, Phase.REASON_SEEN, Phase.LEFT) &&
                 message == "Kicked $player: $expectedReason") { "unexpected kick for $player: $message" }
             kickAcknowledged = true
@@ -78,9 +87,12 @@ internal class PlayerConnectionLog(private val player: String) {
             // Forge can report a generic transport close after the server confirms the exact nonce.
             val confirmed = phase == Phase.KICK_CONFIRMED
             val exact = message == "$player lost connection: $expectedReason"
-            val transportClose = confirmed && match.groupValues[1] == "minecraft/ServerGamePacketListenerImpl" &&
+            val transportClose = match.groupValues[1] == "minecraft/ServerGamePacketListenerImpl" &&
                 message == "$player lost connection: Disconnected"
-            check(((phase == Phase.KICK_SENT || confirmed) && exact) || transportClose) {
+            // For a generic callback before command success, require BOTH a matching
+            // server acknowledgement and independent proof of this nonce on the peer.
+            needsScreenProof = phase == Phase.KICK_SENT && transportClose && screenProof != null
+            check(((phase == Phase.KICK_SENT || confirmed) && exact) || (confirmed && transportClose) || needsScreenProof) {
                 "$player disconnected outside its controlled kick: $message"
             }
             phase = Phase.REASON_SEEN

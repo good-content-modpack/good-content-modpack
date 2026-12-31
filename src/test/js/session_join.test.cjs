@@ -8,24 +8,29 @@ const source = readFileSync(join(__dirname, '../../main/resources/session_join.j
 function fixture() {
     class TitleScreen {}
     const mc = { screen: new TitleScreen(), getOverlay() { return this.overlay }, player: null }
-    const calls = []
+    const calls = [], logs = []
+    class DisconnectedScreen {
+        constructor(message) { this.getNarrationMessage = () => ({getString: () => message}) }
+    }
     let tick, port = 0
     const classes = {
         'net.minecraft.client.Minecraft': { getInstance: () => mc },
         'net.minecraft.client.gui.screens.TitleScreen': TitleScreen,
+        'net.minecraft.client.gui.screens.DisconnectedScreen': DisconnectedScreen,
         'net.minecraft.client.gui.screens.ConnectScreen': { startConnecting: (...args) => calls.push(args) },
         'net.minecraft.client.multiplayer.resolver.ServerAddress': class { constructor(host, port) { this.host = host; this.port = port } },
         'net.minecraft.client.multiplayer.ServerData': class { constructor(name, target) { this.target = target } }
     }
     vm.runInNewContext(source, {
         Java: { loadClass: name => classes[name] },
+        console: { info: line => logs.push(line) },
         ForgeEvents: { onEvent(name, callback) {
             assert.equal(name, 'net.minecraftforge.event.TickEvent$ClientTickEvent')
             tick = callback
         } },
         JsonIO: { read(path) { assert.equal(path, 'kubejs/config/gc_session_join.json'); return {port} } }
     })
-    return { mc, calls, publish: value => { port = value }, tick: (phase = 'END') => tick({phase: {name: () => phase}}) }
+    return { mc, calls, logs, DisconnectedScreen, publish: value => { port = value }, tick: (phase = 'END') => tick({phase: {name: () => phase}}) }
 }
 
 test('client-first and server-first boots both attempt exactly one loopback login', () => {
@@ -44,6 +49,18 @@ test('client-first and server-first boots both attempt exactly one loopback logi
         assert.equal(screen, menu); assert.equal(client, f.mc)
         assert.equal(address.host, '127.0.0.1'); assert.equal(address.port, 32567)
         assert.equal(data.target, '127.0.0.1:32567'); assert.equal(quickPlay, true)
+    }
+})
+
+test('only a rendered final kick reason supplies one independent receipt without reconnecting', () => {
+    const reason = 'Session complete a9302d26-cccc-438d-b1bc-85a21717c5d1'
+    for (const message of [reason, 'Disconnected', reason + '-wrong', 'Chat: ' + reason]) {
+        const f = fixture()
+        f.publish(32567); f.tick()
+        f.mc.screen = new f.DisconnectedScreen('Connection Lost. ' + message)
+        f.tick(); f.tick()
+        assert.deepEqual(f.logs, message === reason ? ['BC_DISCONNECT_SCREEN ' + reason] : [])
+        assert.equal(f.calls.length, 1)
     }
 })
 

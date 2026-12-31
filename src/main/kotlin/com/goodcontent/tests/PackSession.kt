@@ -853,7 +853,14 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     private fun kickAndVerify(host: ManagedProcess, name: String, label: String, cursor: ServerConnectionCursor,
                               whileWaiting: () -> Unit = {}) {
         val reason = "$label ${UUID.randomUUID()}"
-        cursor.witness.expectKick(reason)
+        val peerOutput = if (name == username) clientLog else requireNotNull(heat).peerLog
+        val screen = LogCursor(peerOutput, Files.size(peerOutput))
+        val receipt = kickScreenReceipt(reason)
+        cursor.witness.expectKick(reason) {
+            screen.anyLine(receipt::matches).also { matched ->
+                if (matched) evidence.event("kick_screen_confirmed", mapOf("username" to name, "reason" to reason))
+            }
+        }
         host.send("kick $name $reason")
         host.waitUntil(responseTimeout, "$name matching final kick and departure") {
             whileWaiting()
