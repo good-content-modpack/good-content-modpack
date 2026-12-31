@@ -1,5 +1,13 @@
 // Only for the native phase. Never applied to packaging or stand-alone builds.
 gradle.beforeProject { p ->
+    // ForgeGradle's live RunConfig includes non-serializable providers. Adding an
+    // upToDateWhen predicate to a JavaExec without outputs triggers fingerprinting
+    // even when that predicate returns false. Always launch Forge, never cache it.
+    p.tasks.withType(JavaExec).configureEach { task ->
+        if (task.hasProperty('runConfig')) {
+            task.doNotTrackState('Forge launches must execute against a fresh native fixture')
+        }
+    }
     // Preserve test's dependencies (including JaCoCo's compile dependencies).
     // Only a completed same-workspace unit lane supplies this flag.
     if (System.getenv('GC_PT_COMPLETED_UNIT') == p.rootProject.projectDir.canonicalPath) {
@@ -10,6 +18,7 @@ gradle.beforeProject { p ->
         p.tasks.configureEach { task ->
             def compile = task.name in ['compileJava', 'compileTestJava', 'compileKotlin', 'compileTestKotlin',
                                         'processResources', 'processTestResources', 'extractSrg', 'createMcpToSrg']
+            if (task instanceof JavaExec && task.hasProperty('runConfig')) return
             if (!compile || task instanceof Test || task instanceof JavaExec || task instanceof Exec) {
                 task.outputs.upToDateWhen { false }
             }
