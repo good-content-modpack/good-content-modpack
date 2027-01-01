@@ -191,7 +191,9 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         ?: Path.of(System.getProperty("user.home"), ".cache/bc/client-launcher")
     private val displayEnvironment = mapOf("DISPLAY" to displayAddress, "XAUTHORITY" to authority.toString(),
         "LIBGL_ALWAYS_SOFTWARE" to "1", "MESA_GL_VERSION_OVERRIDE" to "4.6", "MESA_GLSL_VERSION_OVERRIDE" to "460",
-        "ALSOFT_DRIVERS" to "null")
+        // A software-rendered soak shares the host with cold world generation. Do not
+        // let llvmpipe schedule a raster worker on every server CPU during remote hops.
+        "ALSOFT_DRIVERS" to "null") + if (request.tier.isTeleSoak) mapOf("LP_NUM_THREADS" to "4") else emptyMap()
     private val startupTimeout = Duration.ofMinutes(20)
     private lateinit var startupDeadline: ProbeDeadline
     private val responseTimeout = Duration.ofSeconds(60)
