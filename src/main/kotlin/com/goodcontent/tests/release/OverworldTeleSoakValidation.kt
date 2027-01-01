@@ -3,7 +3,7 @@ package com.goodcontent.tests.release
 import com.goodcontent.tests.CandidatePair
 import com.goodcontent.tests.Hashes
 import com.goodcontent.tests.OVERWORLD_RELOCATIONS
-import com.goodcontent.tests.SOAK_DURATION
+import com.goodcontent.tests.OVERWORLD_DWELL
 import com.goodcontent.tests.overworldRelocationOffset
 import com.goodcontent.tests.TELE_SOAK_MIN_SPACING_BLOCKS
 import com.fasterxml.jackson.databind.JsonNode
@@ -44,7 +44,7 @@ internal fun overworldReceiptDwell(receipt: JsonNode): Double {
     fun exactInt(value: JsonNode, expected: Int) = value.isIntegralNumber && value.canConvertToInt() && value.intValue() == expected
     val roster = receipt.path("registered_dimensions")
     val results = receipt.path("dimension_results")
-    require(truth(receipt.path("scenario_completed")) && exactInt(receipt.path("dwell_seconds_per_dimension"), SOAK_DURATION.seconds.toInt()) &&
+    require(truth(receipt.path("scenario_completed")) && exactInt(receipt.path("dwell_seconds_per_dimension"), OVERWORLD_DWELL.seconds.toInt()) &&
         exactInt(receipt.path("circuits"), 0) && roster.isArray && roster.size() == 1 &&
         roster[0].isTextual && roster[0].textValue() == "minecraft:overworld" && results.isArray && results.size() == 1) {
         "incomplete 10-minute Overworld receipt"
@@ -53,7 +53,7 @@ internal fun overworldReceiptDwell(receipt: JsonNode): Double {
     val dwell = result.path("dwell_seconds")
     val circuits = result.path("completed_circuits")
     require(result.isObject && result.path("dimension").asText() == "minecraft:overworld" &&
-        dwell.isNumber && dwell.doubleValue().let { it.isFinite() && it >= SOAK_DURATION.seconds } &&
+        dwell.isNumber && dwell.doubleValue().let { it.isFinite() && it >= OVERWORLD_DWELL.seconds } &&
         circuits.isArray && circuits.isEmpty && truth(result.path("tps_verified")) && truth(result.path("fresh_relocations_verified"))) {
         "Overworld dwell or remote proof missing"
     }
@@ -69,7 +69,7 @@ internal fun validateOverworldDwellClock(start: JsonNode, end: JsonNode, stable:
     val wall = Duration.between(began, finished)
     val actual = seconds.asDouble(Double.NaN)
     require(start.path("dimension").asText() == "minecraft:overworld" && end.path("dimension").asText() == "minecraft:overworld" &&
-        wall >= SOAK_DURATION && seconds.isNumber && actual.isFinite() && actual >= SOAK_DURATION.seconds &&
+        wall >= OVERWORLD_DWELL && seconds.isNumber && actual.isFinite() && actual >= OVERWORLD_DWELL.seconds &&
         abs(wall.toMillis() / 1000.0 - actual) <= 1.0 && (receiptSeconds == null || abs(receiptSeconds - actual) <= 1.0) &&
         !time(complete).isBefore(finished) && stable.isNotEmpty() && !time(stable.first()).isAfter(began) &&
         stable.drop(1).all { time(it) in began..finished } && stable.zipWithNext().all { (a, b) -> !time(b).isBefore(time(a)) }) {
@@ -120,11 +120,11 @@ internal fun validateOverworldTeleSoakEvents(path: Path, receiptDwell: Double? =
     val moves = 1..OVERWORLD_RELOCATIONS
     require(hop < arrival && arrival < stable && stable < dwellStart && dwellStart < dwellEnd && dwellEnd < complete &&
         events.none { it.path("type").asText() in setOf("circuit_started", "circuit_completed", "tele_soak_complete") } &&
-        events[dwellStart].path("required_seconds").asLong() == SOAK_DURATION.seconds &&
+        events[dwellStart].path("required_seconds").asLong() == OVERWORLD_DWELL.seconds &&
         events[dwellStart].path("required_fresh_relocations").asInt() == OVERWORLD_RELOCATIONS &&
         events[dwellEnd].path("fresh_relocations").asInt() == OVERWORLD_RELOCATIONS &&
         events[complete].path("dimension_count").asInt() == 1 &&
-        events[complete].path("dwell_seconds").asLong() == SOAK_DURATION.seconds &&
+        events[complete].path("dwell_seconds").asLong() == OVERWORLD_DWELL.seconds &&
         events[complete].path("fresh_relocations").asInt() == OVERWORLD_RELOCATIONS) { "Overworld 10-minute dwell was not completed" }
     validateOverworldDwellClock(events[dwellStart], events[dwellEnd],
         listOf(events[stable]) + moves.map { events[one("relocation_tps_stable", it)] }, events[complete], receiptDwell)

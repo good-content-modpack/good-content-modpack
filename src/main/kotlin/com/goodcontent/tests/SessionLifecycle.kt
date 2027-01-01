@@ -2,7 +2,8 @@ package com.goodcontent.tests
 
 import java.time.Duration
 
-internal val SOAK_DURATION: Duration = Duration.ofMinutes(10)
+internal val OVERWORLD_DWELL: Duration = Duration.ofMinutes(10)
+internal val DIMENSION_SWEEP: Duration = Duration.ofMinutes(30)
 
 enum class SessionTier(val selector: String) {
     SMOKE("smoke"), OVERWORLD_TELE_SOAK("overworld-tele-soak"), TELE_SOAK("tele-soak"), DIMENSION_FONTS("dimension-fonts"), EMI_PAGES("emi-pages"), INDUSTRIAL_HEAT("industrial-heat");
@@ -27,7 +28,8 @@ data class SessionRequest(val tier: SessionTier, val minutes: Long = 0, val stre
     }
 
     val connectedDuration: Duration get() = when (tier) {
-        SessionTier.OVERWORLD_TELE_SOAK, SessionTier.TELE_SOAK -> SOAK_DURATION
+        SessionTier.OVERWORLD_TELE_SOAK -> OVERWORLD_DWELL
+        SessionTier.TELE_SOAK -> DIMENSION_SWEEP
         else -> Duration.ZERO
     }
 }

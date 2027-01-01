@@ -4,7 +4,7 @@ import com.goodcontent.tests.Hashes
 import com.goodcontent.tests.CandidateLocator
 import com.goodcontent.tests.CandidatePair
 import com.goodcontent.tests.TELE_SOAK_MIN_SPACING_BLOCKS
-import com.goodcontent.tests.SOAK_DURATION
+import com.goodcontent.tests.DIMENSION_SWEEP
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import java.nio.file.Files
@@ -1267,9 +1267,9 @@ internal fun validateTeleSoakReceipt(path: Path, runId: String, pair: CandidateP
     require(Files.getLastModifiedTime(path).toInstant() >= started.truncatedTo(java.time.temporal.ChronoUnit.SECONDS) &&
         receipt.path("run_id").asText() == runId && receipt.path("tier").asText() == "tele-soak" &&
         receipt.path("status").asText() == "passed" && receipt.path("scenario_completed").asBoolean() &&
-        receipt.path("required_sweep_seconds").asLong() == SOAK_DURATION.seconds && receipt.path("circuits").asInt(-1) == 0 &&
-        receipt.path("sweep_seconds").asDouble(Double.NaN).let { it.isFinite() && it >= SOAK_DURATION.seconds }) {
-        "fresh completed 10-minute TeleSoak receipt required"
+        receipt.path("required_sweep_seconds").asLong() == DIMENSION_SWEEP.seconds && receipt.path("circuits").asInt(-1) == 0 &&
+        receipt.path("sweep_seconds").asDouble(Double.NaN).let { it.isFinite() && it >= DIMENSION_SWEEP.seconds }) {
+        "fresh completed 30-minute TeleSoak receipt required"
     }
     val dimensions = receipt.path("registered_dimensions").map { it.asText() }
     require(dimensions.isNotEmpty() && dimensions.all { Regex("[a-z0-9_.-]+:[a-z0-9_./-]+").matches(it) } &&
@@ -1360,7 +1360,7 @@ internal fun validateTeleSoakEvents(path: Path, dimensions: List<String>) {
             event.path("circuit").asInt(-1) == circuit && event.path("relocation").asInt(-1) == ordinal
     } ?: error("missing/duplicate $type in $dimension circuit $circuit relocation $ordinal")
     val sweepStart = unique("sweep_started")
-    require(unique("dimension_roster") < sweepStart && events[sweepStart].path("required_seconds").asLong() == SOAK_DURATION.seconds)
+    require(unique("dimension_roster") < sweepStart && events[sweepStart].path("required_seconds").asLong() == DIMENSION_SWEEP.seconds)
     var priorEnd = sweepStart
     roster.forEach { dimension ->
         val circuit = 0
@@ -1455,8 +1455,8 @@ internal fun validateTeleSoakEvents(path: Path, dimensions: List<String>) {
     val observed = java.time.Duration.between(Instant.parse(events[sweepStart].path("time").asText()),
         Instant.parse(events[priorEnd].path("time").asText()))
     require(complete.path("dimension_count").asInt() == dimensions.size && complete.path("circuits").asInt(-1) == 0 &&
-        complete.path("sweep_seconds").asDouble(Double.NaN).let { it.isFinite() && it >= SOAK_DURATION.seconds } &&
-        observed >= SOAK_DURATION) { "TeleSoak itinerary incomplete or shorter than 10 minutes" }
+        complete.path("sweep_seconds").asDouble(Double.NaN).let { it.isFinite() && it >= DIMENSION_SWEEP.seconds } &&
+        observed >= DIMENSION_SWEEP) { "TeleSoak itinerary incomplete or shorter than 30 minutes" }
     val completeIndex = unique("tele_soak_complete")
     val disconnected = unique("client_disconnected")
     val saved = unique("server_saved_and_stopped")

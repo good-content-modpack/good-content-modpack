@@ -77,12 +77,12 @@ internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
         val exactEvidenceRoster = dimensions.size == roster.size && listOf(dwell.keys, recovered.keys, relocations.keys, landedChunks.keys).all { it == roster }
         fun freshMoves(dimension: String) = relocations[dimension] == itinerary &&
             landedChunks[dimension]?.size == requiredMoves + 1
-        val minimumDwell = if (overworldOnly) SOAK_DURATION.seconds.toDouble() else 30.0
+        val minimumDwell = if (overworldOnly) OVERWORLD_DWELL.seconds.toDouble() else 30.0
         val scenarioCompleted = success && complete && dimensions.isNotEmpty() && exactEvidenceRoster &&
             completedCircuits.isEmpty() && dwell.values.all { it.isFinite() && it >= minimumDwell } &&
             dimensions.all { recovered[it] == setOf(0) && freshMoves(it) } &&
             (if (overworldOnly) dimensions == listOf("minecraft:overworld")
-             else sweepSeconds.isFinite() && sweepSeconds >= SOAK_DURATION.seconds)
+             else sweepSeconds.isFinite() && sweepSeconds >= DIMENSION_SWEEP.seconds)
         val results = dimensions.map { dimension ->
             mapOf("dimension" to dimension, "dwell_seconds" to (dwell[dimension] ?: 0.0),
                 "completed_circuits" to completedCircuits.toList(),
@@ -92,7 +92,7 @@ internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
         return mapOf("scenario_completed" to scenarioCompleted,
             "circuits" to 0, "registered_dimensions" to dimensions,
             "dimension_results" to results) + if (overworldOnly)
-            mapOf("dwell_seconds_per_dimension" to SOAK_DURATION.seconds.toInt())
-        else mapOf("sweep_seconds" to sweepSeconds, "required_sweep_seconds" to SOAK_DURATION.seconds)
+            mapOf("dwell_seconds_per_dimension" to OVERWORLD_DWELL.seconds.toInt())
+        else mapOf("sweep_seconds" to sweepSeconds, "required_sweep_seconds" to DIMENSION_SWEEP.seconds)
     }
 }

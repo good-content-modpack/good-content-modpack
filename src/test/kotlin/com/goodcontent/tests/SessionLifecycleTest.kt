@@ -175,8 +175,8 @@ class SessionLifecycleTest {
         for (tier in SessionTier.entries) for (minutes in listOf(-1L, 1L, 60L))
             assertThrows(IllegalArgumentException::class.java) { SessionRequest(tier, minutes) }
         assertEquals(0L, SessionRequest(SessionTier.OVERWORLD_TELE_SOAK).minutes)
-        for (tier in SessionTier.entries.filter { it.isTeleSoak })
-            assertEquals(Duration.ofMinutes(10), SessionRequest(tier).connectedDuration)
+        assertEquals(Duration.ofMinutes(10), SessionRequest(SessionTier.OVERWORLD_TELE_SOAK).connectedDuration)
+        assertEquals(Duration.ofMinutes(30), SessionRequest(SessionTier.TELE_SOAK).connectedDuration)
     }
 
     @Test fun loginGateResetsIndependentlyBeforeHeatRestart(@TempDir root: Path) {

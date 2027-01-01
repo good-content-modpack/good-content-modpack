@@ -213,16 +213,16 @@ class FreshSourceReleaseTest {
         event("client_joined"); heartbeat()
         event("dimension_roster", mapOf("dimensions" to dimensions,
             "registered_dimensions" to dimensions + "minecraft:the_end", "excluded_dimensions" to listOf("minecraft:the_end")))
-        event("sweep_started", mapOf("required_seconds" to 600))
+        event("sweep_started", mapOf("required_seconds" to 1800))
         dimensions.forEach { dimension ->
             hop(dimension, 0)
             val dwellStart = now
             event("dwell_started", mapOf("dimension" to dimension, "required_fresh_relocations" to 1))
-            advance(150 - 31); relocate(dimension, 0, 1); advance(150 - 31)
+            advance(450 - 31); relocate(dimension, 0, 1); advance(450 - 31)
             event("dwell_completed", mapOf("dimension" to dimension, "actual_seconds" to java.time.Duration.between(dwellStart, now).seconds.toDouble(),
                 "fresh_relocations" to 1))
         }
-        event("tele_soak_complete", mapOf("dimension_count" to dimensions.size, "circuits" to 0, "sweep_seconds" to 600.0))
+        event("tele_soak_complete", mapOf("dimension_count" to dimensions.size, "circuits" to 0, "sweep_seconds" to 1800.0))
         event("client_disconnected"); event("server_saved_and_stopped"); event("validated")
         event("process_cleanup", mapOf("complete" to true, "surviving_pids" to emptyList<Long>()))
         event("session_finished", mapOf("success" to true))
@@ -236,9 +236,9 @@ class FreshSourceReleaseTest {
         Files.writeString(raw, events.joinToString("\n", postfix = "\n") { mapper.writeValueAsString(it) })
         val dims = listOf("minecraft:overworld", "minecraft:the_nether")
         mapper.writeValue(path.toFile(), mapOf("run_id" to "fresh", "tier" to "tele-soak", "status" to "passed", "candidates" to pair.document(),
-            "scenario_completed" to true, "required_sweep_seconds" to 600, "sweep_seconds" to 600.0,
+            "scenario_completed" to true, "required_sweep_seconds" to 1800, "sweep_seconds" to 1800.0,
             "circuits" to 0, "registered_dimensions" to dims,
-            "dimension_results" to dims.map { mapOf("dimension" to it, "dwell_seconds" to 269.0, "fresh_relocations_verified" to true,
+            "dimension_results" to dims.map { mapOf("dimension" to it, "dwell_seconds" to 869.0, "fresh_relocations_verified" to true,
                 "completed_circuits" to emptyList<Int>(), "tps_verified" to true) },
             "events_sha256" to Hashes.sha256(raw)))
     }

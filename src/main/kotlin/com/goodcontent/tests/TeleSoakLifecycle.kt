@@ -45,7 +45,7 @@ private val SECOND = Duration.ofSeconds(1).toNanos()
 private val HEARTBEAT = Duration.ofSeconds(12).toNanos()
 // Keep three minutes between departures rather than compressing ten moves into a shorter dwell.
 private val OVERWORLD_INTERVAL = Duration.ofMinutes(3)
-internal val OVERWORLD_RELOCATIONS = SOAK_DURATION.dividedBy(OVERWORLD_INTERVAL).toInt()
+internal val OVERWORLD_RELOCATIONS = OVERWORLD_DWELL.dividedBy(OVERWORLD_INTERVAL).toInt()
 internal fun overworldRelocationOffset(ordinal: Int): Duration {
     require(ordinal in 1..OVERWORLD_RELOCATIONS)
     return OVERWORLD_INTERVAL.multipliedBy(ordinal.toLong())
@@ -144,9 +144,10 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
         driver.teleSoakEvent(if (relocation == 0) "tps_stable" else "relocation_tps_stable",
             fields + ("recovery_seconds" to (clock.nanos() - arrival) / 1e9))
     }
-    if (!overworldOnly) driver.teleSoakEvent("sweep_started", mapOf("required_seconds" to SOAK_DURATION.seconds))
+    val duration = if (overworldOnly) OVERWORLD_DWELL else DIMENSION_SWEEP
+    if (!overworldOnly) driver.teleSoakEvent("sweep_started", mapOf("required_seconds" to duration.seconds))
     val sweepStart = clock.nanos()
-    val budget = SOAK_DURATION.toNanos()
+    val budget = duration.toNanos()
     val count = when {
         !overworldOnly -> 1
         terrainStress -> STRESS_RELOCATIONS
@@ -157,7 +158,7 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
         val from = clock.nanos()
         val end = if (overworldOnly) from + budget else sweepStart + budget * (index + 1) / dimensions.size
         driver.teleSoakEvent("dwell_started", mapOf("dimension" to dimension,
-            "required_seconds" to if (overworldOnly) SOAK_DURATION.seconds else STABILITY / SECOND,
+            "required_seconds" to if (overworldOnly) duration.seconds else STABILITY / SECOND,
             "required_fresh_relocations" to count))
         fun waitUntil(next: Long) {
             while (clock.nanos() < next) {
@@ -207,10 +208,10 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
         driver.ensureConnected()
         driver.heartbeat()
         driver.teleSoakEvent("overworld_tele_soak_complete", mapOf("dimension_count" to 1,
-            "dwell_seconds" to SOAK_DURATION.seconds, "fresh_relocations" to count))
+            "dwell_seconds" to duration.seconds, "fresh_relocations" to count))
         return
     }
-    check(replay != null || elapsed >= budget) { "incomplete 10-minute Tele Soak" }
+    check(replay != null || elapsed >= budget) { "incomplete 30-minute Tele Soak" }
     check(driver.registeredDimensions(::maintainConnection).toSet() == registered.toSet()) {
         "live dimension roster changed during Tele Soak"
     }
