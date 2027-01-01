@@ -2438,7 +2438,7 @@ hash = "a3416183c145a1fd30f1f2f2778a6c42edbc96ac08cc68b23b247d1aea98d967"
 
 [[files]]
 file = "config/footprints_and_death_echoes-client.toml"
-hash = "157179ae05e065f97a07ed4d76dc5f511d63cc614f5d1ed0590d034b2700514e"
+hash = "55c7236ffb7c6f661c632672fa10e1d62e3e57c7dec6e158436e5d09dcb96f91"
 
 [[files]]
 file = "config/forge-client.toml"
@@ -10022,7 +10022,7 @@ hash = "98dcc394ec955ccf388ae72d674eedbc61d47902cf2f4a8b015eac22f87f9f02"
 
 [[files]]
 file = "kubejs/config/hover_annotations.json"
-hash = "2fbe3365819ac06d54f6071cba8e58c791c46fb71205fd4c82e220abe2e6d425"
+hash = "4ceb8b8fd0b2dc86fc8dd192ed541453f232e782032cc355746ebc9b66dbf00a"
 
 [[files]]
 file = "kubejs/config/input_rewrites.json"
