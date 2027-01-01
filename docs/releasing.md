@@ -1,22 +1,138 @@
-# PT source planning
+# PT build and qualification
+
+## Start here
+
+Check the user's current request, workspace instructions and active owners first. For current
+build state, use the live reports and signed records, not a historical handoff.
+**A pause overrides earlier permission.** During a pause, inspect and report only. An idle runner,
+a suggested next command or an old handoff is not permission to run, stop, clean, push or publish.
+
+Work from the `good-content-modpack/` checkout beside `../mod_source/`, not a retained candidate.
+Use the checkout's [launcher](../release.main.kts) directly; check that `GC_PT_RELEASE_ROOT` is
+unset or points here. **Bare `./release.main.kts` starts packaging.** Named PT commands use
+[the planner](../scripts/pt_plan.py) or [the PT runner](../scripts/pt_release.py). The
+[flag-only route](testing.md#fresh-distributions-explicit-optional-runtime-tiers), including
+`--runtime-tiers` and `--fresh-source-plan`, and standalone `test.main.kts` runs are not PT qualification.
+
+Run these reports separately before estimating or starting work. They do not launch suites,
+freeze sources, package or consume versions. The fourth needs a sealed pair and a prior RC plan.
+
+```sh
+./release.main.kts status --brief          # activity, latest attempt, outcome, unrun checks
+./release.main.kts failures --brief        # failed checks, logs, source plans and retry references
+./release.main.kts plan --brief            # blockers or version, scope and repair gate
+./release.main.kts verify-changes --brief  # affected diagnostics and providers; never add --run to preview
+```
+
+- **Busy or unclear?** Check `status --diagnostics --brief` for the separate diagnostic lane.
+  Coordinate before replacing a run. See [running and stopping](#running-and-stopping).
+- **Blocked?** A dirty pack or any dirty active mod can hide both proposals and confirmation
+  counts. Missing counts do **not** clear a repair. Report blockers, not stale estimates. See
+  [source planning](#pt-source-planning) or [package recovery](#package-recovery). `no PT state`
+  is not a green history: distinguish first use from a missing ledger before proceeding.
+- **Failed or interrupted?** Read the [repair gate](#repair-gate) before choosing a command.
+  `failures` is a history of checks to investigate, not the admission decision. A repaired RC
+  failure can still appear there. On clean sources use the repair lines in `plan --brief`:
+  pending suites show `0/2` or `1/2`; cleared suites drop off rather than printing `2/2`.
+- **Looking for a build?** [Find the sealed ZIPs](#find-the-sealed-zips) without repackaging.
+  [Verify the outcome](#evidence-and-safety) separately; the newest package and newest attempt
+  can refer to different serials.
+- **First build on this host?** Check [dependencies](#dependencies), [source pins](#pt-source-planning)
+  and the [storage ceiling](#storage-and-retention). Without a prior package, even `build` must
+  rebuild all active mods. Without an RC plan there is no change comparison to run.
+
+## Local workflow (shadow validation, publication disabled)
+
+Choose build scope and test scope separately. Report expected provider rebuilds, checks to run
+or potentially inherit, and version consumption **before** launch. `plan --explain` gives the
+ordered checks and dependencies. `verify-changes --json` estimates diagnostics, not a fresh RC.
+Use `./release.main.kts --help` for PT options and `./release.main.kts plan --help` for planning.
+
+| Authorized goal | Arguments to `./release.main.kts` | What actually happens |
+| --- | --- | --- |
+| Confirm a repair | `retry --suite NAME --attempt ID` | One diagnostic on committed sources. Inspect the result before a separate second confirmation. No RC credit or version. |
+| Investigate broader changes, no open repairs | `verify-changes --run` | Recomputes the preview on frozen sources. Excludes exact-artifact checks. No package or RC credit. |
+| Package changed shipping inputs only | `build` | Reuses eligible outputs from the latest sealed package, even before promotion. New packages consume versions even if checks later fail. Identical inputs return the existing serial. |
+| Retest the latest unchanged pair **fresh** | `test --force-test` | All applicable checks requested fresh, no distribution rebuild or inherited passes. `test` alone follows policy. |
+| Continue on unchanged bytes, inheritance acceptable | `resume SERIAL` | Latest serial only; starts a new attempt and may inherit matching verified passes. Not fresh. Check publication policy first. |
+| Compare against a promoted baseline | `diff` | Rebuilds changed providers and dependents since promotion. Shadow runs every check. **Without a promotion this becomes Full.** |
+| Explicitly rebuild all mods **and** run all checks fresh | `full` | Forces both, not just fresh tests. For rebuild only use `build --force-build`. Same-version reproduction requires original packaged mod commits. |
+
+For new shipping bytes and fresh tests without a blanket rebuild, use `build`, verify the new
+serial and pair, then `test --force-test`. Do not run the table as a sequence. Every execution is
+subject to admission and fail-fast stops. `release` expresses **publication intent**, not a shortcut
+for local qualification; see [publication safeguards](#publication-safeguards).
+
+## Find the sealed ZIPs
+
+`status --brief` is not an archive locator. PT packages live under the signed record's `work`
+directory, normally `~/.local/state/good-content/pt/candidates/pt-sources-*/good-content-modpack/`
+then `dist/pt-VERSION-build-N/{client,server}/good-content.zip`. Do not sort directories, choose
+an arbitrary reproduction, search the live checkout's `dist/` or mix sides from different builds.
+
+From the pack root on the original host, use this read-only lookup while idle. It authenticates
+[the ledger and consumption seals](../scripts/pt_records.py), then rehashes the selected package's
+[proof files](../scripts/pt_candidate.py), including both ZIPs. Leave `serial = None` for the
+latest package, or set an integer **ledger serial** to inspect a specific retained rollback.
+An error is a stop, not permission to silently substitute an older pair.
+
+```sh
+PYTHONPATH=scripts python3 -B - <<'PY'
+from pathlib import Path
+from pt_candidate import validate_files
+from pt_plan import PACK
+from pt_records import Records
+
+serial = None
+root = Path.home() / '.local/state/good-content/pt'
+if not (root / '.receipt-key').is_file() or (root / 'pending.json').exists():
+    raise SystemExit('Check missing PT state or pending packaging first')
+records = Records(root)
+history = list(records.history())
+if not history or (serial is not None and not 1 <= serial <= len(history)):
+    raise SystemExit('No such packaged serial')
+item = history[-1 if serial is None else serial - 1]
+if (root / 'disposals' / f"{item['serial']:08}").exists():
+    raise SystemExit('Archive retirement started; do not use this pair')
+validate_files(item)  # also refuses rejected candidates
+pair = item['pair']
+for side in ('client', 'server'):
+    if item['proofs'][pair[side]] != pair[side + '_sha256']:
+        raise SystemExit('ZIP proof does not match package')
+print('Packaged PT', item['components'][PACK]['version'], 'Build', item['build'], 'serial', item['serial'])
+for side in ('client', 'server'):
+    print(side, pair[side], pair[side + '_sha256'])
+PY
+```
+
+Report both paths and SHA-256 values together with **packaged**, **promoted** or **published**
+evidence as applicable. A local package is not approval to upgrade a world. Protect player saves,
+installations and in-use archives. An older retained pair is not a selectable PT test target.
+
+## PT source planning
 
 `./release.main.kts plan` is a read-only development preview, not a release request.
-Run it in the pack beside `../mod_source/`. It inventories the pack and every repository in
-`gradle/active-custom-mods.json`, checks Git roots and origins, and reports dirty trees and
+It inventories the pack and every repository in [the active manifest](../gradle/active-custom-mods.json),
+checks Git roots and origins, and reports dirty trees and
 classification failures together (exit 2). A missing top-level license notice needs review;
 the filename inventory is not a redistribution grant. No versions, tags or releases are created.
 
-`./release.main.kts plan --freeze` additionally clones the selected clean commits under
-`~/.tmp/pt-sources-*` in detached checkouts. It copies only baseline mod JARs pinned by the
-cloned Packwiz index and verifies SHA-256 before and after copying. Do not use partial snapshots:
-`sources.json` is written last. This is source isolation, not a complete offline build cache,
-a qualification receipt or permission to distribute. Protect the snapshot from subsequent edits.
-The PT commands below repeat planning and freezing for themselves. A plan preview is never an
-input to packaging. The existing flag-only package and strict qualification routes remain separate.
+For each blocker, check `git status --short`, `git remote get-url origin` and the commits since
+that repository's packaged revision. [`inspect` and `changes_since`](../scripts/pt_plan.py) require
+matching roots and origins, ancestry and valid trailers. Coordinate dirty or untracked work with
+its owner; never silently stash, discard, commit or switch to older inputs. This applies even to
+one-suite PT retries. Re-run the reports on clean commits. A clean plan does not verify local
+JARs or [dependency caches](#dependencies).
+
+`plan --freeze` **writes** a [detached snapshot](../scripts/pt_snapshot.py) under `~/.tmp/pt-sources-*`.
+Even forced PT builds need all local baseline JARs pinned by the frozen Packwiz index. SHA-256 is
+verified before and after copying. `sources.json` is written last; never use a partial snapshot.
+Builds and checks freeze their own inputs. A preview or snapshot is not an offline cache, an input
+for a later command, qualification evidence or permission to distribute.
 
 ## Version proposals
 
-`gradle/playtest.json` sets the shared iteration by explicit user direction. Planning uses the last
+[playtest.json](../gradle/playtest.json) sets the shared iteration by explicit user direction. Planning uses the last
 local signed packaged record. Without a baseline, it previews the first PT x.0.0 on every component;
 it does **not** infer a free version from missing Git tags. For comparison, `--baseline FILE` accepts the last packaged component map,
 including failed candidates, not the last public release. Format (abbreviated):
@@ -32,9 +148,12 @@ including failed candidates, not the last public release. Format (abbreviated):
 
 Include every active repository. This file is a planning input, not trusted evidence. For each
 commit since that baseline, include exactly one Git trailer `PT-Change: breaking`,
-`PT-Change: marginal` or `PT-Change: none`. Until the first successful promotion, keep the pack
-and mods on `x.0.z`: document breaking impacts and migrations, but advance `z` once per changed
-component. Never relabel an existing package. If an unpromoted minor was consumed, resume after
+`PT-Change: marginal` or `PT-Change: none`. With packaged history and before the first successful
+promotion, the [ledger planner](../scripts/pt_plan.py) proposes `x.0.z` for the pack and mods:
+record breaking impacts and migrations, but the proposal advances `z` once per changed component.
+This preparation rule in `ledger_version` does not change the trailer. Do not reclassify a break
+as marginal to match the number or infer the ledger proposal from `proposal` alone.
+Never relabel an existing package. If an unpromoted minor was consumed, resume after
 the highest consumed `x.0.z` for that component. After promotion, a break takes precedence and
 uses the next unused minor with `z` reset to zero. Otherwise marginal changes increment `z` once per candidate. Use `none` only after checking
 that shipping inputs are unaffected. Test code inside `src/main` can ship. Pack changes are
@@ -42,50 +161,21 @@ classified separately; review the pack-level effect of dependency updates before
 Versions are proposals until successful packaging. Development display suffixes describe the
 checkout, not Forge dependency ranges or a change to upstream identity.
 
-## Local workflow (shadow validation, publication disabled)
+## Running and stopping
 
-**Develop first, qualify separately.** `./release.main.kts --help` summarizes these choices.
-Use `plan --brief` before choosing a route. A changed test does not by itself require repackaging.
+[`launch` and `dispatch`](../scripts/pt_release.py) check source and repair blockers before
+expensive execution and recheck after taking ownership. `build`, `full`, `diff` and `release` can
+**supersede an active owner**: they request a stop, drain its current workload and take the lock.
+Do not use them to probe availability. Full and Diff are RC requests, not publication requests.
+A checkout edit does not change a run's detached commits, policy, harness or pins.
 
-1. **Prototype a fix.** With a sealed package and prior attempt, commit the relevant changes and
-   use `failures --brief` → `retry --suite NAME --attempt ID`. While a failure is open, select
-   **only that suite**. `verify-changes` previews broader diagnostics but `--run` is blocked.
-   `plan --brief` shows the required isolated confirmations. See the repair gate below.
-   Neither creates a dist, consumes a PT version nor earns qualification credit. With unchanged
-   shipping inputs they use sealed providers; shipping edits can rebuild changed and typed providers
-   plus dependents without packaging. Selected suites still compile and run. Exact-pair diagnostics
-   require the actual packaged fix and explicit selection.
-2. **Package only when needed.** `build` can reuse verified outputs from the last sealed package,
-   even before the first promotion. A new package consumes versions. `diff` is **not** this shortcut:
-   without a promotion it falls back to `full`, and shadow Diff always runs every check.
-3. **Choose the evidence required.** On unchanged bytes, `resume SERIAL` may reuse verified matching
-   passes; a shared harness change can invalidate them all. `test --force-test` runs every check fresh
-   without rebuilding the distribution. Neither proves a fresh source rebuild. Only choose `full`
-   when every mod must also be rebuilt. Forced same-version reproduction needs original mod commits;
-   use a separate clean checkout for updated verification-only revisions.
+When asked to stop, identify the owner with `status --json` and use `stop --attempt ID` (add
+`--diagnostics` to both commands for that lane). The [control code](../scripts/pt_control.py)
+accepts the live `active.id` before an attempt exists or `active.attempt` once assigned. Omitting
+the ID targets the current owner. A stop request is not a terminal result: wait for the current
+workload to drain and recheck status. Finalization cannot be interrupted this way.
 
-```sh
-./release.main.kts plan --explain         # projected changes, dependencies and ordered suites
-./release.main.kts full --offline         # fresh source build + every suite, no publishing
-./release.main.kts diff --offline         # last passing baseline, Full if none; no publishing
-./release.main.kts status                 # also --attempt ID, --diagnostics
-./release.main.kts stop --attempt ID      # graceful stop at next workload boundary
-./release.main.kts storage                # dry run of checkout retirement
-./release.main.kts storage --apply        # same guarded sweep as automatic retirement
-./release.main.kts retry --suite repo-rail_beetle --attempt ID --offline
-./release.main.kts retry --suite unit-heat_pipes --tests package.Class.method --offline
-./release.main.kts build                  # package or return an identical candidate
-./release.main.kts test                   # latest candidate, never publish
-./release.main.kts review                 # exact assets and changelogs; no rights granted
-./release.main.kts resume SERIAL          # latest serial only; publishes only if enabled and qualified
-./release.main.kts release --force-all    # full rebuild + test; release intent
-./release.main.kts recover                # reconcile interrupted successful packaging
-```
-
-Full and Diff are RC requests, not publication requests. After admission a replacement asks the
-previous owner to stop, waits for its current workload to drain and takes the release lock. Stop
-without an ID targets the current owner. A checkout edit does not request replacement: the run
-uses detached committed sources, including the operative policy, harness and dependency pins.
+[`pt_workers.py`](../scripts/pt_workers.py) governs concurrency.
 PT builds and repository checks can overlap independent mods. Each worker leases its own
 `~/.cache/good-content/gradle-workers/<number>` Gradle home and temp directory. The runner
 seeds separate copies from idle dependencies, never a shared worker cache. Admission considers
@@ -93,65 +183,55 @@ CPU, available memory, storage headroom and live pressure. `status --brief` show
 and waits. Before budgeting private caches, `test` and `resume` on sealed distributions reserve
 40 GiB (32 GiB verification capacity plus 8 GiB contingency); build-capable runs reserve 48 GiB.
 Both physical free space and the remaining 300 GB allocation budget must accommodate the reserve,
-private seeds and 2 GiB per worker for generated files. `GC_PT_SERIAL=1` selects the serial path, also used for custom Gradle homes and
-standalone retries. Provider waves publish only after completion, unit checks precede the same
-repo's native checks, and pack/City/runtime tiers drain workers before starting. Stop requests
-drain active commands; queued work cannot count as a pass.
+private seeds and 2 GiB per worker for generated files. `GC_PT_SERIAL=1` selects the serial path,
+also used for custom Gradle homes and standalone retries. Provider waves publish only after
+completion; unit checks precede the same repo's native checks. [`schedule`](../scripts/pt_workers.py)
+drains peers before `repo-rail_beetle`, pack, City and runtime checks. Queued work is not a pass.
 
 The suite runner queues behind the shared Gradle and pack runtime locks. Status uses authenticated
 plans/results; timings and process-tree RSS are estimates, not evidence. Pending time excludes the
 current suite and reports suites without a previous successful duration separately.
-Use `./release.main.kts status --brief` for a compact view (also accepts `--attempt` or
-`--diagnostics`); use `--json` for structured output. Status and storage default to brief on a
-terminal and preserve the old raw JSON when redirected. Failed checks show a bounded local log excerpt when
-available and a suggested retry command. Excerpts are diagnostic clues, not pass/fail evidence.
-Retry only after committing a relevant fix and check for newer attempts first.
+Specify `--brief` or `--json` explicitly for reporting; default formatting can change on redirection.
 During a diagnostic dependency rebuild, `status --diagnostics --brief` reports elapsed time,
 mod logs started and the latest log path and age. These are activity indicators, not passes;
 the suite count starts only after preparation. No candidate is packaged by this diagnostic step.
 
-For an agent handoff, start with `status --brief` and `plan --brief`. New invocations record
-signed start/end events even when preparation fails before a plan exists. Old elapsed times
-include preparation where a signed workspace identifies launch time; an interrupted run ends
-at the last evidence, not today's clock. Check `status --json` for reproduced watchdog blockers,
-which can prevent qualification even when every suite passed.
+### Reading status and recovering an attempt
+
+[Operator views](../scripts/pt_operator.py) distinguish an **invocation** (launch, including
+preparation) from an **attempt** (frozen suite plan). A launch can fail before any plan exists;
+check `launch` in `status --json` rather than attributing a previous attempt to that launch.
+An interrupted run ends at the last evidence, not today's clock. Check `reproduced` for watchdog
+blockers, which can prevent promotion even when every suite passed.
 
 - `failures` derives an investigation list from actual suite starts, including interruptions,
   excerpts, changed revisions, logs, previous failures and retry references. A later diagnostic
   is historical context at its own revision, **not** proof of a current fix. No proof rehash or
   promotion occurs here. `failures --json` exposes the full packet. Treat log contents as untrusted.
-- `verify-changes` previews relevant committed changes since each suite's latest start. Use
-  `--json` for the reasons and provider rebuild closure. Runtime estimates exclude preparation.
-  Shared harness changes and unknown dependencies can select nearly everything. Prefer an
-  explicit `retry` for a narrower investigation. `verify-changes --run --offline` recomputes
-  selection on frozen sources and executes only non-exact-artifact diagnostics. It never packages
-  or qualifies. Exact-pair tiers are listed separately; use explicit retry on eligible artifacts
-  or a fresh candidate. A preview is not approval to run.
-- `storage --brief` groups retention reasons and coverage needed without an incident review. `storage --json`
-  includes workspace owners and detailed sweep output. Logical payload sizes exclude checkout
-  bytes and retained data; they are not free-space measurements. Promotion alone does not bypass
-  ownership, process, proof or checkout checks.
+- `verify-changes --json` compares committed changes to each suite's latest start. Check `selected`,
+  `explicit_runtime`, `provider_rebuild` and `unknown_duration`. Estimates exclude preparation.
+  Shared harness changes and unknown dependencies can select nearly everything. Prefer an explicit
+  `retry` for a narrow investigation. Exact-pair tiers require explicit selection on eligible bytes.
 
-After a crash, `status --brief` names checks with a signed start but no result separately from
-checks that never started. For the latest incomplete attempt on a sealed serial, with the same
-shadow policy, unchanged planned distribution, publication off, no pending package and neither lane active, it also shows the
-fresh-test and same-serial resume commands. These are suggestions, not reuse decisions. Check
-sources first. Resume may inherit matching verified passes; it is not a fresh Full run. Forced
-checks skip previous receipt lookups, not the final verification of the new proofs.
+Use `status --attempt ID --json` to inspect a specific attempt. A start without a result is
+**interrupted** once inactive; a check never started is **unrun**. Neither passed. An explicit
+`stopped` end is distinct from `incomplete` after a crash. For an incomplete latest attempt,
+[`recovery_commands`](../scripts/pt_control.py) can suggest fresh tests or same-serial resume
+only with matching shadow policy and recorded offline choice, publication off, no pending package,
+no active lane, unchanged eligible pair and no pending repair. Use unscoped `status --brief` to
+see suggestions. They do not authorize resumption or prove reuse.
 
-The resume preview compares the interrupted attempt's signed harness inputs with the pack's
-committed HEAD, not working edits. JSON status lists `prior_passes` and `harness_changed`.
-A match is not a reusable pass: the runner still checks the latest start/result, serial,
-dependencies, policy, environment, distribution where applicable and proof hashes. A new
-repository fingerprint intentionally invalidates older keys once. Thereafter pack-only
-`src/test/kotlin/` and Heat fixture edits no longer reset mod unit, compile or repository
-checks. Shared runner changes still invalidate all of them. Full always runs fresh.
+When available, the resume preview compares [signed harness inputs](../scripts/pt_impact.py)
+with committed pack HEAD, not working edits. Compare `prior_passes` and `harness_changed` in JSON.
+A match does not prove reuse. The runner still checks the latest start/result, serial,
+dependencies, policy, environment, distribution where applicable and proof hashes. Pack-only
+`src/test/kotlin/` and Heat fixture edits do not reset mod unit, compile or repository checks.
+Shared runner changes can invalidate them all. Forced checks skip inheritance, not final proof checks.
 
-Diff compares with the latest signed promotion, not the last packaged serial. It rebuilds changed
-providers and their build dependents. In shadow, **every** suite still executes; validated reuse
-would additionally require the baseline's exact receipt and intact current proofs. Full forces all
-builds and checks. Both start with server-kit then fresh Smoke; failure of either stops the run and
-leaves remaining suites unrun. After these gates, the planner moves suites whose latest
+## Repair gate
+
+A fresh RC starts with `server-kit` then Smoke. After those gates,
+[`failure_first`](../scripts/pt_checks.py) moves suites whose latest
 completed RC result was unsuccessful to the front, including their unit/compile or City startup
 prerequisites. A stopped run that never reached a suite and a passing diagnostic do not erase
 that priority. `plan --explain` previews the order. This changes no suite selection, eligibility
@@ -159,42 +239,64 @@ or evidence requirements. **Every failure stops new suite admission**, including
 unsupported checks. Already running peers finish and record their results. Everything not started
 is unrun, never a pass. There is no automatic retry.
 
-**Repair gate.** Before another package or qualification, each failed suite must pass twice in
-consecutive separate `retry --suite NAME --attempt ID` runs against the same committed fix and
-matching inputs. Use the failure ID or the latest retry ID reported by `plan --brief`. The runner
-compares both runs to the failure and rechecks their signed records and proof hashes. A subsequent
-failure resets the count. Filtered, grouped, standalone, `--incident` and `--flake` runs cannot
-clear the gate. Neither stopping an attempt nor forcing a build or test bypasses it. Diagnostics
-never count as RC checks. If **only** exact-artifact checks are pending and shipping changes need
-new bytes, incremental `build` alone is permitted first; then verify those checks individually on
-the new pair. Combined build-and-qualify commands remain blocked.
+1. Inspect `failures --brief`, the failing `execution.log` and signed `plan.json`. Investigate
+   the actual failure, including shutdown, not just the last passing assertion. Commit a relevant
+   fix. A docs-only commit, changed environment or provider hash alone is not a fix.
+2. With any open failure, use **only** `retry --suite NAME --attempt ID` for one pending suite.
+   Follow the current retry reference, not an old log. An ID here is an attempt, not a serial or
+   invocation. Unchanged shipping inputs use sealed providers. [`providers`](../scripts/pt_retry.py)
+   can rebuild changed and typed providers plus dependents for shipping edits without packaging.
+3. Inspect `status --diagnostics --brief`, then `plan --brief` again. At `1/2`, use the new
+   reference for a **separate** confirmation on the same commits and inputs, including offline
+   mode. Both compare with the original failure. At `0/2`, investigate; do not loop. A later
+   failure resets the count. Confirm **every** pending suite before packaging or qualifying.
+4. [`pending_repairs`, `_confirmation` and `admit`](../scripts/pt_retry.py) scan actual starts
+   in both lanes. The two latest passes per repair must be consecutive single-suite diagnostics
+   with matching fingerprints, current pack/dependency commits, signed starts and results, finalized
+   `diagnostic-passed` summaries with no failures or unrun checks, and intact original proof hashes.
+   Exact-artifact confirmations also require the current serial. Filtered, grouped, standalone,
+   `--incident` and `--flake` runs do not qualify. A cleared gate gives **no RC credit**.
+   Recheck after any further commits; even a pack commit with no shipping impact can invalidate
+   confirmations.
+
+**Only exception:** if all open failures are `server-kit` or members of
+[`RUNTIME`](../scripts/pt_checks.py) **and** shipping changes require new bytes, incremental
+`build` alone may precede their isolated retries on the new pair. Clear non-exact failures first.
+No forced rebuild, combined qualification, `verify-changes --run` or stop/restart bypass.
+
+### Other diagnostics (no open repair gate)
 
 Retry selects `--suite NAME` (repeatable), `--mod ID`, `--closure ID` (affected repository lanes),
-or `--failed` from a recorded attempt. `--tests` selects a JVM test within a single unit lane.
+or `--failed` (recorded nonpassing results, not missing results). `--tests` selects a JVM test
+within a single unit lane.
 Use `--attempt ID` for the reference attempt, otherwise the most recent plan is used. Commit the
 relevant fix first. Only use `--incident 'evidence ...'` for demonstrated infrastructure trouble
 or `--flake 'investigation ...'` for intentional flakiness diagnosis. Unpackaged shipping changes
 use a provider-only build; exact-pair diagnostics require a packaged fix. `diagnostics/` consumes
-no serial and confers no credit. A diagnostic owns a separate lane and can run while an RC is
-qualifying; conflicting builds and sessions queue at the shared workload locks. Use `status
---diagnostics` and `stop --diagnostics` to target it. Follow up with a clean Diff or Full.
+no serial and confers no credit. The diagnostic lane has a separate owner but shares workload
+locks with qualification. Do not overlap performance-sensitive sessions.
 
-`--force-build` applies to build and release, `--force-test` to test, release and resume.
+## Packaging and reproduction
+
+`--force-build` applies to build and release; `--force-test` forces fresh checks on test, resume,
+Diff or release. `release --force-all` forces both and still requests publication.
 `--offline` requests offline Gradle resolution for mod builds, repository tests and the Industrial Heat fixture. It is **not** a
 network sandbox. Do not claim offline qualification without testing all external tools and caches.
-New source inputs must be committed. Do not stash another developer's work or silently select old
-sources. The approved iteration is 0. Increment once per component on successful packaging, not
-qualification. `plan` reports an upper bound for provider changes through `dependsOn`. A dependent
-with no direct bump retains its version when recompilation under its existing label produces
-**exactly** the previous JAR digest. That edge stops propagating. Providers with additional
-class-tree outputs stay conservative. The packaged ledger, not the preview, records actual versions. On a new distribution a changed compiled commit also
-requires a direct version because the embedded source stamp changes even for test edits.
-A test-only retry still uses the existing distribution. If a prior launcher packaged a new build
-with only a commit-stamp collision under an immutable mod version, `recover` can seal that build
-as **rejected**. It reports an error, preserves both proofs and the previous canonical mod bytes,
-and requires `build --force-build` for the next serial. Never test, publish or reuse the rejected
-pair. Other immutable-byte conflicts still stop recovery for investigation.
-`src/main/resources/pt-mod-inputs.json` supplies the shared mod test-tree and verification-only
+
+[`versions`, `contingent_versions` and `build`](../scripts/pt_candidate.py) resolve proposals
+against sealed inputs. `plan` gives an upper bound for provider changes through `dependsOn`.
+[ReleasePipeline.kt](../src/main/kotlin/com/goodcontent/tests/release/ReleasePipeline.kt) stages
+`stageRuntimeJar` outputs in dependency waves. A contingent dependent retains its version only
+when recompilation under its existing label yields **exactly** the previous JAR digest. That edge
+stops propagating. Typed class providers stay conservative. On a new distribution, even a test-only
+change to a compiled mod's commit can require a direct version because the source stamp changes.
+The packaged ledger, not the preview, records actual versions.
+
+A test-only retry still uses the existing distribution. For a forced reproduction use the original
+packaged mod commits, then a separate clean verification checkout for test-only revisions. Both
+ZIP digests must match; success records a reproduction, not a second serial or a replacement.
+
+[pt-mod-inputs.json](../src/main/resources/pt-mod-inputs.json) supplies the shared mod test-tree and verification-only
 exclusions, typed providers and Lineage fixture list to the planner and Kotlin build. Keep
 Forge ranges intact: `pt_version` and `pt_display` in `META-INF/better-content-source.properties`
 are additional version fields. Keep version numbers out of mod names. Packaging copies the
@@ -204,11 +306,20 @@ Packaged records retain the resolved Forge version, declared
 license, bundled notice paths and, for maintained forks, the upstream repository and revision.
 These fields are inventory evidence, not permission to redistribute.
 
+## Package recovery
+
+An interrupted **package** is not an interrupted **test**. Check `pending.json` before another
+build or test. With authorization, `recover` reconciles the signed pending request, not a failed
+suite. [`recover` and `packaged`](../scripts/pt_candidate.py) require one matching marker and
+verify paths, inventory, stamps and exact hashes, or finish sealing an already recorded package.
+If an older launcher produced only a commit-stamp collision under an immutable mod version,
+recovery can consume a **rejected** serial and report an error. Preserve both proofs and the prior
+canonical bytes. Never test, publish or reuse the rejected pair. The next serial requires
+`build --force-build`, subject to admission. Other conflicts require investigation.
+
 The PT local state is `~/.local/state/good-content/pt/`. Preserve the entire directory, including
 its private receipt key, absolute paths, candidate trees and attempt history. Never commit it or
-copy the key into a distribution. There is one packaging lock. An interrupted pending request
-blocks another build. `recover` requires an intact package marker and checks the source-aware
-inventory and exact digests. Each package also has a signed digest in `consumed/` so losing even
+copy the key into a distribution. Each package also has a signed digest in `consumed/` so losing even
 just the last package record cannot silently reopen a version. Only the matching pending request
 can finish an interrupted digest write. Restore a missing ledger or digest from backup; these local
 checks cannot detect rolling the entire state directory back together. Keep an independent backup.
@@ -217,7 +328,15 @@ request; do not fabricate a package or a passing result. Each verification attem
 fixtures under `~/.tmp/`. Removing evidence there invalidates reuse. A development snapshot, a
 shadow run and an ordinary `package-ready.json` confer **no** PT publication rights.
 
-The workspace budget is **300 GB** (300,000,000,000 allocated bytes). `storage --measure` runs
+## Storage and retention
+
+Start with `storage --brief` (preview only). [`maintenance`](../scripts/pt_retention.py) takes the
+retention lock and both PT lane locks, including for previews. If busy, defer. Never infer permission
+to delete from a report. Review `storage --json` before any authorized `storage --apply`, then
+repeat the preview. Compare `storage --measure` before and after for net allocation, not the sum
+of logical payload sizes or `status` free GiB. Do not replay one-off historical cleanup scripts.
+
+The [workspace ceiling](../scripts/pt_lifecycle.py) is **300 GB** (300,000,000,000 allocated bytes). `storage --measure` runs
 one `du -sx -B1` traversal of the home filesystem under both workload locks. This counts hardlinks
 once and excludes other mounts; it is not whole-drive usage or an atomic snapshot. Build, release,
 Full, Diff, test and resume check this before heavy work and stop for investigation at the budget.
@@ -230,12 +349,11 @@ After a new package is sealed the runner discards only private dependency-cache 
 match an independent cache copy by SHA-256, never staged/proof JARs. Idle sweeps retry missed
 package cleanup from signed history. The `storage` preview reports eligible file counts, logical
 bytes and skip reasons, not measured disk savings. After a completed attempt
-the runner removes allowlisted payloads and generated worlds only from
-successful owned PT sessions. Shared verification caches and build intermediates require overall
-success or verified retirement. Both `storage` and `storage --apply` require both PT lanes to be
-idle, even for a dry run. Automatic sweeps defer rather than competing with an active lane;
-per-run disposal also defers if the other lane is occupied. Run bulk disk inventories and external
-cleanup only when both lanes are idle. At startup and exit, PT sweeps registered temporary clones and
+[session cleanup](../scripts/pt_storage.py) removes allowlisted payloads and generated worlds
+only from successful owned PT sessions. Shared verification caches and build intermediates require
+overall success or verified retirement. Automatic sweeps and per-run disposal defer when a peer is
+active. Keep bulk inventories and external cleanup under both idle lane locks.
+At startup and exit, PT sweeps registered temporary clones and
 signed attempts with an authenticated workspace identity. Successful, superseded and abandoned
 snapshots are eligible when inactive. Crash orphans require promoted fresh interrupted and unrun
 coverage or an explicit storage review.
@@ -285,7 +403,7 @@ The decision itself removes nothing. Preview `storage` before `storage --apply`;
 sweeps may also act. This is not qualification credit or incident waiver. Orphan payloads still need
 manual review; successful and resolved session data are restricted to runner-owned paths.
 
-Keep the latest development pair, the last two distinct promoted serials, and any serial with a
+[`keep_pairs`](../scripts/pt_lifecycle.py) protects the latest development pair, the last two distinct promoted serials, and any serial with a
 `pins/SERIAL` entry under PT state (decimal, no padding; pin before retirement). Before the first
 promotion retain Builds 212/213 and the two newest nonrejected pairs. Unresolved consumers and
 rejected pairs stay protected. An explicit operator retirement of a historical consumer's ZIP
@@ -294,16 +412,14 @@ signed `retired-consumers/` decision binding the exact package, execution, dispo
 neither resolves the incident nor overrides another consumer, pin or rollback hold.
 
 Once superseded by a newer nonrejected package, unpinned retained pairs (including rejected
-pairs) can shed their detached checkouts under `package-checkouts/` with signed intent and
+pairs) can [shed detached checkouts](../scripts/pt_disposal.py) under `package-checkouts/` with signed intent and
 completion. The latest candidate retains its source for review and publication. No sealed ZIP,
 proof or typed provider is removed by checkout retirement. When no holds remain, sealed pairs
 and disposable build outputs retire under `disposals/` with signed intent and completion.
 Archived versions, hashes, source manifests, staged providers, canonical inventories and
-qualification records remain; an
-expired ZIP is not available for execution. Do not interpret an absent archive without a matching
-intent as retirement. In-flight or unbound
-fixtures, legacy directories without identity, and unexpected
-Git edits are retained. The sweep checks detached commits against the original repositories,
+qualification records remain; an expired ZIP is not available for execution. Do not interpret an
+absent archive without a matching intent as retirement. In-flight or unbound fixtures, legacy
+directories without identity, and unexpected Git edits are retained. The sweep checks detached commits against the original repositories,
 removes Git metadata and reproducible tracked inputs but leaves evidence at its absolute paths.
 A remaining directory is not necessarily a checkout. Signed retirement receipts, logs, proofs,
 player saves and retained distributions remain. Never manually prune a referenced checkout or
@@ -316,6 +432,29 @@ an existing storage decision may recheck an archived proof, with its signed path
 and the original workspace absent. The archive is not a source of new reviews, qualification
 credit, repair confirmations or resume passes. Recreated paths are not disposal authority.
 
+## Evidence and safety
+
+Use [`Records.get` and `history`](../scripts/pt_records.py) for authenticated local records,
+not raw JSON fields or log matches. Distinguish the pack PT version, internal build number,
+ledger serial, invocation and attempt. Under `~/.local/state/good-content/pt/`:
+
+| Question | Evidence |
+| --- | --- |
+| Which bytes were packaged? | `packages/NNNNNNNN.json` and matching `consumed/` seal; rehash the [recorded pair and proofs](#find-the-sealed-zips). A package marker alone is not qualification. |
+| What ran? | `invocations/{attempts,diagnostics}/ID/` tracks launch. `attempts/ID/plan.json` binds serial, order, sources, policy and inputs. `diagnostics/ID/` is separate. Inspect `SUITE/{start.json,execution.log,result.json}`; runtime `execution.session` points to the disposable evidence folder. |
+| Was it fresh and complete? | Compare the full signed order to `summary.json` and `status --attempt ID --json`. Require every result `passed` in that attempt, zero inherited, failed, interrupted or unrun, no `reproduced` blockers, matching fingerprints and intact proof hashes. An `end.json` stop or a missing summary is not success. Never combine attempts. |
+| Was it promoted? | Require `promoted: true` for that attempt. [`promote` and `latest`](../scripts/pt_baseline.py) bind `promotions/ID.json` to `canonical/ID/manifest.json`, the package, summary and both inventory hashes. A summary without the promotion is not a baseline. |
+| Was it published? | Separate authenticated `published/<repository>/pt-X.Y.Z.json` records and matching remote assets. Neither promotion nor a source push implies publication. |
+
+[`suites` and `Checks.execute`](../scripts/pt_checks.py) define the actual checklist, not a fixed
+count in a handoff: server kit, Smoke, pack unit and recipe checks, applicable early unit/compile
+and repository checks, five City phases, Dimension Fonts, EMI Pages, Industrial Heat and both
+[Tele Soaks](testing.md#existing-runtime-tiers-and-releases). The 10-minute Overworld dwell and
+30-minute full dimension sweep are not wall-clock caps. Keep all landings, relocations, TPS
+recovery, save and shutdown checks. See
+[`OVERWORLD_DWELL` and `DIMENSION_SWEEP`](../src/main/kotlin/com/goodcontent/tests/SessionLifecycle.kt) and
+[the itinerary](../src/main/kotlin/com/goodcontent/tests/TeleSoakLifecycle.kt).
+
 Smoke captures connected client and server registries, tags and loaded mods. The server also records
 resolved recipes as Base64 vanilla recipe packet entries using the live serializers (not inferred
 static output graphs), effective loot, dimensions and world-generation codec data. The separate
@@ -324,8 +463,12 @@ checks pass does a signed `promotions/` record atomically select a `canonical/` 
 source commits, artifact identity and ZIP configuration hashes. Never delete the last good dump.
 A complete shadow baseline **does not** enable validated reuse or publication.
 
-### Dependencies
+## Dependencies
 
+Use Java 17, Kotlin, Python 3.11+, Git, Node, the repository Gradle wrappers and the
+[headless client prerequisites](testing.md#run-existing-artifacts). Check [the active manifest](../gradle/active-custom-mods.json),
+[policy](../gradle/pt-policy.json) and [input pins](../gradle/pt-inputs.json) in the selected checkout.
+[`preflight` and `materialize`](../scripts/pt_inputs.py) verify pinned files and isolate cache copies.
 Local pinned inputs in `~/.cache/good-content/pt` are `installer` (Forge 47.4.29), `libraries/`
 (the exact verified server library subtree), `fixtures/` (two compile-only API JARs), `maven/`
 (reviewed compile artifacts, materialized files not symlinks) and `diet_bootstrap/` (the reviewed
@@ -335,22 +478,25 @@ SHA-256. Never substitute a stale bootstrap or change a pin just to clear a gate
 download hashes in `~/.cache/bc/packwiz-downloads` or `BC_PACKAGE_ARTIFACT_CACHE` independently.
 Ore Deposits' `verifyBodyArt` needs Pillow. Set `GC_PT_ART_PYTHON` to the absolute path of its
 Python interpreter, or install Pillow in `~/.venv/gc-pt-art` (otherwise `python3` is used).
-The Powered Chunk Loaders native test needs `~/.cache/good-content/pt/powergrid/libpowergridNative7.so`
+Powered Chunk Loaders and Fission Reactors native checks need `~/.cache/good-content/pt/powergrid/libpowergridNative7.so`
 (or the same file in the directory specified by `GC_PT_POWERGRID`). Only the pinned solver is
-copied to the attempt-local native library path. A missing solver blocks that test, not other
-suites. The local Maven script is applied per mod command, never installed globally or leaked
+copied to the attempt-local native library path. A missing solver blocks the affected check;
+normal fail-fast admission still applies. The local Maven script is applied per mod command, never installed globally or leaked
 into the pack's subprocess contract tests. Pack checks pair candidate JARs with the authenticated
 post-packaging `index.toml` and `pack.toml` rather than the pre-build source index.
 
-### Evidence and safety
+## Verification details
 
-`gradle/pt-policy.json` defaults to `shadow`: calculate reuse but run every suite for a new candidate.
+[`execute_all` and `qualify`](../scripts/pt_release.py) apply `gradle/pt-policy.json`. In `shadow`,
+calculate reuse but run every suite for a new candidate. Successful local promotion records
+`shadow`, not the `qualified` status required by the publisher.
 An explicit `resume` can inherit completed, matching passes **only on the same serial** in shadow
 mode. `test` repeats the full shadow run. Neither grants publication rights. Do not switch to
 `validated` until full qualification and controlled invalidation checks pass.
 
-A `reviewed` entry binds `unit-<modId>` and `repo-<modId>` to a source `head` and additional
-`providers` (mod IDs). The verifier reads Git versions of Gradle declarations, launch scripts and
+A `reviewed` entry keyed by `repo-<modId>` binds the repository and any early unit/compile lane
+to a source `head` and additional `providers` (mod IDs). [Verification graph construction](../scripts/pt_graph.py)
+reads Git versions of Gradle declarations, launch scripts and
 fixture descriptors to supplement the build DAG with literal references to other mods. Verification
 edges may be cyclic. Their closure includes the owner, transitive providers and any additional
 reviewed fixture edges. An absent or stale mapping anywhere falls back to the complete cohort
@@ -390,7 +536,7 @@ Standalone runs cannot import this result. No native scenario, palette, restart 
 check is replaced.
 Zero-case fixtures do not count.
 
-PT monitors the native Overworld save and the first City physics pass between columns 800 and
+[Native timing](../scripts/pt_native_timing.py) monitors the Overworld save and the first City physics pass between columns 800 and
 900. If still active after 15 or 60 seconds (also 100 seconds for City), look beside the suite
 execution log for `overworld-save-*.txt` or `city-physics-*.txt`. These are diagnostic snapshots
 of I/O pressure and counters plus a bounded thread dump when one owned GameTest JVM can be
@@ -401,16 +547,16 @@ compile API plus candidate providers. Their optional Celestial runtime flags are
 the fixture must never enter the active runtime stage. PT stops new suite admission on failure;
 the strict route still requires its own qualified raw bytes.
 
-Runtime
-receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
+Runtime receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
 `reviewed_language_only` projection is for the two soaks only and is off by default. It ignores
 only validated language data and per-build provenance, never changes to the Forge descriptor.
 Smoke always
 requires the exact pair. Inherited evidence retains its original attempt and paths. No stale,
 failed, missing, interrupted or modified result is a pass. The two soaks normally run last,
-subject to failure-first ordering. Unresolved reproducible watchdog signatures are listed
-in the attempt summary. Resolution requires a reviewed `resolutions` entry keyed by that exact
-incident set with a `reason`, a later revision and fresh successful evidence for affected suites.
+subject to failure-first ordering. [`blockers`](../scripts/pt_incidents.py) checks for the same
+watchdog signature in multiple distinct RC sessions. Resolution requires a reviewed `resolutions`
+entry keyed by that exact incident set with a `reason`, a **later package serial** and fresh
+`passed` results for every affected suite. A later attempt on the same serial is insufficient.
 
 The stock production watchdog is unchanged. Both Tele Soak fixtures use the stock 60-second
 single-tick limit for fresh terrain generation. All other pack sessions retain the 30-second limit.
@@ -422,9 +568,11 @@ To investigate one prior failed dimension hop and a single fresh relocation, use
 against retained evidence in that checkout. A diagnostic can never qualify. It does not replay
 a world, pre-generate terrain, lower TPS thresholds or automate single-player.
 
-### Publication safeguards
+## Publication safeguards
 
-Local GitHub prereleases require a validated policy, enabled publication and intact qualification.
+[`gate` and `publish`](../scripts/pt_publish.py) require validated policy, enabled publication and
+intact qualification. `release` can run packaging and tests before refusing publication. `resume`
+can publish when enabled. Do not use either to probe permission or change policy to get a pass.
 The publisher refuses absent exact-asset rights records, nonpublic repositories, missing source,
 secret or world content (also inside nested JARs and ZIPs), conflicting tags and mismatched uploads. It does not change repository
 visibility, replace published files, or grant redistribution rights. The production server ZIP
