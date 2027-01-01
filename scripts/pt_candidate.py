@@ -69,8 +69,8 @@ def versions(pack, report, prior):
                     or ('/' not in path and path.endswith('.md'))):
                 continue
             raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
-    # A label format change rewrites every owned JAR, even with unchanged sources.
-    direct = {n for n in graph if planned[n] != last[n]['version'] or prior.get('mod_label') != 'numeric'}
+    # Removing old version suffixes requires fresh bytes even for unchanged mods.
+    direct = {n for n in graph if planned[n] != last[n]['version'] or prior.get('mod_label') != 'plain'}
     if direct or planned[PACK] != last[PACK]['version'] or prior.get('rejected'):
         # A forced build embeds the current commit, even for test-only edits.
         # Reserve a direct version only when making a new distribution.
@@ -86,7 +86,7 @@ def versions(pack, report, prior):
 def contingent_versions(graph, report, planned, prior):
     # A transitive proposal is an upper bound, never authority to relabel an
     # unchanged JAR. Typed providers also supply class trees outside the JAR.
-    if not prior or prior.get('mod_label') != 'numeric':
+    if not prior or prior.get('mod_label') != 'plain':
         return set()
     return {n for n, mod in graph.items() if mod['modId'] not in MOD_INPUTS['typedProviders']
             and report['components'][n].get('commit') == prior['components'][n].get('compiled_commit')
@@ -153,8 +153,9 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
                 fields = dict(line.split('=', 1) for line in jar.read('META-INF/better-content-source.properties').decode().splitlines())
                 descriptor = tomllib.loads(jar.read('META-INF/mods.toml').decode())
                 owners = [m for m in descriptor['mods'] if m['modId'] == graph[name]['modId']]
-                if len(owners) != 1 or not owners[0]['displayName'].endswith(f' [{planned[name]}]'):
-                    raise ValueError(f'{name}: incorrect runtime PT label')
+                if (len(owners) != 1 or not owners[0].get('displayName', '').strip() or
+                        any(re.search(r'\d+\.\d+', m.get('displayName', '')) for m in descriptor['mods'])):
+                    raise ValueError(f'{name}: expected a version-free Forge displayName')
                 forge_version = owners[0]['version']
                 if forge_version == '${file.jarVersion}':
                     from email.parser import BytesParser
@@ -163,7 +164,8 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
                     raise ValueError(f'{name}: missing Forge version')
                 component.update(forge_version=forge_version, declared_license=descriptor['license'],
                                  notices=sorted(f for f in jar.namelist() if re.search(r'(?i)(license|notice|copying)', f)))
-            if (fields['pt_version'] != planned[name] or fields['repository'] != name or
+            if (fields['pt_version'] != planned[name] or fields['pt_display'] != f'PT {planned[name]}' or
+                    fields['repository'] != name or
                     fields['mod_id'] != graph[name]['modId'] or mod['mod_id'] != fields['mod_id'] or
                     mod['artifact'] != file.name or mod['commit'] != fields['commit']):
                 raise ValueError(f'{name}: wrong PT stamp')
@@ -187,7 +189,7 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
         components[name] = prior['components'][name] if name in rejected else component
     typed = {name: tree(work / 'mod_source' / name / 'build/classes/java/main') for name, m in graph.items()
              if m['modId'] in MOD_INPUTS['typedProviders']}
-    return {'schema': 'gc.pt.packaged.v1', 'mod_label': 'numeric', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
+    return {'schema': 'gc.pt.packaged.v1', 'mod_label': 'plain', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
             **({'rejected': rejected} if rejected else {}),
             'serial': prior['serial'] + 1 if prior else 1, 'previous': key(prior) if prior else None,
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}

@@ -152,6 +152,8 @@ class Qualification(unittest.TestCase):
         report = {'iteration': 0, 'blockers': {}, 'components': {n: {'proposed': '0.0.0', 'changes': []} for n in names}}
         self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.1'))
         prior['mod_label'] = 'numeric'
+        self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.1'))
+        prior['mod_label'] = 'plain'
         self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.0'))
         report['components']['a']['proposed'] = '0.1.0'
         self.assertEqual(versions(None, report, prior), {PACK: '0.0.1', 'a': '0.1.0', 'b': '0.0.1', 'c': '0.0.1', 'd': '0.0.0'})
@@ -163,7 +165,7 @@ class Qualification(unittest.TestCase):
     def test_forced_stamp_changes_only_reserve_versions_for_new_distributions(self, manifest):
         manifest.return_value = self.graph
         names = [PACK, *self.graph]
-        prior = {'mod_label': 'numeric', 'components': {n: {'version': '0.0.0', 'compiled_commit': 'old'} for n in names}}
+        prior = {'mod_label': 'plain', 'components': {n: {'version': '0.0.0', 'compiled_commit': 'old'} for n in names}}
         report = {'iteration': 0, 'blockers': {}, 'components': {
             n: {'proposed': '0.0.0', 'changes': [], 'commit': 'new' if n == 'b' else 'old'} for n in names}}
         self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.0'))

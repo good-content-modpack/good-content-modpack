@@ -13,7 +13,7 @@ from pt_checks import (ArtifactDrift, Checks, PrerequisiteError, UnsupportedProf
 from pt_plan import PACK
 from pt_snapshot import jar_hash
 from pt_graph import dependencies, verification_graph
-from pt_impact import gameplay_descriptor, harness_keys
+from pt_impact import jar_domains, harness_keys
 from pt_inputs import key
 from pt_publish import changes_for, reviewed_notes, scan, tested_kit as verified_kit
 from pt_records import Records
@@ -111,23 +111,32 @@ class ProfileChecks(unittest.TestCase):
     def test_only_indirect_single_output_versions_can_collapse(self):
         graph = {'root': {'modId': 'root'}, 'typed': {'modId': 'water_collection'}, 'leaf': {'modId': 'leaf'}}
         planned = dict.fromkeys(graph, '0.0.1')
-        prior = {'mod_label': 'numeric', 'components': {n: {'version': '0.0.0'} for n in graph}}
+        prior = {'mod_label': 'plain', 'components': {n: {'version': '0.0.0'} for n in graph}}
         report = {'components': {n: {'proposed': '0.0.0'} for n in graph}}
         report['components']['root']['proposed'] = '0.0.1'
         self.assertEqual(contingent_versions(graph, report, planned, prior), {'leaf'})
         self.assertFalse(contingent_versions(graph, report, planned, None))
-        self.assertFalse(contingent_versions(graph, report, planned, dict(prior, mod_label=None)))
+        for legacy in (None, 'numeric'):
+            self.assertFalse(contingent_versions(graph, report, planned, dict(prior, mod_label=legacy)))
         prior['components']['leaf']['compiled_commit'] = 'old'
         report['components']['leaf']['commit'] = 'new'
         self.assertFalse(contingent_versions(graph, report, planned, prior))
 
     def test_gameplay_projection_keeps_forge_and_secondary_metadata(self):
-        source = (b'[[mods]]\r\nmodId="owner"\r\ndisplayName = "Owned [0.2.3]"\r\nversion="1.2.3"\r\n'
-                  b'[[mods]]\r\nmodId="extra"\r\ndisplayName="Extra [0.2.3]"\r\n')
-        expected = source.replace(b'Owned [0.2.3]', b'Owned')
-        self.assertEqual(gameplay_descriptor(source, 'owner', '0.2.3'), expected)
-        self.assertEqual(gameplay_descriptor(source, 'owner', '0.2.4'), source)
-        self.assertNotEqual(gameplay_descriptor(source.replace(b'1.2.3', b'1.2.5'), 'owner', '0.2.3'), expected)
+        source = (b'[[mods]]\r\nmodId="owner"\r\ndisplayName = "Owned"\r\nversion="1.2.3"\r\n'
+                  b'[[mods]]\r\nmodId="extra"\r\ndisplayName="Extra"\r\n')
+        with tempfile.TemporaryDirectory() as folder:
+            artifact = Path(folder) / 'fixture.jar'
+            def digest(descriptor, version='0.2.3'):
+                with ZipFile(artifact, 'w') as jar:
+                    jar.writestr('META-INF/mods.toml', descriptor)
+                    jar.writestr('META-INF/better-content-source.properties', 'pt_version=' + version)
+                return jar_domains(artifact)
+            plain = digest(source)
+            self.assertEqual(plain, digest(source, '0.2.4'))
+            for old, new in [(b'Owned', b'Owned [0.2.3]'), (b'Owned', b'Owned [PT 0.2.3]'),
+                             (b'Extra', b'Extra [0.2.3]'), (b'1.2.3', b'1.2.5')]:
+                self.assertNotEqual(plain, digest(source.replace(old, new)))
 
     def test_resume_same_serial_only_in_shadow(self):
         records = Records(self.root)

@@ -47,20 +47,7 @@ def suite_harness(name, harness):
     return harness['verification']
 
 
-def gameplay_descriptor(data, mod_id, version):
-    # Match only our exact primary Forge label. Any other descriptor change stays
-    # in the fingerprint, including secondary mods and every version constraint.
-    suffix = f' [{version}]'.encode()
-    blocks = re.split(rb'(?m)(?=^[ \t]*\[\[)', data)
-    for i, block in enumerate(blocks):
-        if (block.split(b'\n', 1)[0].strip() == b'[[mods]]' and
-                re.search(rb'(?m)^[ \t]*modId[ \t]*=[ \t]*"' + re.escape(mod_id.encode()) + rb'"[ \t]*\r?$', block)):
-            blocks[i] = re.sub(rb'(?m)^([ \t]*displayName[ \t]*=[ \t]*"[^"\r\n]+)' + re.escape(suffix) +
-                               rb'("[ \t]*\r?)$', rb'\1\2', block)
-    return b''.join(blocks)
-
-
-def jar_domains(artifact, mod_id=None, version=None):
+def jar_domains(artifact):
     # Keep all bytecode, mixin config, dependencies and unknown resources. Only the
     # injected identity and validated JSON string dictionaries are separately classified.
     members = {}
@@ -70,9 +57,6 @@ def jar_domains(artifact, mod_id=None, version=None):
         for entry in jar.infolist():
             name = entry.filename
             if name == 'META-INF/better-content-source.properties':
-                continue
-            if name == 'META-INF/mods.toml' and mod_id and version:
-                members[name] = hashlib.sha256(gameplay_descriptor(jar.read(entry), mod_id, version)).hexdigest()
                 continue
             if LANG.fullmatch(name):
                 try:
@@ -93,7 +77,7 @@ def gameplay_key(item, graph):
     jars = {}
     for name, mod in graph.items():
         component = item['components'][name]
-        jars[mod['artifact']] = (component['sha256'], jar_domains(component['artifact'], mod['modId'], component['version']))
+        jars[mod['artifact']] = (component['sha256'], jar_domains(component['artifact']))
     with zipfile.ZipFile(item['pair']['client']) as archive:
         manifest = json.loads(archive.read('manifest.json'))
         del manifest['version']

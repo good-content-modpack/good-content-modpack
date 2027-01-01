@@ -197,9 +197,10 @@ pair. Other immutable-byte conflicts still stop recovery for investigation.
 `src/main/resources/pt-mod-inputs.json` supplies the shared mod test-tree and verification-only
 exclusions, typed providers and Lineage fixture list to the planner and Kotlin build. Keep
 Forge ranges intact: `pt_version` and `pt_display` in `META-INF/better-content-source.properties`
-are additional version fields. PT packaging appends `[PT x.y.z]` only to the primary mod's
-`displayName` in the Forge Mods list. It leaves the original Forge version, dependencies, and
-other mod declarations intact. Packaged records retain the resolved Forge version, declared
+are additional version fields. Keep version numbers out of mod names. Packaging copies the
+entire Forge descriptor unchanged, including display names, versions and dependencies.
+Removing old suffixes requires one rebuild of every owned JAR, never an edit to sealed archives.
+Packaged records retain the resolved Forge version, declared
 license, bundled notice paths and, for maintained forks, the upstream repository and revision.
 These fields are inventory evidence, not permission to redistribute.
 
@@ -403,8 +404,8 @@ the strict route still requires its own qualified raw bytes.
 Runtime
 receipts bind both ZIP digests, launcher and harness inputs and environment. The opt-in
 `reviewed_language_only` projection is for the two soaks only and is off by default. It ignores
-only validated language data and the per-build identity (including the matching primary Forge
-label suffix), not changes to Forge versions or secondary mod declarations. Smoke always
+only validated language data and per-build provenance, never changes to the Forge descriptor.
+Smoke always
 requires the exact pair. Inherited evidence retains its original attempt and paths. No stale,
 failed, missing, interrupted or modified result is a pass. The two soaks normally run last,
 subject to failure-first ordering. Unresolved reproducible watchdog signatures are listed
