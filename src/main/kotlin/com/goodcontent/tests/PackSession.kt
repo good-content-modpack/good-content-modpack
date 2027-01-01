@@ -19,7 +19,9 @@ fun main(args: Array<String>) {
     require(!System.getenv("BC_PACK_TEST_LOCK_TOKEN").isNullOrBlank()) { "invoke ./test.main.kts so the session mutex is held" }
     val root = Path.of(args[0]).toAbsolutePath().normalize()
     val tier = SessionTier.entries.singleOrNull { it.selector == args[1] } ?: error("unknown session tier ${args[1]}")
-    val request = SessionRequest(tier, args[2].toLong())
+    val request = SessionRequest(tier, args[2].toLong(), System.getenv("GC_SESSION_STRESS_SEED")?.toLong())
+    val validating = System.getenv("GC_PT_VALIDATE") == "1"
+    val diagnostic = request.diagnostic(args[5].isNotBlank(), validating)
     require(args[3].isBlank() == args[4].isBlank()) { "supply both artifact paths" }
     val pair = if (args[3].isBlank()) CandidateLocator.locate(root) else CandidateLocator.locate(Path.of(args[3]), Path.of(args[4]))
     require(args[5].isBlank() || tier in setOf(SessionTier.SMOKE, SessionTier.TELE_SOAK)) {
@@ -37,7 +39,7 @@ fun main(args: Array<String>) {
     val runId = System.getenv("BC_TEST_RUN_ID")?.takeIf(String::isNotBlank)
         ?: DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now()) + "-" + ProcessHandle.current().pid()
     val started = Instant.now()
-    val evidence = SessionEvidence(root, runId, tier.selector, pair, diagnostic = replay != null)
+    val evidence = SessionEvidence(root, runId, tier.selector, pair, diagnostic = diagnostic)
     replay?.let { evidence.event("diagnostic_replay_source", mapOf("source_run_id" to it.sourceRunId,
         "source_evidence" to it.sourceEvidence.toString(), "source_candidate_hashes" to it.sourceCandidates,
         "failed_hop" to it.failedHop?.let { hop -> mapOf("dimension" to hop.dimension, "circuit" to hop.circuit) },
@@ -62,8 +64,7 @@ fun main(args: Array<String>) {
         failures.attempt { evidence.finish(failures.primary) }
     }
     failures.primary?.let { throw it }
-    if (System.getenv("GC_PT_VALIDATE") == "1") {
-        require(replay == null) { "Diagnostic replay cannot qualify a PT candidate" }
+    if (validating) {
         val receipt = evidence.directory.resolve("run.json")
         when (tier.selector) {
             "smoke" -> com.goodcontent.tests.release.validateSmokeEvidence(receipt, runId, pair, started)
@@ -235,7 +236,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         val distance = if (request.tier.isTeleSoak) "2" else "4"
         values.setProperty("view-distance", distance)
         values.setProperty("simulation-distance", distance)
-        if (heat != null) values.setProperty("level-seed", "424242")
+        values.setProperty("level-seed", request.worldSeed.toString())
         Files.newOutputStream(props).use { values.store(it, "Disposable session profile; packaged inputs remain unchanged") }
         val serverHeap = if (request.tier.isTeleSoak) "-Xms4G\n-Xmx10G\n"
             else "-Xms1G\n-Xmx6G\n"
@@ -261,6 +262,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         Commands.run(listOf("xauth", "-f", authority.toString(), "add", displayAddress, "MIT-MAGIC-COOKIE-1", UUID.randomUUID().toString().replace("-", "")),
             fixture, evidence.directory.resolve("xauth.log"))
         evidence.event("prepared", mapOf("fresh_world" to true, "restored_epoch" to false, "server_port" to port,
+            "level_seed" to request.worldSeed.toString(),
             "visual_profile" to null, "sandbox_sha256" to null, "tick_watchdog_seconds" to request.tier.tickWatchdogSeconds,
             "profile" to if (request.tier == SessionTier.DIMENSION_FONTS) "disposable real-client Font round trips; charged fixture origins, native interactions, server distance 4"
                 else if (request.tier == SessionTier.EMI_PAGES) "real client; fixture-only EMI index scroll observer"

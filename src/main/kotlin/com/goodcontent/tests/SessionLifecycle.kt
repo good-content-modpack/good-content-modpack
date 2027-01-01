@@ -10,10 +10,22 @@ enum class SessionTier(val selector: String) {
     val isTeleSoak: Boolean get() = this == OVERWORLD_TELE_SOAK || this == TELE_SOAK
 }
 
-data class SessionRequest(val tier: SessionTier, val minutes: Long = 0) {
+data class SessionRequest(val tier: SessionTier, val minutes: Long = 0, val stressSeed: Long? = null) {
     init {
         require(minutes == 0L) { "runtime tiers have fixed durations; --minutes is unsupported" }
+        require(stressSeed == null || tier != SessionTier.INDUSTRIAL_HEAT) { "Heat requires its fixed fixture seed" }
     }
+
+    // Reproduce the Build 221 heartbeat failure terrain; never select a seed by pass rate.
+    val worldSeed: Long = stressSeed ?: if (tier.isTeleSoak) 1202216959740577874L else 424242L
+
+    fun diagnostic(replay: Boolean, validating: Boolean): Boolean {
+        require(!replay || stressSeed == null) { "A terrain stress run must start from the beginning" }
+        val diagnostic = replay || stressSeed != null
+        require(!validating || !diagnostic) { "Diagnostics cannot qualify a PT candidate" }
+        return diagnostic
+    }
+
     val connectedDuration: Duration get() = when (tier) {
         SessionTier.OVERWORLD_TELE_SOAK, SessionTier.TELE_SOAK -> SOAK_DURATION
         else -> Duration.ZERO

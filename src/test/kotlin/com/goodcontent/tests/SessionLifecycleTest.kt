@@ -11,6 +11,25 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class SessionLifecycleTest {
+    @Test fun qualificationPinsTerrainAndRejectsEvenIdenticalStressOverrides() {
+        for (tier in SessionTier.entries) {
+            val normal = SessionRequest(tier)
+            assertEquals(if (tier.isTeleSoak) 1202216959740577874L else 424242L, normal.worldSeed)
+            assertFalse(normal.diagnostic(replay = false, validating = true))
+            if (tier == SessionTier.INDUSTRIAL_HEAT) {
+                assertThrows(IllegalArgumentException::class.java) { normal.copy(stressSeed = 7) }
+                continue
+            }
+            for (seed in listOf(normal.worldSeed, Long.MIN_VALUE)) {
+                val stress = normal.copy(stressSeed = seed)
+                assertEquals(seed, stress.worldSeed)
+                assertTrue(stress.diagnostic(replay = false, validating = false))
+                assertThrows(IllegalArgumentException::class.java) { stress.diagnostic(replay = false, validating = true) }
+                assertThrows(IllegalArgumentException::class.java) { stress.diagnostic(replay = true, validating = false) }
+            }
+        }
+    }
+
     @Test fun disposableClientLimitsDhBeforeDefaultsAreGenerated() {
         val input = "_version = 6\n[common.logging.warning]\nshowGarbageCollectorWarning = false\n"
         val expected = input + "\n[common.multiThreading]\nnumberOfThreads = 1\n" +

@@ -26,7 +26,7 @@ if (args.firstOrNull() == "start-stop-stress") {
 }
 
 fun usage(): Nothing {
-    System.err.println("usage: ./test.main.kts industrial-heat [--client ZIP --server ZIP]\n       ./test.main.kts emi-pages [--client ZIP --server ZIP]\n       ./test.main.kts dimension-fonts [--client ZIP --server ZIP]\n       ./test.main.kts smoke [--client ZIP --server ZIP] [--diagnose-from FAILED_RUN_JSON]\n       ./test.main.kts overworld-tele-soak [--client ZIP --server ZIP]\n       ./test.main.kts tele-soak [--client ZIP --server ZIP] [--diagnose-from FAILED_RUN_JSON]\n       $stressUsage")
+    System.err.println("usage: ./test.main.kts industrial-heat [--client ZIP --server ZIP]\n       ./test.main.kts emi-pages [--client ZIP --server ZIP]\n       ./test.main.kts dimension-fonts [--client ZIP --server ZIP]\n       ./test.main.kts smoke [--client ZIP --server ZIP] [--diagnose-from FAILED_RUN_JSON]\n       ./test.main.kts overworld-tele-soak [--client ZIP --server ZIP]\n       ./test.main.kts tele-soak [--client ZIP --server ZIP] [--diagnose-from FAILED_RUN_JSON]\n       Optional standalone terrain diagnostic (except industrial-heat or replay): --stress-seed random|N\n       $stressUsage")
     exitProcess(2)
 }
 val tier = args.firstOrNull()?.takeIf { it in setOf("smoke", "overworld-tele-soak", "tele-soak", "dimension-fonts", "emi-pages", "industrial-heat") } ?: usage()
@@ -34,7 +34,7 @@ val options = linkedMapOf<String, String>()
 var index = 1
 while (index < args.size) {
     val option = args[index]
-    if (option !in setOf("--client", "--server", "--diagnose-from") || option in options || index + 1 >= args.size) usage()
+    if (option !in setOf("--client", "--server", "--diagnose-from", "--stress-seed") || option in options || index + 1 >= args.size) usage()
     options[option] = args[index + 1]
     index += 2
 }
@@ -49,6 +49,13 @@ options["--client"]?.let { command += "-PsessionClient=${java.io.File(it).canoni
 options["--server"]?.let { command += "-PsessionServer=${java.io.File(it).canonicalPath}" }
 options["--diagnose-from"]?.let { command += "-PsessionDiagnoseFrom=${java.io.File(it).canonicalPath}" }
 // The lock wrapper validates inherited tokens as well as acquiring fresh locks.
-val status = ProcessBuilder(listOf(root.resolve("pack-test-lock.main.kts").absolutePath, "run", "test", tier, "--") + command)
-    .directory(root).inheritIO().start().waitFor()
-exitProcess(status)
+val runner = ProcessBuilder(listOf(root.resolve("pack-test-lock.main.kts").absolutePath, "run", "test", tier, "--") + command)
+// Never inherit a diagnostic terrain override into a normal or release invocation.
+runner.environment().remove("GC_SESSION_STRESS_SEED")
+options["--stress-seed"]?.let { seed ->
+    runner.environment()["GC_SESSION_STRESS_SEED"] = when (seed) {
+        "random" -> kotlin.random.Random.nextLong().toString()
+        else -> seed.toLongOrNull()?.toString() ?: usage()
+    }
+}
+exitProcess(runner.directory(root).inheritIO().start().waitFor())

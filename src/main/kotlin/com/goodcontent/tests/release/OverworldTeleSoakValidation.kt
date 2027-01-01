@@ -2,6 +2,7 @@ package com.goodcontent.tests.release
 
 import com.goodcontent.tests.CandidatePair
 import com.goodcontent.tests.Hashes
+import com.goodcontent.tests.OVERWORLD_RELOCATIONS
 import com.goodcontent.tests.SOAK_DURATION
 import com.goodcontent.tests.overworldRelocationOffset
 import com.goodcontent.tests.TELE_SOAK_MIN_SPACING_BLOCKS
@@ -116,18 +117,19 @@ internal fun validateOverworldTeleSoakEvents(path: Path, receiptDwell: Double? =
     val arrival = one("arrival_verified"); val stable = one("tps_stable")
     val dwellStart = one("dwell_started"); val dwellEnd = one("dwell_completed")
     val complete = one("overworld_tele_soak_complete")
+    val moves = 1..OVERWORLD_RELOCATIONS
     require(hop < arrival && arrival < stable && stable < dwellStart && dwellStart < dwellEnd && dwellEnd < complete &&
         events.none { it.path("type").asText() in setOf("circuit_started", "circuit_completed", "tele_soak_complete") } &&
         events[dwellStart].path("required_seconds").asLong() == SOAK_DURATION.seconds &&
-        events[dwellStart].path("required_fresh_relocations").asInt() == 10 &&
-        events[dwellEnd].path("fresh_relocations").asInt() == 10 &&
+        events[dwellStart].path("required_fresh_relocations").asInt() == OVERWORLD_RELOCATIONS &&
+        events[dwellEnd].path("fresh_relocations").asInt() == OVERWORLD_RELOCATIONS &&
         events[complete].path("dimension_count").asInt() == 1 &&
         events[complete].path("dwell_seconds").asLong() == SOAK_DURATION.seconds &&
-        events[complete].path("fresh_relocations").asInt() == 10) { "Overworld 10-minute dwell was not completed" }
+        events[complete].path("fresh_relocations").asInt() == OVERWORLD_RELOCATIONS) { "Overworld 10-minute dwell was not completed" }
     validateOverworldDwellClock(events[dwellStart], events[dwellEnd],
-        listOf(events[stable]) + (1..10).map { events[one("relocation_tps_stable", it)] }, events[complete], receiptDwell)
+        listOf(events[stable]) + moves.map { events[one("relocation_tps_stable", it)] }, events[complete], receiptDwell)
     val landings = events.indices.filter { events[it].path("type").asText() == "landing_verified" }
-    require(landings.size == 11) { "Overworld Tele Soak requires 11 fresh landings" }
+    require(landings.size == OVERWORLD_RELOCATIONS + 1) { "Expected one fresh landing per hop including the initial arrival" }
     val visited = mutableSetOf<Pair<Int, Int>>()
     var previous: Pair<Double, Double>? = null
     landings.forEach { index ->
@@ -189,7 +191,7 @@ internal fun validateOverworldTeleSoakEvents(path: Path, receiptDwell: Double? =
     recovery(hop, arrival, stable, "tps_sample", "minecraft:overworld", 0)
     val dwellStartedAt = Instant.parse(events[dwellStart].path("time").asText())
     var priorStable = dwellStart
-    (1..10).forEach { ordinal ->
+    moves.forEach { ordinal ->
         val start = one("relocation_started", ordinal)
         val arrived = one("relocation_arrival_verified", ordinal)
         val done = one("relocation_tps_stable", ordinal)
@@ -204,13 +206,12 @@ internal fun validateOverworldTeleSoakEvents(path: Path, receiptDwell: Double? =
         recovery(start, arrived, done, "relocation_tps_sample", "minecraft:overworld", ordinal)
         priorStable = done
     }
-    require(events.count { it.path("type").asText() == "relocation_started" } == 10 &&
-        events.count { it.path("type").asText() == "relocation_tps_stable" } == 10 &&
-        landings.first() in hop + 1 until arrival &&
-        (1..10).all { ordinal ->
-            val start = one("relocation_started", ordinal); val arrived = one("relocation_arrival_verified", ordinal)
-            landings.count { it in start + 1 until arrived } == 1
-        }) { "unexpected or missing relocation/landing" }
+    // recovery() already requires exactly one landing in each ordered hop interval.
+    for (type in listOf("relocation_started", "relocation_arrival_verified", "relocation_tps_stable")) {
+        require(events.count { it.path("type").asText() == type } == OVERWORLD_RELOCATIONS) {
+            "unexpected or missing $type"
+        }
+    }
     val disconnected = one("client_disconnected"); val saved = one("server_saved_and_stopped")
     val validated = one("validated"); val cleanup = one("process_cleanup"); val finished = one("session_finished")
     require(complete < disconnected && disconnected < saved && saved < validated && validated < cleanup && cleanup < finished &&

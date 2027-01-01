@@ -2,6 +2,8 @@ package com.goodcontent.tests
 
 /** A projection of the append-only Tele Soak log; release must independently verify the raw events. */
 internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
+    private val requiredMoves = if (overworldOnly) OVERWORLD_RELOCATIONS else 1
+    private val itinerary = (1..requiredMoves).map { 0 to it }.toSet()
     private var dimensions: List<String> = emptyList()
     private val dwell = linkedMapOf<String, Double>()
     private val recovered = linkedMapOf<String, MutableSet<Int>>()
@@ -28,7 +30,7 @@ internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
                 val dimension = fields["dimension"] as? String ?: error("relocation lacks dimension")
                 val circuit = (fields["circuit"] as? Number)?.toInt() ?: error("relocation lacks circuit")
                 val ordinal = (fields["relocation"] as? Number)?.toInt() ?: error("relocation lacks ordinal")
-                check(ordinal in 1..10 && relocations.getOrPut(dimension, ::mutableSetOf).add(circuit to ordinal)) {
+                check(ordinal in 1..requiredMoves && relocations.getOrPut(dimension, ::mutableSetOf).add(circuit to ordinal)) {
                     "duplicate/invalid relocation in $dimension/$circuit/$ordinal"
                 }
             }
@@ -73,25 +75,19 @@ internal class TeleSoakReceipt(private val overworldOnly: Boolean = false) {
     fun result(success: Boolean): Map<String, Any> {
         val roster = dimensions.toSet()
         val exactEvidenceRoster = dimensions.size == roster.size && listOf(dwell.keys, recovered.keys, relocations.keys, landedChunks.keys).all { it == roster }
-        val scenarioCompleted = if (overworldOnly) success && complete && exactEvidenceRoster && dimensions == listOf("minecraft:overworld") &&
-            dwell["minecraft:overworld"]?.let { it.isFinite() && it >= SOAK_DURATION.seconds } == true &&
-            recovered["minecraft:overworld"] == setOf(0) &&
-            relocations["minecraft:overworld"] == (1..10).map { 0 to it }.toSet() &&
-            landedChunks["minecraft:overworld"]?.size == 11 && completedCircuits.isEmpty()
-        else success && complete && dimensions.isNotEmpty() && exactEvidenceRoster &&
-            sweepSeconds.isFinite() && sweepSeconds >= SOAK_DURATION.seconds &&
-            dwell.values.all { it.isFinite() && it >= 30.0 } && completedCircuits.isEmpty() &&
-            recovered.values.all { it == setOf(0) } &&
-            dimensions.all { dimension -> relocations[dimension] == setOf(0 to 1) &&
-                landedChunks[dimension]?.size == 2 }
+        fun freshMoves(dimension: String) = relocations[dimension] == itinerary &&
+            landedChunks[dimension]?.size == requiredMoves + 1
+        val minimumDwell = if (overworldOnly) SOAK_DURATION.seconds.toDouble() else 30.0
+        val scenarioCompleted = success && complete && dimensions.isNotEmpty() && exactEvidenceRoster &&
+            completedCircuits.isEmpty() && dwell.values.all { it.isFinite() && it >= minimumDwell } &&
+            dimensions.all { recovered[it] == setOf(0) && freshMoves(it) } &&
+            (if (overworldOnly) dimensions == listOf("minecraft:overworld")
+             else sweepSeconds.isFinite() && sweepSeconds >= SOAK_DURATION.seconds)
         val results = dimensions.map { dimension ->
             mapOf("dimension" to dimension, "dwell_seconds" to (dwell[dimension] ?: 0.0),
                 "completed_circuits" to completedCircuits.toList(),
                 "tps_verified" to (recovered[dimension] == setOf(0)),
-                "fresh_relocations_verified" to (relocations[dimension] ==
-                    (if (overworldOnly) (1..10).map { 0 to it }.toSet()
-                    else setOf(0 to 1)) &&
-                    landedChunks[dimension]?.size == if (overworldOnly) 11 else 2))
+                "fresh_relocations_verified" to freshMoves(dimension))
         }
         return mapOf("scenario_completed" to scenarioCompleted,
             "circuits" to 0, "registered_dimensions" to dimensions,
