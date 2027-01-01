@@ -472,6 +472,7 @@
       "dependsOn": [
         "thirst-was-taken-water-collection-and-purification",
         "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning",
+        "deaths-door-injuries-and-treatment",
         "cross-mod-fixes-and-tweaks",
         "hud-notification-library"
       ]

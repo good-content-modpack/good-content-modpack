@@ -31,6 +31,8 @@ feedback. Learning surfaces do not impose an objective graph or grant quest rewa
 
 ### Power progression at a glance
 
+Rows 3–5 are parallel choices from the water/wind workshop. Neither a boiler nor a pressure network is a prerequisite for basic electricity. Industrial recipes require the specified manufacturing capabilities, not proof of a particular generator.
+
 | Era | Supply to the kinetic workshop | What changes |
 | --- | --- | --- |
 | 1 — Hand Workshop | Player effort → Hand Crank → rotation | Hands-on operation of the early workshop; usable load and RPM still matter. |
@@ -103,8 +105,8 @@ parts and processing recipes still govern useful work.
 
 | Capability | Current authored access, independent of the power-era framing |
 | --- | --- |
-| Basic hand-powered Create workshop | Iron workshop transmission, first Press and Hand Crank; Mixer consumes its fitted Whisk. |
-| Renewable water/wind power | Skyroot-log acquisition; this is not a shared gate on all workshop utilities. |
+| Basic hand-powered Create workshop | Metal-free Hand Crank and small Cogwheel; bronze workshop transmission and first Press. The Mixer consumes its fitted Whisk. |
+| Renewable water/wind power | Ordinary wheel and windmill roots use Skyroot. The optional `eternal_engine` world axiom adds a plank alternative for the small wheel only. |
 | Milling, Sifting and Crushing Wheels | Either Millstone and hand sifting are early; the powered Sifter and Crushing Wheels require Nether brick. |
 | Precision automation and steam | Brass composition through TCon; Brass Casing for Deployer/Crafter, Precision Mechanism for Steam Engine. |
 | Pressure processes | Compressed bronze, seals and pressure apparatus; recipe-specific pressure and other inputs still apply. |
@@ -162,7 +164,7 @@ recipe produces the same output in the loaded pack.
 | Hand workshop, gearing and local transfer | [`10_hand_workshop.js`](../kubejs/server_scripts/progression/10_hand_workshop.js) authors a Hand Crank; [`20_powered_works.js`](../kubejs/server_scripts/progression/20_powered_works.js) also supplies bronze-based shaft/cogwheel alternatives without an Andesite Alloy prerequisite; primitive chute and depot have separate roots. Parts in shafts/gears are construction costs, not material-dependent loss ratings. | Keep basic local work and transmission early. A source-script name does not lock the output to its named era. | source-authored; full-pack unverified |
 | Ordinary Create transformation | The same `20_powered_works.js` authors the first bronze Press, Whisk/Mixer and Basin; [conditional Create recipe overrides](../kubejs/data/create/recipes/) offer Saw, Drill, Fan, Pump, Spout and Item Drain with ordinary bronze/copper/andesite and, with Manufacturing, native TCon parts. No Nether/Skyroot ingredient is intrinsic to the Mixer recipe. | Keep ordinary pressing, mixing, cutting, airflow and local fluids as a common workshop; machine rating and available SU/RPM govern performance, not invented new processing tiers. | source-authored; full-pack unverified |
 | Early versus enhanced ore work | Either Millstone gives two feeds per full chunk; Wheels give four. Hand and mechanical sifting share [all 64 choices](ore-sifting.md). `20_powered_works.js` requires Nether brick for the powered Sifter and mechanical-crafted Wheels. | Both mills are wood-and-stone tier. The Create route needs no animal. | source-authored; survival unverified |
-| First continuous SU and animal work | `20_powered_works.js` removes native wheel/windmill outputs and rebuilds all three with Skyroot logs, including conditional Manufacturing costs. The Horse Crank now pays a shaft directly alongside the native oak fence, cogwheel and stone. | **Deferred proposal only:** local obtainable wood for the basic/large water wheels and windmill, preserving existing material/part bills and optional Skyroot compatibility. Horse Crank is an unverified possible earlier sustained-power alternative; audit output/upkeep rather than call it a bypass. | wheel/wind source-authored; horse behavior unverified |
+| First continuous SU and animal work | `20_powered_works.js` removes native wheel/windmill outputs and rebuilds all three with Skyroot logs, including conditional Manufacturing costs. The optional `eternal_engine` axiom adds a separate small-wheel recipe. The Horse Crank now pays a shaft directly alongside the native oak fence, cogwheel and stone. | **Deferred proposal only:** local obtainable wood for the basic/large water wheels and windmill, preserving existing material/part bills and optional Skyroot compatibility. Horse Crank is an unverified possible earlier sustained-power alternative; audit output/upkeep rather than call it a bypass. | wheel/wind source-authored; horse behavior unverified |
 | Steam, diesel and process heat | [`30_precision_factory.js`](../kubejs/server_scripts/progression/30_precision_factory.js) roots the Steam Engine in a Precision Mechanism and optional TCon piston rod. The native Blaze Burner still needs its distinct Blaze fuel/heat route; native Diesel bulk fermentation and brass/fuel engines are separate. [`crafting_policy.json`](../kubejs/config/crafting_policy.json) and [`removed_items.js`](../kubejs/server_scripts/policy/removed_items.js) close Diesel crude extraction/distillation and inputless lava fermentation. Heat Sync heats Create boilers. | Keep later fuel/boiler management and retained finite-fuel engines distinct; inspect actual alternative fuels before treating Diesel as a steam or pressure shortcut. Neither heat nor fuel is stored SU. | source-authored; full-pack unverified |
 | Pressure and electrical conversion | [`40_thermal_pressure.js`](../kubejs/server_scripts/progression/40_thermal_pressure.js) roots the Rotational Compressor in pressure parts; Compressed Creativity's configured Air Engine converts pressure back to SU. [`50_electrical_control.js`](../kubejs/server_scripts/progression/50_electrical_control.js) requires pressure for the optional PowerGrid housing, not for the rotor or commutator; its motor converts circuit power to SU. | Keep air/electrical buffering and specialist chemistry/electronics later; local drives still pay kinetic transmission stress. Compressed Creativity's Heater remains unresolved for survival acquisition, not a proven new power tier. | source-authored; full-pack and Heater acquisition unverified |
 | Precision crafting and moving-item automation | `30_precision_factory.js` replaces Deployer and Mechanical Crafter recipes with Brass Casing/electron-tube roots; conditional [Mechanical Arm](../kubejs/data/create/recipes/crafting/kinetics/mechanical_arm.json) and speed-control recipes use Brass/Precision Mechanism. | Retain later autonomous action, assembly and precision control despite their use in crafting. Early hand Press/Mixer must not imply an early Deployer/Crafter. | source-authored; full-pack unverified |
@@ -183,8 +185,7 @@ its deferral live in [Aspirational features](design.md#create-power-and-capabili
 
 ### Life attributes — five-choice source candidate, not gameplay-accepted
 
-**2026-11-17 approved five-choice source contract — source and tests authored,
-compile-only checked; not staged or gameplay-accepted.** The bounded [five-aspect exception](design.md#five-gameplay-categories-for-diet-life-development-and-commerce)
+**2026-11-17 approved five-choice source contract — compile-only evidence at that point, not gameplay acceptance.** The bounded [five-aspect exception](world-and-player.md#canonical-identity-matrix)
 replaces the eight Life builds with **Power, Motion, Endurance, Renewal and
 Control**, using IDs `per_life_rpg_stats:power`, `:motion`, `:endurance`,
 `:renewal` and `:control`. This is a fresh-world change, not an update to existing
@@ -203,8 +204,8 @@ Steady bonuses follow `F(p)=p/(p+10)` and milestones follow
 | --- | --- | --- |
 | **Power** | Epic Fight impact `+0.60B`; correct-tool mining speed `+12F%`; block reach `+B` blocks | `+0.60` impact, `+8%` mining, `+1` block reach |
 | **Motion** | Safe fall `+3F` blocks; swim speed `+15F%`; step height `+0.40B` blocks | `+2` safe-fall blocks, `+10%` swim, `+0.40` step height |
-| **Endurance** | Separate ParCool and Epic Fight stamina capacities each `+12F%`; outward heat/cold drift reduction `15F%`; freezing/burning boundaries `−0.5B/+0.5B` native units | Both capacities `+8%`, outward drift `−10%`, boundaries `−0.5/+0.5` |
-| **Renewal** | Separate ParCool and Epic Fight recovery each `+10F%`; Ars mana regeneration `+1.2F/sec`; Goety soul-cost reduction `6F%` | Both recoveries `+6⅔%`, mana regeneration `+0.8/sec`, soul costs `−4%` |
+| **Endurance** | ParCool capacity and Epic Fight combat scale each `+12F%`; outward heat/cold drift reduction `15F%`; freezing/burning boundaries `−0.5B/+0.5B` native units | Both values `+8%`, outward drift `−10%`, boundaries `−0.5/+0.5` |
+| **Renewal** | ParCool and Epic Fight recovery modifiers each `+10F%`; Ars mana regeneration `+1.2F/sec`; Goety soul-cost reduction `6F%` | Both modifiers `+6⅔%`, mana regeneration `+0.8/sec`, soul costs `−4%` |
 | **Control** | Bow spread and TaCZ dispersion each reduced `18F%`; TaCZ recoil reduced `12F%`; Goety casting time reduced `8F%` | Spread/dispersion `−12%`, recoil `−8%`, casting time `−5⅓%` |
 
 These are lean packages, **not combined full-strength old builds**. Unlisted
@@ -216,9 +217,10 @@ needs the ordinary 0.60 baseline plus 0.40; temperature benefits do not replace
 clothing or food. Optional-provider checks remain in force. Do not invent native
 attributes or compensating bonuses when a provider is absent.
 
-ParCool stamina, Epic Fight stamina, Ars mana and Goety souls remain separate
-native pools with their own action costs. The one-pool stamina merger remains
-deferred. Fresh five-choice allocation persistence, non-death clones, modifier
+With the shared-stamina integration, ParCool owns the balance and recovery clock.
+Epic Fight’s maximum converts combat costs; it does not grant a second reserve.
+Check that Renewal applies only once. Ars mana and Goety souls remain separate.
+Fresh five-choice allocation persistence, non-death clones, modifier
 cleanup and auto-allocation require their authored regressions and later runtime
 acceptance; all tests authored under this consolidation approval are **UNRUN**.
 
@@ -291,8 +293,13 @@ returns 2,250 mB. Old Andesite Alloy remelts 1:1; saved molten Andesite Alloy
 casts at its old 90 mB per unit with a reusable ingot cast. The new tank-only
 lining fluids require a full restart. Back up the save before upgrading; restore
 that backup with the previous pack for rollback rather than losing stored fluids.
-The Hand Crank, small Cogwheel and Millstone need no metal. Iron-fitted shaft,
-cogwheel, casing and press routes remain available before Seared entry.
+The Hand Crank, small Cogwheel and Millstone need no metal. The late
+[stock rewrite](../kubejs/server_scripts/compat/reviewed/stock_identity.js)
+changes ordinary iron ingots, nuggets and blocks to bronze. Plate IDs stay
+native: `create:iron_sheet` is [displayed as Bronze Sheet](../kubejs/assets/zz_lineage_workshop/lang/en_us.json).
+With Manufacturing, two bronze ingots and one Tool Handle make eight shafts.
+Plan on bronze for the shaft-based gears, casing and Press; don't assume a
+pre-Seared route from an `iron_` recipe ID. Check acquisition in the loaded pack.
 Native TCon Patterns and the Part Builder turn ordinary wood into handles,
 bindings, small blades and large plates at one, one, two and four material units;
 no metal casting is needed for those first consumed parts.
@@ -315,21 +322,20 @@ Ratlantis-only inputs are replaced with obtainable materials. Token and portal
 outputs stay closed. Ordinary vegetable patches generate naturally in the
 Overworld, but Bumblezone nurseries remain the origin of cultivatable non-space
 food stock. Fruit is no longer nursery stock. Mature origin crops yield two to four propagules. Outside an authored origin,
-uprooting preserves one propagule with a ten-percent chance for a second; edible
-produce is never itself the planting item. The Field Cook and Embark selections
+uprooting a mature, source-marked crop returns exactly one propagule. Persistent
+harvests leave the plant in place and return none. Edible produce is never itself the planting item. The Field Cook and Embark selections
 therefore offer cabbage and tomatoes as food, not their seeds. The cultivar loot
 modifier runs after the pack's other global loot modifiers so grass cannot leak
 wheat or sage seed into the Overworld.
 
 ### Era 2 — Powered Workshop
 
-Exact terrain recovery profiles cover 205 inputs and 27 profiles. Their 500-tick
+The [terrain recovery catalogue](../kubejs/config/terrain_recovery.json) maps 165 inputs to 25 profiles. Their 500-tick
 Crushing or waterlogged Brass Sifting routes cap physical return at 25 percent,
 exclude ore and gem assays, and remove two recycling inputs that would amplify
 returns. The catalogue names every input and replaces only nine exact recipes;
 it does not classify arbitrary stone by tag. Exact-ID recipe-clash fixes preserve
-material identity and leave stateful Manufacturing and electrochemistry routes
-under their own serializers.
+material identity and leave stateful Manufacturing routes under their own serializers.
 
 The standard Sifter automates the same recipe language used by hand sifting.
 Milling a chunk produces two feeds; Crushing Wheels produce four. Dry and wet
@@ -361,8 +367,8 @@ stone and two smooth stone, plus three Tool Handles and one Large Plate with
 Manufacturing. Wood works for all four parts. No separate shaft is needed.
 
 Compact the Andesite block, Copper Casing, copper and bronze plates into four
-`kubejs:copper_machine_block`. Renewable water and wind generation instead
-uses Skyroot logs. The Mechanical Pump, funnels and tunnels remain local
+`kubejs:copper_machine_block`. Standard water wheels and windmill bearings
+use Skyroot logs. The Mechanical Pump, funnels and tunnels remain local
 workshop utilities without a dimensional gate. Native part-bearing shaft,
 cogwheel, propeller and pump alternatives remain available where applicable.
 
@@ -409,8 +415,10 @@ Heat Sync stores and moves process heat; its Boiler Heater consumes exactly
 
 ### Era 5 — Electrical Power
 
-Mechanically apply insulation/red-alloy wiring to Copper Casing for the first
-PowerGrid conductive casing. Assemble two `kubejs:electrical_machine_block` in Mechanical Crafters from two conductive
+Use a Deployer to apply More Red Alloy Wire to a Create Copper Casing. With
+Manufacturing active this yields a **Conductive Casing Blank**. Deploy a
+Tinkers Large Plate onto the blank to finish the PowerGrid Conductive Casing.
+Assemble two `kubejs:electrical_machine_block` in Mechanical Crafters from two conductive
 casings, four copper plates, two More Red wires and an electron tube. At 2 bar,
 substitute an Airtight Machine Block for one casing. The Generator Housing can also
 be built mechanically or at 2 bar; it connects windings around corners.
@@ -436,7 +444,9 @@ molten copper and 90 mB molten zinc. These are workshop materials, not electrica
 
 ### Magical manufacturing and late convergence (source candidate)
 
-Craft a Novice Spell Book from six Archwood planks and three paper. Search wilderness supplies for a form and an effect, or trade with another explorer. At the Scribe’s Table, ordinary glyphs require one Blank Slate, a catalyst and one matching specimen plus 27/55/160 XP by inscription tier. For example, Harm uses bone and a Heart Fragment; Gust uses a feather and a Motion Spirit. Inscription prices do not raise book requirements: Animate Block costs 160 XP but casts at Tier II, and Reset costs 55 XP but casts at Tier I. Specialist Tome of Blood recipes remain separate.
+Look in field-tool chests for a spell parchment and a blank implement, or trade for them. Put **Excavation + a blank wand** anywhere in the inventory crafting grid. Taking the wand consumes one parchment. Aim at a block and use the wand to cast Touch → Break. Each cast costs 15 mana, enough for six immediate casts on a full starting pool of 100. Recover the cost of one cast in three seconds at the base regeneration rate. **Prospector’s Hand** also works on a blank wand and adds Pickup. You need mana but no book, learned glyphs, Scribe’s Table or Tinkers’ tools. Wands accept Touch or Projectile, spell bows accept Projectile, and mirrors and spell horns accept Self. An incompatible pair or an already-inscribed tool gives no result.
+
+For permanent spell knowledge, search wilderness supplies for form and effect glyphs or trade with another explorer. Craft a Novice Spell Book from six Archwood planks and three paper. At the Scribe’s Table, ordinary glyphs require one Blank Slate, a catalyst and one matching specimen plus 27/55/160 XP by inscription tier. For example, Harm uses bone and a Heart Fragment; Gust uses a feather and a Motion Spirit. Inscription prices do not raise book requirements: Animate Block costs 160 XP but casts at Tier II, and Reset costs 55 XP but casts at Tier I. Specialist Tome of Blood recipes remain separate.
 
 Blood Magic is the magical backbone. Insert a reusable Still Beating Heart for 1 LP per fragment every 10 ticks; remove it to process stone into a Blank Slate (1,000 LP) or pipe LP between altars. A fresh altar reserves 1,000 LP for extraction. With a four-fragment heart at 20 TPS, budget about 4 minutes 10 seconds to charge the first slate and 2 minutes 5 seconds for each subsequent charge. Personal self-sacrifice begins with the tier III Imbued Slate for the Sacrificial Knife. Incense still works. Neither the Well of Suffering nor Feathered Knife supplies LP. The mob dagger retains its execution function but generates no LP, even under Sacrificial Tradition’s earlier crafting gate. Blank Slates open Malum's Spirit Altar; Demon Slates gate Goety's Cursed Cage, all Dark Altar finishes and ordinary Empty Focus production. A spawner is not a substitute for the slate. The Esoteric Tesseract stores servants and uses Command Focus instead of the retired Recall Focus. Call Focus retrieves your servant, not the player. For Sensing Focus use a pristine Cursed Cage plus a Demon Slate; Burrowing Focus takes a full grid of nine slates.
 
@@ -564,7 +574,7 @@ material-specific Tinkers’ parts, not interchangeable heads. Cast bronze parts
 and gold for rose gold in place of unsupported gold heads. Make wood and stone parts in the
 Part Builder. A bronze Small Blade plus two diamonds makes the Epic Fight Diamond Longsword
 (also accepted by the sacrifice altar); a bronze Small Axe Head, two sticks and three diamonds
-make the Weapons of Miracles Diamond Greataxe used for Amplify. Break uses a bronze Pick Head.
+make the Weapons of Miracles Diamond Greataxe used for Amplify. Break uses dirt or another `#kubejs:dirt_like` block, a Blank Slate, either Moon Dust or a Power Spirit, and 27 XP.
 Malum infusions pay a diamond weapon and a Netherite ingot directly, without a smithing template.
 Do not substitute cheap parts in recycling or repair recipes for legacy gear.
 
@@ -588,9 +598,11 @@ not classify those planks as oak or replace their normal wood-family tags.
   storage, pressure, gas, SU, and OC2R remain supported.
 - Tinkers' Construct owns conventional pickaxe/axe/shovel/hoe/sword capability.
   Unique weapons, bows, armor, creature gear, and material integrations remain.
-- The vanilla End is inaccessible. End-only encounters and rocket destinations
-  remain deferred; retained Overworld cultivation, coastal fishing and Ice and Fire
-  provide the currently available alternatives.
+- The vanilla End is closed to ordinary entry. Cultivation and Ice and Fire
+  replace selected resources, not End fish. All ten Starcatcher 5 End catches
+  still require the End, limiting `starcatcher:catch_every_biome`. The separate
+  [Creating Space expeditions](#electrical-workshop--creating-space-expeditions-source-candidate)
+  do not reopen the End.
 - Vanilla potion delivery is absent; plain water bottles and independently owned
   food, status-effect, and flask systems remain.
 
@@ -613,7 +625,7 @@ visual acceptance require separately authorized, candidate-matched evidence.
 
 | Domain | Upstream behavior | Pack behavior | Owner | Rationale | Channels | Verification |
 |---|---|---|---|---|---|---|
-| Technology eras | Parallel roots | Hand Workshop → Powered Workshop → Steam Power → Compressed-Air Power → Electrical Power; cumulative supply options for enduring machinery, with fitted parts and distinct capability gates; Electrical-era aerospace | pack progression | Explain power infrastructure without implying replacement machines or changed acquisition | recipes, guides | recipe/config source inspection; Manufacturing acceptance remains separate |
+| Technology eras | Parallel roots | Hand Workshop → Powered Workshop, then parallel steam, compressed-air and electrical branches; fitted parts and distinct capability gates; electrical aerospace | pack progression | Explain power infrastructure without implying replacement machines or changed acquisition | recipes, guides | recipe/config source inspection; Manufacturing acceptance remains separate |
 | Primitive workshop | Generic rustic utilities inherit crop and machine-mod defaults | Straw, rope, canvas, fired goods, and simple metal fittings supply pre-Font local handling, homesteading, clothing, lighting, construction, and transport; plates, redstone, alloys, casings, and scalable automation remain later | pack progression | Useful handmade play before dimensional industry | recipes, guides | recipe source inspection |
 | Ore separation | Create Bulk Washing and source-specific output ladders | Mill or crush a chunk, then sift by hand or machine. Mesh and water select the secondary product. Spouting is not an ore-assay step. | Realistic Ores / Create Sifting | One resource economy with early access and meaningful recovery depth | recipes, items, guides | generated processing-contract tests and recipe inspection |
 | Create steam | Native low-cost engine | Precision Mechanism root; Manufacturing recipe consumes a Tough Handle piston rod, not a Brass Machine Block | Create / Tinkers' Construct & Create: Machine Parts & Performance | Precision access and fitted conversion hardware | recipe, native capacity hook | `30_precision_factory.js`; Manufacturing source inspection, not full-pack acceptance |
@@ -636,9 +648,9 @@ visual acceptance require separately authorized, candidate-matched evidence.
 | Dragon ecology | Vanilla dragon boss products | Vanilla head, egg, and breath close; legitimate custom-serializer consumers use generic Ice and Fire tags | Ice and Fire | Closed-End replacement | worldgen, drops, recipes, loot | recipe/tag consumer inspection |
 | Ice and Fire world | Common defaults | Complete Overworld ecology at least-frequent nonzero settings; wild griefing full, tamed griefing off | Ice and Fire | Rare but complete ecology | config, worldgen | config/spec and material-data inspection |
 | Dragonbronze | Native fixed equipment | Native config sets base armor 8, toughness 3, base armor durability 2500, tool durability 2500, and sword base attack 9; actual armor durability is slot-derived; equal TCon materials use 1500, 8.0, 3.0, netherite tier | Tinkers' Construct | Controlled top material | config, recipes, TCon data | config/spec and material-data inspection |
-| Closed End | Vanilla portal and city ecosystem | End remains inaccessible; rocket-only encounters and destinations are deferred | pack progression | Avoid inaccessible active routes | dimensions, recipes, worldgen | source and recipe inspection |
+| Closed End | Vanilla portal and city ecosystem | End remains inaccessible; authored Electrical-era rocket destinations are separate from the deferred sixth era | pack progression | Avoid inaccessible active routes | dimensions, recipes, worldgen | source and recipe inspection |
 | The Flesh That Hates ecology | Mod entities available for general encounter design | Deep Void only; pack structures use flesh biomes and source gates independent incubator/servant paths with loaded-chunk, 4,096-probe and 32-read bounds | pack integration | Keep its ecology in one retained habitat | spawns, dimensions | source and exact-artifact runtime inspection |
-| End resources | End-only catches, bees, trims, and Elytra | Catches move to warm/lukewarm Overworld ocean; bee lineage uses Overworld chorus; trims use rituals; Elytra uses mechanical Ice and Fire inputs | Ice and Fire / magic owners | Finite replacements | fishing, mutations, rituals, recipes | recipe/config source inspection |
+| End resources | End-only catches, bees, trims, and Elytra | No coastal fishing substitution; bee lineage uses Overworld chorus; trims use rituals; Elytra uses mechanical Ice and Fire inputs | Starcatcher / Ice and Fire / magic owners | Selected replacements only | fishing, mutations, rituals, recipes | recipe/config source inspection |
 | Guide onboarding | Complicated Bees and ParCool grant manuals on first tick | No automatic manuals; both existing survival recipes remain available through recipe discovery | pack content | Keep first-join inventory quiet without hiding optional documentation | advancements, guides, recipes | advancement and guide-recipe inspection |
 | Wood ladders | Only named Quark plank families have matching ladder recipes | Dedicated families retain their own ladders; every other `#minecraft:planks` member crafts the oak ladder | Quark with pack compatibility | Make all supported planks useful without inventing new ladder blocks | tags, recipes | config/recipe source inspection |
 | Source anchor | Chunk anchor not a SourceManager provider | One Source Anchor exposes 144,000 Source and can pay the 100,000 sink | Arcane Chunk Loaders | Make Impossible Matter payable | custom runtime | owning-mod Source Anchor GameTest |
@@ -661,15 +673,15 @@ snapshots are not evidence of exact current counts.
 
 ## Food progression
 
-The Journal shows Diet's five groups. Diet: Nutrition & Metabolism applies their effects. Prepared food credits the groups supplied by its ingredients; the finished dish's tag does not award extra credit. Alcohol is optional. See [nutrition and survival](world-and-player.md) for the full rules.
+The Journal shows Diet's five groups. Diet: Nutrition & Metabolism applies their effects. Prepared food credits the groups supplied by its ingredients; the finished dish's tag does not award extra credit. Alcohol is optional. See [nutrition and survival](world-and-player.md#nutrition) for the full rules.
 
 | Group | First dependable source | Later food and role |
 | --- | --- | --- |
 | Protein | Meat, fish, eggs | Heavy Blow, cleave and sustained mining with the correct tool |
-| Carbs | Fruit, honey, grains | Movement, swimming, safer falls and sprint-jump leap; amplifies benefits and increases drain |
-| Vegetables | Carrots and other vegetables | Faster expiry of harmful effects, meal recovery and cleansing |
-| Spice | Seasoned servings | Mining and movement benefits, conservation and Deep Reserve; seasoning costs health |
-| Alcohol | Fermented drinks | Damage reduction with rising impairment and blackout at full load |
+| Fruit | Wild fruit and berries | Movement, swimming, safer falls and sprint-jump leap |
+| Grains | Bread and other grain foods | Resource conservation and Deep Reserve |
+| Vegetables | Carrots and other vegetables | Faster expiry of harmful effects and meal recovery |
+| Dairy | Milk | Cleanse a timed harmful effect at 80% Dairy |
 
 The Overworld supplies wild fruit and animal foods. Farmer's Delight's seven wild crop placements are disabled at their native biome modifier IDs. Cultivatable grain and vegetable stock comes from the Bumblezone. Fruits Delight provides forage plants and cooking recipes, while its Dynamic Trees addon gives the fruit trees the pack's tree behavior. Farmer's Delight fruit salad is available from early fruit and honey; a cooking pot can make fig chicken stew with milk, and later pineapple fried rice combines cultivated grain, vegetables, eggs, meat, and fruit. See the actual recipes in EMI for exact counts and tools.
 
@@ -677,9 +689,9 @@ Wild fruit trees and forage patches are renewable landmarks, not planting stock.
 
 Pick ripe lemons, pineapples, hanging berries, flowering grimberry lichen and spent chorus flowers in place. Break the melon or hamimelon, not its stem; placing a loose melon never creates a patch. Firethorn grows in windswept-tree habitats rather than from red-moss bonemeal. Coffee still grows in basalt deltas. The diamond-tier axe rule protects the plant, not its harvest. Glow berry vines, mulberry vines and torchberry plants are exceptions: you can clear them by hand at normal speed. Pick them instead if you want another harvest; you can’t replant them. Lemon chopping yields four slices and pineapple cutting six, without replanting stock. Pumpkin farming and ordinary oak forestry stay separate. Aether white apples use the fruit-tree harvest budget; golden apples keep native rarity and yield.
 
-Dairy contributions normally split between Protein (80%) and Carbs (20%). Neither Dairy nor Sugar has a separate meter. Fruits Delight foods retain their distinct utility effects; newly applied vanilla beneficial effects are limited to level I and 60 seconds, while Health Boost, Cycling's experience orbs, and Digesting's overflow nutrition are suppressed. Existing stronger effects are preserved.
+Milk credits Dairy directly. Sugar, spice and alcohol are temporary effects, not groups required for a balanced diet. Fruits Delight foods retain their distinct utility effects; newly applied vanilla beneficial effects are limited to level I and 60 seconds, while Health Boost, Cycling's experience orbs, and Digesting's overflow nutrition are suppressed. Existing stronger effects are preserved.
 
-Higher Carbs amplify unlocked food benefits and Alcohol penalties, but hunger and nutrients drain faster. Alcohol reduces incoming damage at the cost of impaired control and work. At full load it causes a blackout.
+Sugar amplifies food benefits and alcohol penalties but increases expenditure. Seasoning costs health and temporarily boosts mining and movement. Alcohol reduces incoming damage at the cost of impaired control and work, with blackout risk at high doses.
 
 ## Realistic Ore Processing
 
@@ -731,7 +743,7 @@ from that particular body. The sample can also be collected for a small chunk.
 3. **Separation.** Each crushed feed gives one primary and one guaranteed secondary, plus independent chances at two other items (10% and 5%). Choose from [eight secondaries per family](ore-sifting.md) with String, Andesite, Zinc or Brass, dry or wet. The same recipes work by hand, in the Sifter and in the Brass Sifter. A better mesh is a different selection, not a better roll.
 4. **Melting.** Each meltable nugget gives 10 mB. For Copper Bloom, Tin Quartz, Brassroot, Highland Skarn, Ghostpitch and Embercrown you can skip crushing and separation: a surface return or small chunk gives **1 mB**, a full chunk gives **10 mB**, both without coproducts, versus **20 or 40 mB** of primary after separation. Combining nine small chunks before melting saves 1 mB. Tungsten can go straight to carbide or use Tinkers’ existing molten tungsten.
 5. **Alloying.** Combine molten metals, not loose nuggets. Smeltery and Scorched Alloyer handle the full recipes. Supported two-metal charges also work in the heated Mixer and Fluid Mixer; use EMI for exact amounts. This does not reinstate solid-ingot shortcuts.
-6. **Forming.** A nugget represents 10 mB, an ingot 90 mB and a storage block 810 mB. No cold packing/unpacking between these sizes. Cast on a table with an ingot or nugget cast (sand is consumed); pour blocks into the basin. A solid-fuel Seared Heater (800 °C) handles copper. Use three copper ingots and a string handle for the first bucket. Buckets recycle to copper, not bronze. Most other metal melts require 950 °C: use a lava fuel tank (1,000 °C). Already hotter recipes keep their native requirement. Ordinary grout still fires in a furnace. A native nugget remains valid as a component without remelting.
+6. **Forming.** A nugget represents 10 mB, an ingot 90 mB and a storage block 810 mB. No cold packing/unpacking between these sizes. Cast on a table with an ingot or nugget cast (sand is consumed); pour blocks into the basin. A solid-fuel Seared Heater (800 °C) handles copper. Use three copper ingots and a string handle for the first bucket. Buckets recycle to copper, not bronze. The [final heat pass](../kubejs/server_scripts/processing/nether_heat.js) sets copper to 500 °C, tin and zinc to 900 °C, and bronze and brass to 950 °C. Lava (1,000 °C) covers these, **not** the 1,500 °C tier. Use hotter fuel for gold, aluminum, lead, cobalt, nickel, tungsten, uranium, thorium, specialty stock and the other listed advanced outputs. The earlier stock rewrite is not the final temperature table. Ordinary grout still fires in a furnace. A native nugget remains valid as a component without remelting.
 
    The [stock policy](../kubejs/server_scripts/processing/metal_stock.js) preserves exact Fallout tin, lead and aluminum casting products. This candidate targets fresh worlds only. Use original builds and backups for existing saves. Bronze ingots, nuggets and blocks are real KubeJS bronze; Tinkers supplies the molten metal and tools. Workshop guidance: heavy structural bronze (3 copper : 1 tin), precision brass (1 copper : 1 zinc), precious gold for electronics and magic. Raw ore storage, gems, component assembly and native acquisition of specialty metals are not stock resizing. Specialty metals without a native recast use dedicated tank-only fluids, with no bucket, world block or cheap new source. Ironwood and Fiery stock remelt to their own metal instead of decomposing into iron and a byproduct. Raw ironwood now melts into castable ironwood instead of firing in a furnace; existing equipment salvage remains separate. These fluid IDs must remain registered for saved tanks. Changes to the stock policy need a full restart, not just `/reload`. To check the loaded grout and stock recipes, run `python scripts/check_loaded_grout_and_metals.py <runtime-dumps-directory>` on the restarted candidate’s matching registry, recipe and tag dumps. This is separate from an in-world mill, burner, casting and saved-tank check.
 
@@ -807,8 +819,7 @@ The document currently contains only the Tinkers' Construct family philosophy. O
 
 Weapons of Miracles is a pinned candidate mod input. Its presence adds combat
 content; it does not grant a blanket balance, animation, tooltip, compatibility
-or in-game qualification. The proposed reach-based melee recalibration remains
-future work in [Design](design.md#reach-based-melee-recalibration).
+or in-game qualification. The grounded correction below applies only to the measured Tinkers’ cohort.
 
 ### Shared principles
 
@@ -826,17 +837,11 @@ future work in [Design](design.md#reach-based-melee-recalibration).
 
 #### Baseline
 
-The authoritative machine-readable catalogue is `kubejs/config/tcon_edps_catalogue.json`. Its neutral grounded-combo baseline excludes dash, air, mount, innate skills, throws, charges, casting, and dual variants. Generic armour effects count; normal AOE does not.
+`kubejs/config/tcon_edps_catalogue.json` records native tool and ranged budgets. The [grounded damage table](../kubejs/data/cross_mod_fixes/combat/grounded.json) overrides melee output only for ordinary grounded mainhand combos. The additional damage is the held tool’s damage stat times `toolDelta`, applied to the Epic Fight damage source, not to the item. Throws, Bonk, casts, dash, aerial and mounted attacks keep their native budgets, as does the Minotaur Axe sprint signature. Ranged scaling remains 0.9.
 
-| Relative tier | Absolute old-sword DPS |
-|---:|---:|
-| 90 | 81.0% |
-| 95 | 85.5% |
-| 100 | 90.0% |
-| 105 | 94.5% |
-| 110 | 99.0% |
+The [frozen iron-tool sample](audits/tcon-grounded-reach.json) covers 87 phases on 39 items against stationary adult zombie hitboxes at 1/32-block spacing. Reach is the mean connecting distance weighted by pre-retuning strike damage. Interpolate linearly from the shortest reach (Scepter, 120) through Sword (100, restored reference) to the longest (Pike and Lance, 80). Normalize per-hit output by native attack speed only once. Scepter and Amethyst Staff expose a tool stat but have the unarmed player speed of 4.
 
-The reference is the former same-material TCon Sword baseline. Native attack speed and material scaling are retained, so slow weapons receive larger per-hit multipliers. Pierce and the Estoc's generic bypass are evaluated against the pack armour canon; material traits, upgrades, utility, manufacturing cost, ordinary AOE, and mob-specific effects are excluded.
+`python3 scripts/tcon_reach.py --json` reproduces the corrections. The solve accounts for the native Pierce armor reduction of one per level and Estoc’s separate full-cooldown bypass hit. The primary measurements already include their positive or negative half-point stat adjustments. Retest the complete cohort after material, capability, tool or animation changes. An isolated native comparison is not a packaged multiplayer test.
 
 #### Epic Fight form map
 
@@ -894,7 +899,9 @@ Shovel and Battle Spade remain separate: the Shovel is a conventional work tool 
 
 #### Dodge, camera, and alternate modes
 
-Combat Roll and Cross-Mod Fixes & Tweaks' directional double-tap integration are removed. ParCool's Vault and Dodge are available from the start: the [server defaults](../defaultconfigs/parcool-server.toml) disable its skill tree. The [pack bindings](../options.txt) assign ParCool Dodge to Mouse 4 and leave Epic Fight's separate dodge input unbound. The Epic Fight combat camera is active in third-person only; it never changes perspective automatically.
+Double-tap left, back or right (A/S/D by default) within 250 ms on the ground to dash up to two blocks over three ticks. Each successful dash costs 200 ParCool stamina, with no cooldown or invulnerability. The slide uses normal collision, keeps its initial heading, and adds sound and particles without rotating the camera or playing a roll. Forward double-tap remains sprint. Cross-Mod Fixes & Tweaks blocks the native ParCool roll and Epic Fight dodge casts. Combat Roll is absent.
+
+The [server defaults](../defaultconfigs/parcool-server.toml) disable ParCool Dodge and the skill tree. Vault remains available from the start. The [pack bindings](../options.txt) leave both ParCool and Epic Fight dodge inputs unbound, assign Ping to Mouse 4 and keep Breakfall on I. Existing worlds use their own `serverconfig/parcool-server.toml`; existing clients may retain custom bindings. The Epic Fight combat camera is active in third-person only; it never changes perspective automatically.
 
 Returning Blockram, Buckler, and Fuma Shuriken throws use the separate 100-tier throw target. Javelin throws stay at 105 per hit. Battlesign's charged Bonk and War Pick's charge projectile target 100. The Minotaur Axe sprint charge remains the one explicit signature exception.
 
@@ -914,7 +921,7 @@ This source map records the authored and pinned routes used by the early technol
 | Polished Rose Quartz | Pinned Create 6.0.8 `data/create/recipes/sandpaper_polishing/rose_quartz.json`: sandpaper polish one Rose Quartz. | Intermediate for the Electron Tube. |
 | Electron Tube | Pinned Create 6.0.8 `data/create/recipes/crafting/materials/electron_tube.json`: one Polished Rose Quartz and one `forge:plates/iron`. | Used by the Brass Machine Block, Deployer, Mechanical Crafter, and the authored AE2 controller recipe. Its native recipe remains; the crafted Rose Quartz prerequisite now requires Certus. |
 | Power Grid Integrated Circuit | Start with a Large Plate blank and deploy lapis, redstone, Rose Quartz and gold nuggets in the order shown in EMI. | Requires Certus indirectly through Rose Quartz; does not consume Sky Stone. |
-| Electrical Machine Block / Generator Housing | Pack source builds Conductive Casing from Create Copper Casing plus More Red Alloy Wire; the Electrical Machine Block then uses two casings or one casing and an Airtight Machine Block, copper plates, wire, and one Electron Tube. The mechanical or 2-bar Generator Housing recipe takes four bronze plates, two copper plates, two Conductive Casings, two Red Alloy Wires, one Electron Tube and, with Manufacturing, a Tinkers Large Plate. A printed PCB or mechanically mounted IC opens the Soldering Table. | Power Grid's stationary electrical root is available through the authored electrical machine chain, without an AE2 Energy Acceptor. |
+| Electrical Machine Block / Generator Housing | [Two deployments](../kubejs/server_scripts/progression/50_electrical_control.js) make the Conductive Casing: Create Copper Casing + More Red Alloy Wire → blank, then blank + Tinkers Large Plate → casing. Only the fallback without Manufacturing skips the plate; the Electrical Machine Block then uses two casings or one casing and an Airtight Machine Block, copper plates, wire, and one Electron Tube. The mechanical or 2-bar Generator Housing recipe takes four bronze plates, two copper plates, two Conductive Casings, two Red Alloy Wires, one Electron Tube and, with Manufacturing, a Tinkers Large Plate. A printed PCB or mechanically mounted IC opens the Soldering Table. | Power Grid's stationary electrical root is available through the authored electrical machine chain, without an AE2 Energy Acceptor. |
 | AE2 Controller | Mechanical Crafters or a 4-bar Pressure Chamber assemble the Controller using one Energy Acceptor, Sky Stone, charged Certus, Engineering Processor, Integrated Circuit, two Electron Tubes and a Large Plate. | Each Controller can accept FE directly and pays the full cost, including multiblock expansion. |
 | AE2 Energy Cell | [Mechanical crafting](../kubejs/data/ae2/recipes/network/blocks/energy_energy_cell.json) consumes an Energy Acceptor in addition to the cell materials. A dense cell takes eight ordinary cells. | Stored energy covers electrical demand but not Source. A controllerless network still needs a jar beside an Acceptor. |
 | AE2 Energy Acceptor | `20_meteor_logistics.js` requires a PowerGrid Generator Housing, Certus Quartz Crystal, Enchanted Gravitite, OC2R Computer, Sky Stone Block, Impossible Support Matrix and, with Manufacturing, a Tinkers Large Plate. | Later conjunctive gate without an inaccessible Ratlantis component or operating ME-network prerequisite. |

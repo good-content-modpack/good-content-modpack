@@ -1,6 +1,6 @@
 # Overworld ore coverage plan
 
-**Current processing supersedes the historical proposals in §§1 and 3.** Use the [nine-family sift table](ore-sifting.md), [five processes](ore-processing-surfaces.md) and [current costs and recovery](progression.md#processing-depth). No concentrate production, pressure assay, magnetic split or paid diamond assay remains in that route. Each mesh/water choice adds a guaranteed secondary to the primary. Native diamond generation is independent of the 5% chip bonus. This processing change does not alter placements.
+**Current processing supersedes the historical proposals in §§1 and 3.** Use the [eight-family sift table](ore-sifting.md), [processing surfaces](ore-processing-surfaces.md) and [current costs and recovery](progression.md#processing-depth). No concentrate production, pressure assay, magnetic split or paid diamond assay remains in that route. Each mesh/water choice adds a guaranteed secondary to the primary. Native diamond generation is independent of the 5% chip bonus. This processing change does not alter placements.
 
 **Superseding source decision:** Use the [Build 115 underground resource matrix](underground-resource-matrix.md) for placement and EV. Original single-gem generators are the target, including vanilla lapis and Ice and Fire sapphire; the custom-deposit recommendations below describe the older plan, not current intent.
 
@@ -12,7 +12,7 @@ The disposable candidate passed exact-pair Smoke (`20261210T090850Z-38532`). Its
 
 **For current status by material, use the [per-resource ore ledger](ore-resource-ledger.md).** It separates intent, the route Build 115 ships, the exact payment, and what still needs proving. This page is the placement/processing design and test plan; its proposed handoffs are not sign-off.
 
-**Decision:** Ore Deposits & Surface Samples (BOG, `ore_deposits`) and Large Ore Deposits (ADLODS) together own ordinary underground ore supply in `minecraft:overworld`. The Hotstone split brings the roster to nine families. Use the split to hand the player something a real system accepts. Vanilla is fine; a custom intermediate earns its place if it pays a specific cost, preserves a gate, or leads to a useful product that a native item cannot supply at the right value.
+**Build 115 decision (historical roster, including Ironstone):** Ore Deposits & Surface Samples (BOG, `ore_deposits`) and Large Ore Deposits (ADLODS) together own ordinary underground ore supply in `minecraft:overworld`. The Hotstone split brings the roster to nine families. Use the split to hand the player something a real system accepts. Vanilla is fine; a custom intermediate earns its place if it pays a specific cost, preserves a gate, or leads to a useful product that a native item cannot supply at the right value.
 
 **Status: Build 115 is Smoke-passing, not ore-coverage-qualified. Processing and gem deposits are packaged; survival supply and pack-wide consumer coverage are open.** See [processing depth](progression.md#processing-depth) and [the pack split recipes](../kubejs/server_scripts/processing/family_splits.js) for the implemented quantities. The source/consumer matrices below also record decisions and remaining qualification checks. The pack owner identified the confusing graph as an enjoyment blocker during preparation; this is not a finding from the friends’ playtest. This is the coverage plan for the [existing design proposal](design.md#create-power-and-capability-retier), with a bounded exception approved for processing first, then deposits; not a release gate for unrelated work. [Current recipes and surfaces](ore-processing-surfaces.md) and the [proposed flow](ore-processing-proposed.mmd) are deliberately separate. **Subsequent finishing decision:** sifted nuggets are usable components; resizing requires melting and casting. See [processing depth](progression.md#processing-depth) for the implemented burner/lava policy. Grout is independent of this change.
 
@@ -27,7 +27,7 @@ Coverage has **two independent tests**:
 
 ## 1. What the player should get from each family
 
-The rows below retain the earlier planning rationale. For the implemented choices see [all 72 recipes](ore-sifting.md).
+The rows below retain the earlier planning rationale. For the implemented choices see [all 64 recipes](ore-sifting.md).
 
 These are **target products and destinations**, not a promise that every mesh pays every column. The basic mesh should give a useful primary immediately; modest common coproducts make splitting interesting. Choose fractions by working backward from each retained mod’s entry recipe. For every required slot, demonstrate the accepted item and quantity from a predictable route available **before** that station or ritual. A rare bonus, a similarly named metal or three reachable slots out of four is not access. If a slot is missing, add a recovery or a narrowly scoped ingredient alternative; there is no coproduct quota. No new ingot catalogue, dimension or ninth family is proposed.
 

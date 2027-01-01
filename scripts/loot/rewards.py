@@ -8,6 +8,7 @@ from catalog import DATA, JS, chance, encode, modifier_groups, read, require, re
 SUPPLEMENTS = JS / 'policy/exploration_rewards.js'
 RELICS = 'relics/loot_modifiers/relic_loot.json'
 ACCESSORIES = ('relics:', 'artifacts:')
+GLYPH_BONUSES = {'novice_form', 'novice_glyph'}
 
 
 def count(low, high):
@@ -72,13 +73,20 @@ def assign(key, owner, plan, design):
             if item.startswith(ACCESSORIES):
                 require(item in power or item in tiers['bonus'], f'unapproved accessory: {item}')
                 require(choices[item][:2] == [1, 1], f'accessory stack: {item}')
-        additions.append(make_pool(name, choices, rate, index))
-    require(bool(changes or additions) != preserve, f'unreviewed or conflicting reward: {key}')
+        pool = make_pool(name, choices, rate, index)
+        # Raw pools run before the container budget is known and can crowd out supplies.
+        if name in GLYPH_BONUSES:
+            owner.setdefault('glyph_bonus', []).append(pool)
+        else:
+            additions.append(pool)
+    has_rewards = additions or owner.get('glyph_bonus')
+    require(bool(changes or has_rewards) != preserve, f'unreviewed or conflicting reward: {key}')
     for item in plan.get('remove', []):
         resource(item)
     if plan.get('supplement'):
-        require(not changes and additions, f'cannot rewrite raw caller: {key}')
-        owner['supplement'] = additions
+        require(not changes and has_rewards, f'cannot rewrite raw caller: {key}')
+        if additions:
+            owner['supplement'] = additions
     elif additions or changes:
         owner['delivery'] = 'override'
         for index, amount in new_rolls.items():
@@ -88,6 +96,9 @@ def assign(key, owner, plan, design):
     owner['reward'] = plan
     if role == 'normal' and not preserve:
         owner['general'] = design['general']
+    field = design.get('field_equipment')
+    if field and ('general' in owner or key in field['surface_tool_roots']):
+        owner['field_magic'] = {**field['magic'], 'overworld_only': 'general' not in owner}
 
 
 def apply_design(source, owners):
@@ -161,21 +172,67 @@ def field_site_call(key, group, rates, sites, tools):
     return f"    fieldSite('{key}', {json.dumps(tools[group])}, {formatted})"
 
 
+def magic_tickets(names, weights):
+    # Preserve one ticket for each discovery. Extra weight changes selection, not roll count.
+    require(isinstance(weights, dict) and weights.keys() <= set(names)
+            and all(type(w) is int and 1 <= w <= 64 for w in weights.values()),
+            'invalid field magic weights')
+    return list(range(len(names))) + [i for i, name in enumerate(names)
+                                    for _ in range(weights.get(name, 1) - 1)]
+
+
+def field_magic(magic, general, surface):
+    tools = magic['implements']
+    require(tools and len(set(tools)) == len(tools), 'empty or duplicate casting implements')
+    for item in tools:
+        resource(item)
+    spells = []
+    for name, parts in magic['spells'].items():
+        require(name.strip() and 2 <= len(parts) <= 10 and parts[0] in ('touch', 'projectile', 'self'),
+                f'incomplete field spell: {name}')
+        glyphs = ['ars_nouveau:glyph_' + part for part in parts]
+        for glyph in glyphs:
+            resource(glyph)
+        spells.append([name, glyphs])
+    require(spells, 'empty field spell list')
+    implements = magic_tickets(tools, magic['implement_weights'])
+    parchments = magic_tickets(magic['spells'], magic['spell_weights'])
+    lines = [f"    const parchmentChance = {chance(magic['parchment_chance'])}",
+             f"    const implementChance = {chance(magic['implement_chance'])}",
+             f'    const fieldImplements = {json.dumps(tools)}',
+             f'    const implementsPool = {implements}.map(i => fieldImplements[i]).filter(id => Item.exists(id))',
+             '    const fieldSpells = [', ',\n'.join('        ' + json.dumps(s) for s in spells), '    ]',
+             f'    const spellPool = {parchments}.map(i => fieldSpells[i])',
+             '    function registerFieldMagic(bonus) {']
+    # The same two sets as generalEquipment, once per root regardless of extra local rolls.
+    for roots, overworld in ((general, 'false'), (surface, 'true')):
+        lines.extend(group + f'.apply(fieldMagicRoll({overworld}, bonus))'
+                     for group in modifier_groups(roots, '        '))
+    return lines + ['    }', '    registerFieldMagic(false)']
+
+
 def projections(source, owners, design):
     remove = defaultdict(list)
+    glyphs = defaultdict(list)
     additions = []
     for key, owner in sorted(owners.items()):
         plan = owner.get('reward', {})
         if plan.get('remove'):
             remove[tuple(plan['remove'])].append(key)
-        if 'supplement' in owner:
-            rolls = []
-            for name, rate in plan['pools']:
-                choices = design['themes'][name]
-                total = sum(v[2] for v in choices.values())
-                entries = [[item, *values] for item, values in choices.items()]
-                rolls.append(f'        roll(ctx, {rate}, {total}, {json.dumps(entries)})')
+        rolls, bonuses = [], []
+        for name, rate in plan.get('pools', []):
+            bonus = name in GLYPH_BONUSES
+            if not bonus and 'supplement' not in owner:
+                continue
+            choices = design['themes'][name]
+            total = sum(v[2] for v in choices.values())
+            entries = [[item, *values] for item, values in choices.items()]
+            cap = ', 27' if bonus else ''
+            (bonuses if bonus else rolls).append(f'        roll(ctx, {rate}, {total}, {json.dumps(entries)}{cap})')
+        if rolls:
             additions += [f"    event.addLootTableModifier('{key}').apply(ctx => {{", *rolls, '    })']
+        if bonuses:
+            glyphs[tuple(bonuses)].append(key)
     # The named cache/flux additions are shared by many helpers. Filter once on the final root,
     # never on the helper itself, a backpack's raw draw, or an unrelated mob/block drop.
     affixes = design['omit_workshop_injections']
@@ -202,6 +259,12 @@ def projections(source, owners, design):
     # Deduplicate across professions: one general roll per tool ID, not one per appearance.
     tools = sorted({tool for group in groups.values() for tool in group})
     additions.append(f'    const fieldTools = {json.dumps(tools)}')
+    surface = field['surface_tool_roots']
+    require(len(set(surface)) == len(surface) and all(
+        owners.get(k, {}).get('kind') == 'container' and k not in keys for k in surface),
+        'invalid or duplicate surface tool root')
+    if keys or surface:
+        additions.extend(field_magic(field['magic'], keys, surface))
     rates = field['per_type_chance']
     require(set(rates) - {'default'} <= set(keys), 'unknown field rate override')
     registrations = defaultdict(list)
@@ -209,11 +272,7 @@ def projections(source, owners, design):
         registrations[chance(rates.get(key, rates['default']))].append(key)
     for rate, tables in registrations.items():
         additions.extend(block + f'.apply(generalEquipment({rate}))' for block in modifier_groups(tables))
-    # Surface boxes outside the general stock policy get tools only, not hooks or drinks.
-    surface = field['surface_tool_roots']
-    require(len(set(surface)) == len(surface) and all(
-        owners.get(k, {}).get('kind') == 'container' and k not in keys for k in surface),
-        'invalid or duplicate surface tool root')
+    # Surface boxes outside the general stock policy get equipment, not hooks or drinks.
     additions.extend(block + f".apply(generalEquipment({chance(rates['default'])}, true))"
                      for block in modifier_groups(surface))
     # Each reference site sets the odds of one tool, not the entire profession roll.
@@ -233,5 +292,11 @@ def projections(source, owners, design):
     drinks = ',\n'.join(f"        'water_collection:{name}'" for name in general['drinks'])
     js = (source / 'rewards.js.in').read_text().replace('@assignments@', '\n'.join(lines + additions))
     js = js.replace('@drinks@', drinks).replace('@drink_chance@', chance(general['drink_chance']))
-    js = js.replace('@general@', '\n'.join(group + '.apply(addDrink)' for group in modifier_groups(keys)))
+    final = [group + '.apply(addDrink)' for group in modifier_groups(keys)]
+    if keys or surface:
+        final.append('    registerFieldMagic(true)')
+    for rolls, roots in glyphs.items():
+        for group in modifier_groups(roots):
+            final.extend([group + '.apply(function addGlyphBonuses(ctx) {', *rolls, '    })'])
+    js = js.replace('@general@', '\n'.join(final))
     return {SUPPLEMENTS: js, DATA / RELICS: encode(relic_override(design, owners))}

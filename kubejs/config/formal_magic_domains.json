@@ -66,7 +66,7 @@
     ["blink", 3, "occultism", "minecraft:ender_pearl", ["occultism:spirit_attuned_crystal"]],
     ["bounce", 1, "core", "minecraft:slime_ball", ["minecraft:rabbit_foot", "minecraft:slime_block"]],
     ["ars_nouveau:burst", 3, "core", "minecraft:firework_star", ["minecraft:dragon_breath"]],
-    ["break", 1, "hexerei", "tconstruct:pick_head", ["hexerei:moon_dust", "spirit_shard_trading:power_spirit"], "tconstruct:bronze"],
+    ["break", 1, "hexerei", "#kubejs:dirt_like", ["hexerei:moon_dust", "spirit_shard_trading:power_spirit"]],
     ["cold_snap", 2, "hexerei", "minecraft:packed_ice", ["minecraft:amethyst_shard"]],
     ["craft", 1, "hexerei", "minecraft:crafting_table", ["minecraft:stick"]],
     ["crush", 2, "hexerei", "create:millstone", ["hexerei:moon_dust", "spirit_shard_trading:power_spirit"]],

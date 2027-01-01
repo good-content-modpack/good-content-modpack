@@ -1,5 +1,7 @@
 Status,Original Forge display name,Target display name,Mod ID,Reason,Reference relative to /home/dev
 Active,Dynamic Item Load Management,Staaaaaaaaaaaack (fork): Dynamic Item Load Management,staaaaaaaaaaaack,Maintained fork; preserve its upstream mod ID.,mod_source/staaaaaaaaaaaack-fork-dynamic-item-load-management/README.md
+Active,Automated Excavation Fuel,Automated Excavation Fuel,automated_excavation_fuel,Charges fuel for automated excavation.,mod_source/automated-excavation-fuel/README.md
+Active,Unsolicited Advice,Unsolicited Advice,unsolicited_advice,Gameplay-triggered visits and leaflets.,mod_source/unsolicited-advice/README.md
 Active,First-Person Particle Culling,First-Person Particle Culling,first_person_particle_culling,Client-only particle visibility.,mod_source/first-person-particle-culling/README.md
 Active,Better Abyssal Horror,The Deep Void: The Sleeper,the_sleeper,A configurable Deep Void encounter.,mod_source/the-deep-void-the-sleeper/README.md
 Active,Better Abyssal City — Prototype,Underwater City Dimension (Prototype),underwater_city,Generates a submerged metropolis in its own dimension. The prototype does not provide survival travel.,mod_source/underwater-city-dimension/METROPOLIS-PROMOTION.md
@@ -30,7 +32,7 @@ Active,Better Nuclear Engineering,NuclearCraft Neohaul (fork): Create Fission Re
 Active,Better OC2R Create Controls,OC2R: Create Machine Controls,oc2r_machine_controls,OpenComputers II: Reimagined computers read Create gauges and operate machines.,mod_source/oc2r-create-machine-controls/docs/playtest-qualification.md
 Active,Better OC2R Wireless Messaging,OC2R: Wireless Cards & Relays,oc2r_wireless,Computer cards and powered relays exchange messages over named channels.,mod_source/oc2r-wireless-cards-and-relays/docs/playtest-qualification.md
 Active,Better Ore Geology,Ore Deposits & Surface Samples,ore_deposits,Generates geological deposits and collectible surface samples for prospecting.,mod_source/ore-deposits-and-surface-samples/docs/playtest-qualification.md
-Active,Better Pillager Campaigns,Pillager Scouts & Hunting Parties,pillager_scouts,Scouts and assault groups pursue players along viable routes.,mod_source/pillager-scouts-and-hunting-parties/docs/playtest-qualification.md
+Active,Better Pillager Campaigns,Incursions,pillager_scouts,Regional hunting parties and assaults follow viable routes.,mod_source/pillager-scouts-and-hunting-parties/docs/playtest-qualification.md
 Active,Better Player Traces,Player Footprints & Death Echoes,footprints_and_death_echoes,Players can follow trails and inspect traces or replay echoes of past deaths.,mod_source/player-footprints-and-death-echoes/docs/implementation.md
 Active,Better Rail Beetle,Rail Beetle: Automatic Track Layer,rail_beetle,A minecart-sized machine surveys cave routes and lays track using its supplies.,mod_source/rail-beetle-automatic-track-layer/docs/playtest-qualification.md
 Active,Better Regolith Farming,Unearthed: Tillable Regolith,tillable_regolith,A hoe converts Unearthed regolith into matching farmland.,mod_source/unearthed-tillable-regolith/docs/playtest-qualification.md

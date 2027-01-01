@@ -1,8 +1,8 @@
 # Ore processing surfaces
 
-## Current pack: nine families
+## Current pack: eight families
 
-See [processing depth](progression.md#processing-depth) and the [64 mesh choices](ore-sifting.md). The pack overrides the standalone geology recipes; presence in the geology JAR alone is not evidence of a pack route.
+See [processing depth](progression.md#processing-depth), the [guaranteed secondaries by family](ore-family-assays.mmd) and the [64 mesh choices](ore-sifting.md). The pack overrides the standalone geology recipes; presence in the geology JAR alone is not evidence of a pack route.
 
 | Process | Compatible inputs and machines | Boundary |
 |---|---|---|
@@ -21,13 +21,13 @@ The restored Nuclear Engineering integration makes Ghostpitch and Embercrown sup
 
 `node scripts/test_family_splits.js` checks the pack overrides against the shipped geology recipes and the generated table. `node scripts/test_metal_stock.js` checks the direct-melt ladder and metal payments alongside the progression checks in `test_highland_skarn.js`, `test_embercrown_payments.js` and `test_chemlib_retirement.js`.
 
-An instrumented disposable Build 130 fixture with the changed inputs (`20261213T004755Z-1825961/smoke/server.log`) reported all 72 four-stack rows, 17 unique nugget melts of 10 mB, seven direct melts of 5 mB and 26 legacy recovery recipes. Its server probe called the native hand and recipe roll paths 2,304 times each: every roll contained both guarantees and 23 returned all four items. This checks recipe execution, not a powered inventory or real player interaction. It does not verify an older save, every EMI view or a survival progression run.
+**Historical yields, not the current recipe table.** An instrumented disposable Build 130 fixture with the then-current inputs (`20261213T004755Z-1825961/smoke/server.log`) reported all 72 four-stack rows, 17 unique nugget melts of 10 mB, seven direct melts of 5 mB and 26 legacy recovery recipes. Its server probe called the native hand and recipe roll paths 2,304 times each: every roll contained both guarantees and 23 returned all four items. This checks recipe execution, not a powered inventory or real player interaction. It does not verify an older save, every EMI view or a survival progression run.
 
 ## Historical reference (pre-change audit)
 
 The rest of this page and the old surface/flow graphs describe the earlier build, not instructions for the current pack.
 
-[Surface map (Mermaid)](ore-processing-surfaces.mmd) · [Chunk-to-product flow](ore-processing.mmd) · [Current secondary choices by family](ore-family-assays.mmd)
+[Surface map (Mermaid)](ore-processing-surfaces.mmd) · [Chunk-to-product flow](ore-processing.mmd)
 
 **Which input does the player actually have?** A hosted block, a family chunk, a crushed family feed, a conventional raw metal and a finished concentrate are different inputs. For example, the PowerGrid Electromagnet separates `create:crushed_raw_iron`, **not** `ore_deposits:crushed_ironstone`. Machines that sound interchangeable often sit on opposite sides of this distinction.
 

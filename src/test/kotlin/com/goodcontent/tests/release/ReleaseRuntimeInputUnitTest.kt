@@ -164,7 +164,7 @@ class ReleaseRuntimeInputUnitTest {
         val descriptor = listOf("displayName=\"Top\"", "[[mods]]", "modId=\"fixture\"", "version=\"1.3.1\"",
             "displayName = \"Owned Mod\"", "[[dependencies.fixture]]", "versionRange=\"[47,)\"",
             "[[mods]]", "modId=\"extra\"", "displayName=\"Companion\"").joinToString("\r\n")
-        val expected = descriptor.replace("Owned Mod", "Owned Mod [PT 0.3.1]")
+        val expected = descriptor.replace("Owned Mod", "Owned Mod [0.3.1]")
         val jar = root.resolve("label.jar")
         writeZip(jar, mapOf("META-INF/mods.toml" to descriptor.toByteArray()))
         fun stamp(): String {

@@ -1,6 +1,6 @@
 # Exploration loot: which rewards need their own design?
 
-**Build 131 classification, retained for comparison.** The [implemented reward plan](../scripts/loot/rewards.json) distinguishes 323 roles including the new placement variants. The two coven coffers, upper military tier and subway terminus now have their own discovery identities. See the [first-pass comparison](exploration-loot-research.md#first-pass-comparison). Start with the 74 unique definitions when discussing what makes an expedition worthwhile. Review the 41 special-purpose definitions for function first. That leaves 184 normal definitions, not 184 different supply lists to invent.
+**Build 131 classification, retained for comparison.** Cataclysm and Nature’s Spirit links below point to archived location definitions, not active loot sources. The [implemented reward plan](../scripts/loot/rewards.json) distinguishes 323 roles including the new placement variants. The two coven coffers, upper military tier and subway terminus now have their own discovery identities. See the [first-pass comparison](exploration-loot-research.md#first-pass-comparison). Start with the 74 unique definitions when discussing what makes an expedition worthwhile. Review the 41 special-purpose definitions for function first. That leaves 184 normal definitions, not 184 different supply lists to invent.
 
 | Primary job | IDs | Decision rule |
 | --- | ---: | --- |
@@ -46,7 +46,7 @@ This is a design review of the [central definitions](../scripts/loot/README.md),
 | [Bastille](../scripts/loot/locations/takesapillage.json) · occupied fort | Farm stores include bread, apples and bone meal. Central house and tower use a separate Bastille Blues roll. | Preserve ordinary stock alongside the collectible. Do not put the central prize in every [outpost](../scripts/loot/locations/minecraft/other.json#L661) or duplicate it in the other half of a double chest. |
 | [Forgotten Ruins](../scripts/loot/locations/forgottenruins.json) · burial offerings and overgrown shrines | Anubis pieces in the burial chamber, Quetzalcoatl pieces in the corrupted garden, Exalted Aurum in the golem cache. | Keep these as three different collection goals. A player seeking another Anubis piece should look for tombs, not farm barrels. |
 | [Alex’s Caves](../scripts/loot/locations/alexscaves/cabins.json) · field research | Each cabin tablet carries its own `CaveBiome`. The [Licowitch Tower](../scripts/loot/locations/alexscaves/other.json#L314) has hot chocolate in ordinary loot and Tasty disc fragments in both ordinary and secret loot. | Keep tablet identities. Count fragments across the tower: nine make the disc; one fragment is progress, not a complete secret-room prize. |
-| [Ice dragon roost](../scripts/loot/locations/iceandfire.json#L1178) and [Amethyst Nest](../scripts/loot/locations/cataclysm.json#L397) · creature hoards | Manuscripts and sapphires versus Amethyst Crab Shells and meat. | Judge the find against the actual goal: three Manuscripts make an Ice and Fire Bestiary; eight shells make Bloom Stone Pauldrons. No need to give out the finished gear. |
+| [Ice dragon roost](../scripts/loot/locations/iceandfire.json#L1178) and [Amethyst Nest](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/cataclysm.json#L397) · creature hoards | Manuscripts and sapphires versus Amethyst Crab Shells and meat. | Judge the find against the actual goal: three Manuscripts make an Ice and Fire Bestiary; eight shells make Bloom Stone Pauldrons. No need to give out the finished gear. |
 | [Bumblezone pirate ship](../scripts/loot/locations/the_bumblezone/structures.json#L3107) · hive cargo | Bee Bread, Bee Soup and Pollen Puffs in storage. A separate [navigation cache](../scripts/loot/locations/the_bumblezone/structures.json#L3208) carries locator functions. | Puffs are useful cargo even for a Create player. Protect destinations on the special compasses; a plain compass is not equivalent. |
 | [Twilight Forest labyrinth](../scripts/loot/locations/twilightforest.json#L1395) · expedition trail and vault | Maze Wafers, Red Thread and a possible Maze Map Focus in rooms; [Mazebreaker](../scripts/loot/locations/twilightforest.json#L1651) in the jackpot table. | A focus plus eight paper makes a Blank Maze Map. Keep help exploring the maze distinct from the reason to find the vault. |
 | [Deep Void](../scripts/loot/locations/the_deep_void.json#L321) · survival and rare minerals | The common Grimberry entry gives 2–10 when selected. Two berries and a bottle make Grimberry Juice. The treasure table has Onyx and Lavendite, both used in Ferryman’s Lantern. | Keep the useful berry stack intact. **Propose:** consider the existing Sorrow trim for the trapped monolith if a dedicated find is wanted; it currently belongs to the broad treasure pool. |
@@ -138,11 +138,11 @@ This is a design review of the [central definitions](../scripts/loot/README.md),
 | [`alexscaves:chests/licowitch_tower_secret`](../scripts/loot/locations/alexscaves/other.json#L407) | Alex’s Caves: the `secret_loot_chest` marker, distinct from the five ordinary Licowitch Tower markers. Retain Candy Cavity tablet data. |
 | [`artifacts:chests/campsite_chest`](../scripts/loot/locations/artifacts/campsite.json#L583) | Artifacts campsite’s prize chest, contrasted with its supply barrel. The artifact helper is a conditional roll, not a guarantee. |
 | [`bloodmagic:chests/standard_dungeon/great_loot`](../scripts/loot/locations/bloodmagic/standard_dungeon.json#L1211) | Blood Magic challenge-tower upper reward. **Shared:** also three antechamber placements; not evidence that every chest follows a challenge. |
-| [`cataclysm:chests/abandoned_treasure`](../scripts/loot/locations/cataclysm.json#L90) | Cataclysm abandoned spire/temple treasure tier with a separate ring/amulet chance; distinct from `abandoned`. |
-| [`cataclysm:chests/acropolis_treasure`](../scripts/loot/locations/cataclysm.json#L204) | Cataclysm acropolis treasure, including Lacrima. Distributed across 18 template pieces, not one final chest. |
-| [`cataclysm:chests/amethyst_nest_chest`](../scripts/loot/locations/cataclysm.json#L397) | Cataclysm amethyst nest caches: crab materials and a separate shard roll. Two placements in the nest. |
-| [`cataclysm:chests/desert_treasure`](../scripts/loot/locations/cataclysm.json#L501) | Cataclysm desert treasure: dedicated skull/ankh chance alongside the trim. Shared across desert sites. |
-| [`cataclysm:chests/frosted_prison_treasure`](../scripts/loot/locations/cataclysm.json#L568) | Cataclysm Frosted Prison treasure tier. Other prison rooms also use vanilla End City loot, which is not owned here. |
+| [`cataclysm:chests/abandoned_treasure`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/cataclysm.json#L90) | Cataclysm abandoned spire/temple treasure tier with a separate ring/amulet chance; distinct from `abandoned`. |
+| [`cataclysm:chests/acropolis_treasure`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/cataclysm.json#L204) | Cataclysm acropolis treasure, including Lacrima. Distributed across 18 template pieces, not one final chest. |
+| [`cataclysm:chests/amethyst_nest_chest`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/cataclysm.json#L397) | Cataclysm amethyst nest caches: crab materials and a separate shard roll. Two placements in the nest. |
+| [`cataclysm:chests/desert_treasure`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/cataclysm.json#L501) | Cataclysm desert treasure: dedicated skull/ankh chance alongside the trim. Shared across desert sites. |
+| [`cataclysm:chests/frosted_prison_treasure`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/cataclysm.json#L568) | Cataclysm Frosted Prison treasure tier. Other prison rooms also use vanilla End City loot, which is not owned here. |
 | [`forgottenruins:chest/burial_chamber`](../scripts/loot/locations/forgottenruins.json#L2) | Forgotten Ruins burial chamber. Named offerings, ceremonial outfits and a separate Anubis piece roll. One whole ceremonial equipment pool conflicts with filters. |
 | [`forgottenruins:chest/corrupted_garden`](../scripts/loot/locations/forgottenruins.json#L222) | Corrupted garden: dedicated themed apparel including Quetzalcoatl pieces, not ordinary farm stores. All four tool choices are filter targets. |
 | [`forgottenruins:chest/sacred_ruin`](../scripts/loot/locations/forgottenruins.json#L555) | Sacred ruin hoard: a separate Holy/Iron Plate equipment selection, distinct from general salvage. |
@@ -264,7 +264,7 @@ These are the remaining 184 IDs. The grouping is for discussion, not a proposal 
 
 **Cataclysm abandoned-site stores, distinct from its higher treasure tier.**
 
-- [`cataclysm:chests/abandoned`](../scripts/loot/locations/cataclysm.json#L2)
+- [`cataclysm:chests/abandoned`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/cataclysm.json#L2)
 
 **Fallout Wastelands faction stores, lockers, supplies and salvage.** Even tier 3 is shared among train, base and shipwreck. Inspect those three sites individually before calling any one an encounter prize.
 
@@ -411,8 +411,8 @@ These are the remaining 184 IDs. The grouping is for discussion, not a proposal 
 
 **Other village homes, mechanic, pet shops and ruined house.** The mechanic’s two progression removals are independent of the stock.
 
-- [`natures_spirit:chests/village/village_adobe_house`](../scripts/loot/locations/natures_spirit.json#L2)
-- [`natures_spirit:chests/village/village_coconut`](../scripts/loot/locations/natures_spirit.json#L50)
+- [`natures_spirit:chests/village/village_adobe_house`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/natures_spirit.json#L2)
+- [`natures_spirit:chests/village/village_coconut`](https://github.com/good-content-modpack/good-content-modpack/blob/76fcf433fd51e11d49a30be3fa54542bb7a83802/scripts/loot/locations/natures_spirit.json#L50)
 - [`pneumaticcraft:chests/mechanic_house`](../scripts/loot/locations/pneumaticcraft.json#L2)
 - [`rats:chest/pet_shop`](../scripts/loot/locations/rats.json#L73)
 - [`rats:chest/pet_shop_upstairs`](../scripts/loot/locations/rats.json#L547)

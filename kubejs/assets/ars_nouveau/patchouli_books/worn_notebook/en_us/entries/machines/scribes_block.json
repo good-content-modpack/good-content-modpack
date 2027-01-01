@@ -14,6 +14,11 @@
       "title": "ars_nouveau.scribing"
     },
     {
+      "type": "patchouli:text",
+      "title": "Inventory Inscription",
+      "text": "Combine a spell parchment and a blank implement in your inventory. No table, spell book or learned glyphs needed. Taking the result consumes one parchment.$(br2)Use Touch or Projectile with a wand, Projectile with a spell bow, and Self with a mirror or spell horn. Try Excavation on a wand to mine blocks with mana."
+    },
+    {
       "type": "patchouli:crafting",
       "recipe": "ars_nouveau:blank_parchment",
       "recipe2": "kubejs:formal_magic/ars/scribes_table"

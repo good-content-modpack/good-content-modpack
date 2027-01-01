@@ -1,6 +1,6 @@
 {
   "source": {
-    "mod_pins": "127b06c6cd8c9a8ea250f64f1bfc4cea7de42908fa5bf851a576ad712368acdb",
+    "mod_pins": "71f3c831f90cd75a519792380f3a22efa8d6d8bbd938bb6709ce9cfca1d603d9",
     "other_loot_scripts": {
       "kubejs/server_scripts/compat/retained/check__10_overworld_block_drops.js": "b1f709400eb7588b3af7a899125aaa114cb09857cef9f713c766bb2a4d6cd9e6",
       "kubejs/server_scripts/compat/retained/check__12_unearthed_regolith_identity.js": "7b6f993ab92b919019dcd09b191add597ba5290f21155325e84673e48027eb6f",
@@ -187,6 +187,7 @@
       "ars-elemental.pw.toml": "968d240914bba56912dfed348a923209a5abd8054e78c54c70ba591488f122e0",
       "ars-nouveau.pw.toml": "3365983b1da4d1fb208fe3e7b53a66d9c9a413a426559926dd172a1364c27c90",
       "artifacts.pw.toml": "55360d67a058f37fc67f906c70d9328eecb620b0a455b40ae30cf3abfaa91a8c",
+      "asphodel-api.pw.toml": "1eab4df4b2e6ff2ed88fad47807990d0c43e38634ff77ae8725325851e5eb76d",
       "balm.pw.toml": "b5982147b029fecc1f481d912cdc1e8a2f7fc95dff22d34bc5a59bfb72743b3a",
       "blood-magic.pw.toml": "13726f0df318041af0a6928a2dd12f8dea7acd0afdf719b1cb66d8e342a8d1ec",
       "blueprint.pw.toml": "76e35e281a2e20ab7b2103f0d44275bc5c1b761bd684920087ce20cfe9e81a26",
@@ -199,7 +200,7 @@
       "create-diesel-generators.pw.toml": "09fe2fa870f458fbada18e925f63cdb99c1b50e2a91bce04e304119abaefb0df",
       "create-heat-pipes-and-coolant-loops-0.1.0.jar": "adc999daa39b366822ceae7dfae015fb2421e91b3fdb5cf73ca23ef1a4202bd4",
       "create.pw.toml": "46b4eec08a28a613593e47323a6a6c2af83f1f5dbdb17631972157ffc6cb9940",
-      "cross-mod-fixes-and-tweaks-0.1.9.jar": "eeb307eeea1825adbcb943bc2e88df104a3f1045a935124ae83038c15850deb7",
+      "cross-mod-fixes-and-tweaks-0.1.9.jar": "4047d011d9f9c09fa967cb584b4f690594cf316d4798e87a5f2e80402c64d75b",
       "dynamic-trees-and-fruits-delight-wild-fruit-trees-and-berry-bushes-0.1.1.jar": "9af9c48a060dd8d03dcac41c2466daf1eddb130e0d4fe0399631c9d7bef1f67b",
       "dynamic-trees-quark.pw.toml": "f76f533946d5ec9800b33be3dd476ab4c64bd3d676ed98848565656185eae1ed",
       "dynamic-trees-the-twilight-forest.pw.toml": "9333da51cef42ad166086c057b717b5adfc565ff35163b8286786c68bc108b17",
@@ -260,7 +261,7 @@
       "zeta.pw.toml": "1e0db5ccd57185b16be927e5897ef36510c362753e0a5a6bf042a868c3f7d512"
     },
     "layers": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "modifiers": "c8b1357cf284821f416d253b7522ee92b96aa963cad95ebfbe246a0c98d34966",
+    "modifiers": "efd5bcc88f813b37d5b620a28faad40142606ed4b8ec1852e300b0aadf1616c4",
     "selectors": "7fa8bdd214a01e3fdddaf7b9c884313c84f829ff83d144f7e5ca6dd741e5fbea",
     "worldgen": "6207fb1438de64d8224259279e177cbb85576edc283551a5f806d7d672077df3",
     "placements": "3deacc152cb1259267e147f3a6f59e58d513760bfdde305f46cdb95f638f24be",

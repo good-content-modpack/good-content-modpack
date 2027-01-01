@@ -1,0 +1,9 @@
+{
+  "name": "Black Shale Module",
+  "signal_name": "Black Shale",
+  "icon": "ore_deposits:small_ore_chunk_black_shale",
+  "block_tag": "good_content:seismic/black_shale",
+  "color": "#9886BD",
+  "sound_family": "stone",
+  "base_pitch": 0.75
+}

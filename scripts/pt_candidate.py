@@ -69,7 +69,8 @@ def versions(pack, report, prior):
                     or ('/' not in path and path.endswith('.md'))):
                 continue
             raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
-    direct = {n for n in graph if planned[n] != last[n]['version']}
+    # A label format change rewrites every owned JAR, even with unchanged sources.
+    direct = {n for n in graph if planned[n] != last[n]['version'] or prior.get('mod_label') != 'numeric'}
     if direct or planned[PACK] != last[PACK]['version'] or prior.get('rejected'):
         # A forced build embeds the current commit, even for test-only edits.
         # Reserve a direct version only when making a new distribution.
@@ -85,7 +86,7 @@ def versions(pack, report, prior):
 def contingent_versions(graph, report, planned, prior):
     # A transitive proposal is an upper bound, never authority to relabel an
     # unchanged JAR. Typed providers also supply class trees outside the JAR.
-    if not prior:
+    if not prior or prior.get('mod_label') != 'numeric':
         return set()
     return {n for n, mod in graph.items() if mod['modId'] not in MOD_INPUTS['typedProviders']
             and report['components'][n].get('commit') == prior['components'][n].get('compiled_commit')
@@ -152,7 +153,7 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
                 fields = dict(line.split('=', 1) for line in jar.read('META-INF/better-content-source.properties').decode().splitlines())
                 descriptor = tomllib.loads(jar.read('META-INF/mods.toml').decode())
                 owners = [m for m in descriptor['mods'] if m['modId'] == graph[name]['modId']]
-                if len(owners) != 1 or not owners[0]['displayName'].endswith(f' [PT {planned[name]}]'):
+                if len(owners) != 1 or not owners[0]['displayName'].endswith(f' [{planned[name]}]'):
                     raise ValueError(f'{name}: incorrect runtime PT label')
                 forge_version = owners[0]['version']
                 if forge_version == '${file.jarVersion}':
@@ -186,7 +187,7 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
         components[name] = prior['components'][name] if name in rejected else component
     typed = {name: tree(work / 'mod_source' / name / 'build/classes/java/main') for name, m in graph.items()
              if m['modId'] in MOD_INPUTS['typedProviders']}
-    return {'schema': 'gc.pt.packaged.v1', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
+    return {'schema': 'gc.pt.packaged.v1', 'mod_label': 'numeric', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
             **({'rejected': rejected} if rejected else {}),
             'serial': prior['serial'] + 1 if prior else 1, 'previous': key(prior) if prior else None,
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}

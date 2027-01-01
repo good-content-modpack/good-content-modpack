@@ -1,0 +1,9 @@
+{
+  "name": "Embercrown Module",
+  "signal_name": "Embercrown",
+  "icon": "ore_deposits:small_ore_chunk_embercrown",
+  "block_tag": "good_content:seismic/embercrown",
+  "color": "#FF8F32",
+  "sound_family": "crystal",
+  "base_pitch": 0.85
+}

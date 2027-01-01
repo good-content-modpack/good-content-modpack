@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "conditions": [
+    { "type": "forge:item_exists", "item": "fieldguide:field_guide" }
+  ],
+  "ingredients": [
+    { "item": "minecraft:book" },
+    { "item": "minecraft:feather" }
+  ],
+  "result": { "item": "fieldguide:field_guide" }
+}

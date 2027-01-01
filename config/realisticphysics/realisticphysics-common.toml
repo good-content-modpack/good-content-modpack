@@ -1,7 +1,7 @@
 [Performance]
 	#The number of CPU threads to allocate to performing physics calculations.
 	#Range: 1 ~ 12
-	MaxThreads = 2
+	MaxThreads = 1
 
 	#The maximum distance, in chunks, where physics calculations are performed.
 	#Range: 1 ~ 32

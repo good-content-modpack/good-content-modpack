@@ -8,6 +8,37 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# nether_heat.js runs after stock_identity.js. The primary fluid, not the
+# recipe path (e.g. a cobalt duct yielding brass), determines the final tier.
+EARLY_HEAT = {'copper': 500, 'andesite_alloy': 600, 'tin': 900, 'zinc': 900,
+              'bronze': 950, 'brass': 950}
+ADVANCED = set('''aluminum amethyst_bronze bendalloy boxite cadmium chromium
+    cinderslime cobalt constantan dawnstone debris duralumin electrum enderium
+    gold hepatizon invar iron knightmetal knightslime lead lumium manyullyn
+    netherite nickel nicrosil osmium pewter pig_iron platinum queens_slime
+    refined_glowstone refined_obsidian rose_gold signalum silver slimesteel
+    steel steeleaf thorium titanium molybdenum tungsten uranium'''.split())
+
+
+def check_heat(recipe, base=950):
+    assert recipe['fluids_out'], ('missing primary fluid', recipe['id'])
+    metal = recipe['fluids_out'][0]['id'].partition(':molten_')[2]
+    expected = 1500 if metal in ADVANCED or metal.startswith('stock_') else EARLY_HEAT.get(metal, base)
+    actual = recipe['requirements']['heat']
+    assert actual == expected, (recipe['id'], 'expected heat', expected, 'got', actual)
+
+
+def check_policy_heat(rows, targets):
+    # metal_stock.js rewrites existing IDs only. Its legacy Ironstone target
+    # is exercised in isolation, but the geology build excludes that family.
+    assert not (ironstone := [key for key in rows if 'ironstone' in key]), ironstone
+    for key, base in targets:
+        if key == 'ore_deposits:compat/tconstruct/melting/ironstone_chunk':
+            continue
+        assert key in rows, ('missing heat-policy recipe', key)
+        check_heat(rows[key], base)
+
+
 def verify(folder):
     if not __debug__:
         raise RuntimeError('Grout and Metals evidence validation requires assertions; disable Python optimization')
@@ -70,17 +101,19 @@ def verify(folder):
         assert members(r['input_groups'][0]) == {item}, item
         assert [(f['id'], f['count']) for f in r['fluids_out']] == [(fluid, 250)], item
     assert not (stale:=set(policy['removed_ids']) & rows.keys()), sorted(stale)
-    for id,t in policy['heat']: assert rows[id]['requirements']['heat']==t,id
-    def melt(item,fluid,size,heat):
+    check_policy_heat(rows, policy['heat'])
+    for form in ('block', 'ingot', 'nugget'):
+        check_heat(rows['tconstruct:smeltery/melting/metal/bronze/' + form])
+    def melt(item,fluid,size,base_heat=950):
         r=rows['kubejs:metal_stock/melt/'+item.replace(':','/')]
-        assert r['serializer']=='tconstruct:melting' and r['requirements']['heat']==heat,item
+        assert r['serializer']=='tconstruct:melting',item
         assert members(r['input_groups'][0])=={item} and [(f['id'],f['count']) for f in r['fluids_out']]==[(fluid,size)],item
+        check_heat(r, base_heat)
     def cast(item,fluid,size):
         base='kubejs:metal_stock/cast/'+item.replace(':','/')
         for suf in ([''] if size==810 else ['/single_use','/multi_use']):
             r=rows[base+suf];assert outputs(r)==[(item,1)] and [(f['id'],f['count']) for f in r['fluids_in']]==[(fluid,size)],base+suf
     for item,fluid,size in policy['stock_melts']+policy['former_furnace_feeds']:
-        heat={'tconstruct:molten_iron':800,'tconstruct:molten_copper':500,'tconstruct:molten_netherite':1250}.get(fluid,950)
         if item in {'aether:iron_ring','aether:iron_pendant','fallout_wastelands_:steel_composite'}:
             assert 'kubejs:metal_stock/melt/'+item.replace(':','/') not in rows
             continue
@@ -88,7 +121,7 @@ def verify(folder):
             ore = item in ('create:crushed_raw_iron','quark:raw_iron_bricks') or item.endswith('iron_ore')
             fluid = 'tconstruct:molten_tin' if ore else 'tconstruct:molten_bronze'
         if fluid == 'tconstruct:molten_uranium': fluid = 'fission_reactors:molten_uranium'
-        melt(item,fluid,size,heat)
+        melt(item,fluid,size)
     for item,m,size,t,castable in policy['specialty']:
         fluid='kubejs:molten_stock_'+m;assert fluid in regs['fluids'],fluid
         melt(item,fluid,size,t)
@@ -97,11 +130,12 @@ def verify(folder):
         for name,size in zip(names,[10,90,810]): cast('fallout_wastelands_:'+name,'tconstruct:molten_'+m,size)
     reactor = 'fission_reactors:'
     for form,size in [('block',810),('ingot',90),('nugget',10),('dust',90)]:
-        melt(reactor+'thorium_'+form, reactor+'molten_thorium', size, 950)
+        melt(reactor+'thorium_'+form, reactor+'molten_thorium', size)
         if form != 'dust': cast(reactor+'thorium_'+form, reactor+'molten_thorium', size)
         r = rows['tconstruct:smeltery/melting/metal/uranium/'+form]
         assert [(f['id'],f['count']) for f in r['fluids_out']] == [(reactor+'molten_uranium',size)],form
         assert members(r['input_groups'][0]) == {reactor+'uranium_'+form},form
+        check_heat(r)
         if form == 'dust': continue
         for suffix in ([''] if form=='block' else ['_gold_cast','_sand_cast']):
             c = rows['tconstruct:smeltery/casting/metal/uranium/'+form+suffix]
@@ -118,7 +152,7 @@ def verify(folder):
         provider = 'ore_deposits' if metal in ('molybdenum','titanium','thorium') else 'tconstruct'
         fluid = f'{provider}:molten_{metal}'
         if provider == 'ore_deposits' and metal not in nuclear:
-            melt(legacy_nugget,fluid,10,950)
+            melt(legacy_nugget,fluid,10)
             cast(nugget,fluid,10)
         legacy = geo+metal+'_concentrate'
         assert legacy in regs['items'] and geo+'compat/tconstruct/melting/concentrate_'+metal not in rows
@@ -139,6 +173,7 @@ def verify(folder):
         fluid = (reactor if metal in nuclear else 'tconstruct:')+'molten_'+metal
         for recipe, amount in [(direct,10),(small,1)]:
             assert [(f['id'],f['count']) for f in recipe['fluids_out']] == [(fluid,amount)],family
+            check_heat(recipe)
     for r in rows.values():
         assert not any(i.startswith(geo) and (i.endswith('_concentrate') or i.startswith(geo+'rinsed_')) for i,_ in outputs(r)), r['id']
     print('Loaded grout and metal contracts passed:',regs['snapshot_id'])

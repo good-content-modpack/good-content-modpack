@@ -6,7 +6,7 @@
 	#The range at which chunk analysis updates will be scheduled, based on nearby players.
 	#Reducing this value can help improve performance.
 	#Range: 0 ~ 32
-	ActiveRange = 4
+	ActiveRange = 1
 
 [Physics]
 	#The chance of blocks dropping their items when breaking due to physics.

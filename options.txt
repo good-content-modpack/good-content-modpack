@@ -42,8 +42,8 @@ ao:true
 prioritizeChunkUpdates:0
 biomeBlendRadius:2
 renderClouds:"false"
-resourcePacks:["file/Journal-Inventory"]
-incompatibleResourcePacks:[]
+resourcePacks:["file/mod-descriptions-v11.1.zip","file/Journal-Inventory"]
+incompatibleResourcePacks:["file/mod-descriptions-v11.1.zip"]
 lastServer:
 lang:en_us
 soundDevice:""
@@ -239,6 +239,7 @@ key_key.sophisticatedcore.transfer_to_inventory:key.keyboard.right.bracket
 key_key.per_life_rpg_stats.open_stats:key.keyboard.o
 key_placebo.toggleTrails:key.keyboard.unknown
 key_placebo.toggleWings:key.keyboard.unknown
+key_key.fieldguide.open:key.keyboard.apostrophe
 key_key.sophisticatedbackpacks.open_backpack:key.keyboard.b
 key_key.sophisticatedbackpacks.inventory_interaction:key.keyboard.b:ALT
 key_key.sophisticatedbackpacks.tool_swap:key.keyboard.unknown
@@ -377,15 +378,15 @@ key_pneumaticcraft.armor.upgrade.block_tracker.module.end_portal:key.keyboard.un
 key_pneumaticcraft.armor.upgrade.jet_boots.module.builder_mode:key.keyboard.unknown
 key_key.parcool.fast_move:key.keyboard.left.shift
 key_key.parcool.horizontal_wall_run:key.keyboard.left.shift
-key_key.parcool.dodge:key.mouse.4
-key_key.parcool.breakfall:key.mouse.4
+key_key.parcool.dodge:key.keyboard.unknown
+key_key.parcool.breakfall:key.keyboard.i
 key_key.parcool.enable:key.keyboard.p:SHIFT
 key_key.parcool.open_setting_skilltree:key.keyboard.period
 key_key.parcool.hang:key.mouse.5
 key_key.parcool.slide_down:key.mouse.5
 key_key.parcool.crawl:key.keyboard.c
 key_key.parcool.hide_in_block:key.keyboard.c
-key_key.pingwheel.ping_location:key.keyboard.g
+key_key.pingwheel.ping_location:key.mouse.4
 soundCategory_master:1.0
 soundCategory_music:0.0
 soundCategory_record:1.0

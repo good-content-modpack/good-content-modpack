@@ -1,6 +1,6 @@
 # Material unification: what should the common workshop recognize?
 
-**Assessment, not an implementation checklist.** This is supporting evidence for the [existing TCon proposal](design.md#tinkers-parts-as-widely-usable-manufacturing-components). Basic Create and TCon are the workshop of a witch, hunter or artificer just as much as a machinist. Two traditions can produce the same useful stock without becoming the same tradition. The decision is about a **particular use**: same inventory item, same material when made into a part, acceptable for one job, or genuinely different. These are not interchangeable decisions.
+**Assessment, not an implementation checklist.** This is supporting evidence for the [fitted-parts system](progression.md#fitted-parts-what-the-workshop-is-made-from). Basic Create and TCon are the workshop of a witch, hunter or artificer just as much as a machinist. Two traditions can produce the same useful stock without becoming the same tradition. The decision is about a **particular use**: same inventory item, same material when made into a part, acceptable for one job, or genuinely different. These are not interchangeable decisions.
 
 ## KubeJS metal stock migration
 

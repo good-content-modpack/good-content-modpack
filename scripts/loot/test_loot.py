@@ -470,6 +470,144 @@ for (const [id, rate] of cases) {
                     local.setdefault(root, []).append((kind, rate / len(field['tools'][group])))
         return local
 
+    def test_field_magic_matches_equipment_roots_and_spell_data(self):
+        expected = {
+            'Excavation': 'touch break', 'Magelight': 'projectile light',
+            "Prospector's Hand": 'touch break pickup', 'Leap': 'self leap',
+            'Springstep': 'self bounce', 'Vault': 'self launch', 'Repulsion': 'projectile gust',
+            'Attraction': 'projectile pull', 'Upheaval': 'projectile launch', 'Concussive Strike': 'touch gust',
+        }
+        field = self.design['field_equipment']
+        magic = field['magic']
+        self.assertEqual(magic['spells'], {k: v.split() for k, v in expected.items()})
+        self.assertEqual(magic['implements'], ['ars_nouveau:wand', 'ars_nouveau:enchanters_mirror',
+                                                'ars_nouveau:spell_bow', 'ars_elemental:spell_horn'])
+        for part in {part for spell in magic['spells'].values() for part in spell}:
+            config = ROOT / 'config/ars_nouveau' / f'glyph_{part}.toml'
+            rule = tomllib.loads(config.read_text())['general']
+            self.assertTrue(rule['enabled'] and rule['glyph_tier'] == 1, part)
+        roots = {k: v['field_magic']['overworld_only'] for k, v in self.owners.items() if 'field_magic' in v}
+        self.assertEqual(242, len(roots))
+        self.assertEqual(set(field['surface_tool_roots']), {k for k, v in roots.items() if v})
+        js = r'''
+const vm = require('node:vm'), assert = require('node:assert/strict')
+const {script, roots, magic} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+const rules = {}
+const event = {addLootTableModifier(...ids) {
+  return {removeLoot() {return this}, apply(fn) {
+    if (['addFieldMagic', 'addFieldEquipment'].includes(fn.name))
+      for (const id of ids) (rules[id] ??= []).push(fn)
+  }}
+}}
+const Item = {exists: id => !id.startsWith('water_collection:'), of: (id,count,tag) => ({id,count,tag})}
+vm.runInNewContext(script, {LootJS: {modifiers: fn => fn(event)}, Item,
+  Java: {loadClass: () => ({isOverworld: level => level === 'overworld'})}})
+assert.deepEqual(Object.keys(rules).sort(), Object.keys(roots).sort())
+const tickets = new Map()
+function run(fn, roll, pick, level = 'overworld', filled = 0, capacity = 27) {
+  const added = []
+  const container = {getContainerSize: () => capacity}
+  fn({getRandom: () => ({nextFloat: () => roll, nextInt: n => {tickets.set(fn,n); assert(pick < n); return pick}}),
+    getLevel: () => level, getType: () => 'CHEST', getBlockPos: () => null, getEntity: () => container,
+    getLoot: () => ({size: () => filled, add: stack => added.push(stack)})})
+  return added
+}
+for (const [id, actions] of Object.entries(rules)) {
+  assert.deepEqual(actions.map(f => f.name), ['addFieldMagic','addFieldEquipment','addFieldMagic'], id)
+  const [paper, , tool] = actions
+  for (const [fn, rate] of [[paper,.15],[tool,.05]]) {
+    assert.equal(run(fn,rate,0).length,0,id)
+    assert.equal(run(fn,rate-1e-6,0).length,1,id)
+    assert.equal(run(fn,0,0,'nether').length,roots[id] ? 0 : 1,id)
+    assert.equal(run(fn,0,0,'overworld',9,9).length,0,id)
+    assert.equal(run(fn,0,0,'overworld',27,54).length,roots[id] ? 0 : 1,id)
+  }
+}
+const [paper, , tool] = Object.values(rules)[0]
+Object.entries(magic.spells).forEach(([name,parts], i) => {
+  const [stack] = run(paper,0,i)
+  assert.equal(stack.id,'ars_nouveau:spell_parchment'); assert.equal(stack.count,1)
+  const caster = JSON.parse(stack.tag)['ars_nouveau:caster']
+  assert.equal(caster.current_slot,0); assert.equal(caster.spell_count,1)
+  const spell = caster.spells.spell0
+  assert.equal(spell.name,name); assert.equal(spell.recipe.size,parts.length)
+  parts.forEach((p,j) => assert.equal(spell.recipe['part'+j], 'ars_nouveau:glyph_'+p))
+})
+magic.implements.forEach((id,i) => assert.deepEqual(run(tool,0,i),[{id,count:1,tag:undefined}]))
+// Enumerate the actual generated draws, not a Monte Carlo estimate or just the source weights.
+function tally(fn, name) {
+  const counts = {}
+  for (let i = 0; i < tickets.get(fn); ++i) {
+    const stacks = run(fn,0,i)
+    assert.equal(stacks.length,1)
+    const key = name(stacks[0])
+    counts[key] = (counts[key] || 0) + 1
+  }
+  return counts
+}
+const spells = tally(paper,s => JSON.parse(s.tag)['ars_nouveau:caster'].spells.spell0.name)
+const tools = tally(tool,s => s.id)
+for (const name of Object.keys(magic.spells)) assert.equal(spells[name],name === 'Excavation' ? 7 : 1)
+for (const id of magic.implements) assert.equal(tools[id],id === 'ars_nouveau:wand' ? 12 : 1)
+const mining = magic.parchment_chance * (spells.Excavation + spells["Prospector's Hand"]) / tickets.get(paper)
+const wand = magic.implement_chance * tools['ars_nouveau:wand'] / tickets.get(tool)
+const found = (p,n) => 1 - (1 - p) ** n
+const ready = n => found(mining,n) * found(wand,n)
+assert(ready(22) < .5 && ready(23) >= .5, 'match the median for a default 3% pickaxe, given space')
+'''
+        subprocess.run(['node', '-e', js], check=True, text=True, input=json.dumps({
+            'script': (ROOT / rewards.SUPPLEMENTS).read_text(), 'roots': roots, 'magic': magic}))
+
+    def test_field_magic_rejects_unknown_or_invalid_weights(self):
+        for weights in ({'missing': 1}, {'wand': 0}, {'wand': 65}, {'wand': True}, {'wand': 1.5}):
+            with self.subTest(weights=weights), self.assertRaises(ValueError):
+                rewards.magic_tickets(['wand'], weights)
+
+    def test_glyphs_are_final_space_only_bonuses(self):
+        roots = sorted(k for k, v in self.owners.items() if 'glyph_bonus' in v)
+        self.assertEqual(len(roots), 9)
+        for key in roots:
+            row = self.owners[key]
+            self.assertEqual(len(row['glyph_bonus']), 2, key)
+            self.assertNotIn('ars_nouveau:glyph_', json.dumps(row['table']), key)
+            self.assertNotIn('ars_nouveau:glyph_', json.dumps(row.get('supplement')), key)
+        js = r'''
+const vm = require('node:vm'), assert = require('node:assert/strict')
+const {script, roots} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+const rules = {}
+const event = {addLootTableModifier(...ids) {
+  return {removeLoot() {return this}, apply(fn) {for (const id of ids) (rules[id] ??= []).push(fn)}}
+}}
+const Item = {exists: () => true, of: (id,count) => ({id,count})}
+vm.runInNewContext(script, {LootJS: {modifiers: fn => fn(event)}, Item, Java: {loadClass: () => ({})}})
+const bonus = fn => fn.name === 'addGlyphBonuses'
+assert.deepEqual(Object.keys(rules).filter(id => rules[id].some(bonus)).sort(), roots)
+for (const id of roots) {
+  assert.equal(rules[id].filter(bonus).length,1,id)
+  const grant = rules[id].at(-1)
+  assert(bonus(grant),id)
+  function draw(rolls, filled, capacity = 27) {
+    const result = []
+    grant({getRandom: () => ({nextFloat: () => rolls.shift(), nextInt: () => 0}),
+      getType: () => 'CHEST', getBlockPos: () => null, getLevel: () => ({}),
+      getEntity: () => ({getContainerSize: () => capacity}),
+      getLoot: () => ({size: () => filled + result.length, add: s => result.push(s.id)})})
+    assert.equal(rolls.length,0)
+    return result
+  }
+  const form = 'ars_nouveau:glyph_touch', effect = 'ars_nouveau:glyph_light'
+  assert.deepEqual(draw([.05,.10],0),[])
+  assert.deepEqual(draw([.049,.10],0),[form])
+  assert.deepEqual(draw([.05,.099],0),[effect])
+  assert.deepEqual(draw([0,0],25),[form,effect])
+  assert.deepEqual(draw([0,0],26),[form])
+  assert.deepEqual(draw([0,0],27),[])
+  assert.deepEqual(draw([0,0],9,9),[])
+}
+'''
+        subprocess.run(['node', '-e', js], check=True, text=True, input=json.dumps({
+            'script': (ROOT / rewards.SUPPLEMENTS).read_text(), 'roots': roots}))
+
     def test_local_supply_coverage(self):
         local = self.local_supplies(self.design['field_equipment'])
         self.assertEqual([('rod', .5/3)], local['minecraft:chests/village/village_fisher'])
@@ -538,7 +676,9 @@ console.log(JSON.stringify(Object.fromEntries(Object.entries(rules).map(([id,g])
                         expected.extend([['affixed:' + target, 1]] * (2 if part == 1 and not high else 1))
                     if reagent and not high:
                         expected.append(['reagent', 1])
-                if (general or key in field['surface_tool_roots']) and not high:
+                field_roll = (general or key in field['surface_tool_roots']) and not high
+                if field_roll:
+                    expected.append(['ars_nouveau:spell_parchment', 1])
                     expected.extend([t, 1] for t in sorted(set().union(*field['tools'].values())))
                     expected.append(['starcatcher:starcatcher_rod', 1])
                     expected.append(['thirst:terracotta_water_bowl', 1])
@@ -549,6 +689,12 @@ console.log(JSON.stringify(Object.fromEntries(Object.entries(rules).map(([id,g])
                         expected.append(['starcatcher:starcatcher_rod' if kind == 'rod' else 'thirst:terracotta_water_bowl', 1])
                 if general and not high:
                     expected.append(['water_collection:bayberry_juice', 1])
+                if field_roll and (general or len(expected) < 27):
+                    expected.append(['ars_nouveau:wand', 1])
+                if not high and row.get('glyph_bonus'):
+                    for glyph in ['touch', 'light']:
+                        if len(expected) < 27:
+                            expected.append(['ars_nouveau:glyph_' + glyph, 1])
                 self.assertEqual(expected, actual['added'], key)
         for root in ('simple_dungeon', 'bastion_other', 'bastion_treasure'):
             self.assertIn('minecraft:chests/' + root, rules)

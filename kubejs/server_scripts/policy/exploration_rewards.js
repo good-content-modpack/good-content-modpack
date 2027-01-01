@@ -36,7 +36,7 @@ LootJS.modifiers(event => {
             return true
         }}
     }
-    function roll(ctx, probability, total, choices) {
+    function roll(ctx, probability, total, choices, cap) {
         const random = ctx.getRandom()
         if (probability < 1 && random.nextFloat() >= probability) return
         let ticket = random.nextInt(total)
@@ -45,7 +45,7 @@ LootJS.modifiers(event => {
             ticket -= option[3]
             if (ticket < 0) {
                 const count = option[1] === option[2] ? option[1] : option[1] + random.nextInt(option[2] - option[1] + 1)
-                supplementBudget(ctx).add(Item.of(option[0], count))
+                supplementBudget(ctx, cap).add(Item.of(option[0], count))
                 return
             }
         }
@@ -91,6 +91,32 @@ LootJS.modifiers(event => {
             if (budget.left() <= 0) return
             const random = ctx.getRandom()
             if (random.nextFloat() < rate) addEquipment(budget, random, id)
+        }
+    }
+    // Ars Nouveau 4.12.7 SpellCaster.writeTag / Spell.serialize: one named, visible spell in slot zero.
+    function spellParchment(entry) {
+        const parts = entry[1], recipe = {size: parts.length}
+        for (let i = 0; i < parts.length; i++) recipe['part' + i] = parts[i]
+        const spell = {
+            name: entry[0], recipe: recipe,
+            spellColor: {type: 'ars_nouveau:constant', r: 180, g: 75, b: 255},
+            sound: {soundTag: {id: 'ars_nouveau:fire_family'}, volume: 1, pitch: 1}
+        }
+        return Item.of('ars_nouveau:spell_parchment', 1, JSON.stringify({
+            'ars_nouveau:caster': {current_slot: 0, spell_count: 1, spells: {spell0: spell}}
+        }))
+    }
+    function fieldMagicRoll(surfaceOnly, bonus) {
+        const pool = bonus ? implementsPool : spellPool
+        const probability = bonus ? implementChance : parchmentChance
+        return function addFieldMagic(ctx) {
+            if (!pool.length || (surfaceOnly && !field.isOverworld(ctx.getLevel()))) return
+            const budget = supplementBudget(ctx, surfaceOnly ? 27 : Infinity)
+            if (budget.left() <= 0) return
+            const random = ctx.getRandom()
+            if (random.nextFloat() >= probability) return
+            const entry = pool[random.nextInt(pool.length)]
+            budget.add(bonus ? Item.of(entry, 1) : spellParchment(entry))
         }
     }
     function generalEquipment(rate, surfaceOnly) {
@@ -480,26 +506,6 @@ LootJS.modifiers(event => {
         roll(ctx, 1, 3, [["minecraft:book", 2, 4, 1], ["minecraft:lapis_lazuli", 3, 6, 1], ["minecraft:experience_bottle", 1, 2, 1]])
         roll(ctx, 0.023, 6, [["relics:midnight_robe", 1, 1, 3], ["artifacts:villager_hat", 1, 1, 2], ["relics:magic_mirror", 1, 1, 1]])
     })
-    event.addLootTableModifier('takesapillage:chests/villager_campsite/abandoned').apply(ctx => {
-        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
-        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
-    })
-    event.addLootTableModifier('takesapillage:chests/villager_campsite/market').apply(ctx => {
-        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
-        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
-    })
-    event.addLootTableModifier('takesapillage:chests/villager_campsite/storage').apply(ctx => {
-        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
-        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
-    })
-    event.addLootTableModifier('takesapillage:chests/villager_campsite/tent').apply(ctx => {
-        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
-        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
-    })
-    event.addLootTableModifier('takesapillage:chests/villager_campsite/tradepost').apply(ctx => {
-        roll(ctx, 0.25, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]])
-        roll(ctx, 0.4, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]])
-    })
     event.addLootTableModifier('twilightforest:chests/labyrinth_room').apply(ctx => {
         roll(ctx, 1, 7, [["twilightforest:maze_wafer", 2, 4, 2], ["twilightforest:red_thread", 4, 7, 3], ["minecraft:paper", 5, 8, 2]])
         roll(ctx, 0.08, 1, [["twilightforest:maze_map_focus", 1, 1, 1]])
@@ -527,6 +533,284 @@ LootJS.modifiers(event => {
     fieldSite('takesapillage:chests/villager_campsite/tent', ["tconstruct:hand_axe", "tconstruct:pickaxe", "additionalweaponry:butcher_knife"], 0.4, 0.5, 0.35)
     fieldSite('takesapillage:chests/villager_campsite/storage', ["tconstruct:hand_axe", "tconstruct:pickaxe", "additionalweaponry:butcher_knife"], 0.4, 0.5, 0.35)
     const fieldTools = ["additionalweaponry:butcher_knife", "additionalweaponry:cutlass", "additionalweaponry:wrench", "tconstruct:dagger", "tconstruct:hand_axe", "tconstruct:kama", "tconstruct:mattock", "tconstruct:pickadze", "tconstruct:pickaxe", "tconstruct:sword", "tinker_rapier:estoc_tic", "tinkers_battle_spades:battle_spade", "tinkers_things:shovel", "tinkersweaponry:greatsword", "tinkersweaponry:lance", "tinkersweaponry:pike"]
+    const parchmentChance = 0.15
+    const implementChance = 0.05
+    const fieldImplements = ["ars_nouveau:wand", "ars_nouveau:enchanters_mirror", "ars_nouveau:spell_bow", "ars_elemental:spell_horn"]
+    const implementsPool = [0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].map(i => fieldImplements[i]).filter(id => Item.exists(id))
+    const fieldSpells = [
+        ["Excavation", ["ars_nouveau:glyph_touch", "ars_nouveau:glyph_break"]],
+        ["Magelight", ["ars_nouveau:glyph_projectile", "ars_nouveau:glyph_light"]],
+        ["Prospector's Hand", ["ars_nouveau:glyph_touch", "ars_nouveau:glyph_break", "ars_nouveau:glyph_pickup"]],
+        ["Leap", ["ars_nouveau:glyph_self", "ars_nouveau:glyph_leap"]],
+        ["Springstep", ["ars_nouveau:glyph_self", "ars_nouveau:glyph_bounce"]],
+        ["Vault", ["ars_nouveau:glyph_self", "ars_nouveau:glyph_launch"]],
+        ["Repulsion", ["ars_nouveau:glyph_projectile", "ars_nouveau:glyph_gust"]],
+        ["Attraction", ["ars_nouveau:glyph_projectile", "ars_nouveau:glyph_pull"]],
+        ["Upheaval", ["ars_nouveau:glyph_projectile", "ars_nouveau:glyph_launch"]],
+        ["Concussive Strike", ["ars_nouveau:glyph_touch", "ars_nouveau:glyph_gust"]]
+    ]
+    const spellPool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0, 0, 0].map(i => fieldSpells[i])
+    function registerFieldMagic(bonus) {
+        event.addLootTableModifier(
+            "aether:chests/dungeon/bronze/bronze_dungeon",
+            "aether:chests/dungeon/silver/silver_dungeon",
+            "aether:chests/ruined_portal",
+            "alexscaves:chests/abyssal_ruins",
+            "alexscaves:chests/caveman_house",
+            "alexscaves:chests/forlorn_ruins",
+            "alexscaves:chests/gingerbread_town",
+            "alexscaves:chests/licowitch_tower",
+            "alexscaves:chests/magnetic_ruins",
+            "alexscaves:chests/toxic_ruins",
+            "alexscaves:chests/witch_hut",
+            "artifacts:chests/campsite_barrel",
+            "bloodmagic:chests/mines/decent_loot",
+            "bloodmagic:chests/mines/food_loot",
+            "bloodmagic:chests/mines/ore_loot",
+            "bloodmagic:chests/mines/smithy_loot",
+            "bloodmagic:chests/simple_dungeon/bastion",
+            "bloodmagic:chests/simple_dungeon/crypt",
+            "bloodmagic:chests/simple_dungeon/farm_parts",
+            "bloodmagic:chests/simple_dungeon/farm_tools",
+            "bloodmagic:chests/simple_dungeon/food",
+            "bloodmagic:chests/simple_dungeon/library",
+            "bloodmagic:chests/simple_dungeon/nether",
+            "bloodmagic:chests/simple_dungeon/potion_ingredients",
+            "bloodmagic:chests/simple_dungeon/simple_armoury",
+            "bloodmagic:chests/simple_dungeon/simple_blacksmith",
+            "bloodmagic:chests/standard_dungeon/decent_alchemy",
+            "bloodmagic:chests/standard_dungeon/decent_loot",
+            "bloodmagic:chests/standard_dungeon/decent_smithy",
+            "bloodmagic:chests/standard_dungeon/enchanting_loot",
+            "bloodmagic:chests/standard_dungeon/poor_loot",
+            "bloodmagic:chests/standard_dungeon/strong_alchemy"
+        ).apply(fieldMagicRoll(false, bonus))
+        event.addLootTableModifier(
+            "fallout_wastelands_:chests/ammotier_1",
+            "fallout_wastelands_:chests/bo_stier_1",
+            "fallout_wastelands_:chests/cannibaltier_1",
+            "fallout_wastelands_:chests/civiliantier_1",
+            "fallout_wastelands_:chests/factorytier_1",
+            "fallout_wastelands_:chests/foodtier_1",
+            "fallout_wastelands_:chests/hospitaltier_1",
+            "fallout_wastelands_:chests/industrialtier_1",
+            "fallout_wastelands_:chests/lobocheststier_1",
+            "fallout_wastelands_:chests/militarytier_1",
+            "fallout_wastelands_:chests/militarytier_2",
+            "fallout_wastelands_:chests/raider",
+            "fallout_wastelands_:chests/raiderchest",
+            "fallout_wastelands_:chests/raidertier_1",
+            "fallout_wastelands_:chests/scavangertier_1",
+            "fallout_wastelands_:chests/sciencetier_1",
+            "fallout_wastelands_:chests/scraptier_1",
+            "fallout_wastelands_:chests/trashtier_1",
+            "forgottenruins:chest/exterior",
+            "forgottenruins:chest/farming",
+            "forgottenruins:chest/interior",
+            "goety:chests/blacksmith_loot",
+            "goety:chests/crypt_loot",
+            "goety:chests/dark_manor_apothecary",
+            "goety:chests/dark_manor_attic",
+            "goety:chests/dark_manor_clutter",
+            "goety:chests/dark_manor_loom",
+            "goety:chests/graveyard_loot",
+            "goety:chests/ruined_monastery_alchemy",
+            "goety:chests/ruined_monastery_clutter",
+            "goety:chests/ruined_monastery_crypt",
+            "goety:chests/ruined_monastery_loot"
+        ).apply(fieldMagicRoll(false, bonus))
+        event.addLootTableModifier(
+            "goety:chests/shack_attic",
+            "goety:chests/shack_basement",
+            "goety:chests/shack_book",
+            "goety:chests/shack_loot",
+            "goety:chests/shack_potion",
+            "goety:chests/shrine_loot",
+            "goety:chests/sorcerous_keep_barrel",
+            "goety:chests/sorcerous_keep_loom",
+            "goety:chests/sorcerous_keep_loot",
+            "goety:chests/spider_den_loot",
+            "good_content:expeditions/coven_post",
+            "good_content:expeditions/ocean_mothership",
+            "good_content:expeditions/village_trade",
+            "good_content:expeditions/void_workshop",
+            "good_content:expeditions/watch_library",
+            "hexerei:chests/dark_coven_basic",
+            "hexerei:chests/nature_coven_crow",
+            "hexerei:chests/nature_coven_herbs",
+            "iceandfire:chest/myrmex_desert_food_chest",
+            "iceandfire:chest/myrmex_jungle_food_chest",
+            "iceandfire:chest/village_scribe",
+            "kaisyn:outpost/common/armory",
+            "kaisyn:outpost/common/food",
+            "kaisyn:outpost/exclusives/outpost_beach_barrel",
+            "kaisyn:outpost/exclusives/outpost_mediterranean_barrel",
+            "kaisyn:outpost/exclusives/outpost_rustic_barrel",
+            "kaisyn:village/exclusives/village_classic_blacksmith",
+            "kaisyn:village/exclusives/village_mediterranean_house",
+            "kaisyn:village/exclusives/village_piglin_barrel",
+            "kaisyn:village/exclusives/village_piglin_house",
+            "kaisyn:village/exclusives/village_wandering_trader_hut",
+            "kaisyn:village/village_badlands_house"
+        ).apply(fieldMagicRoll(false, bonus))
+        event.addLootTableModifier(
+            "kaisyn:village/village_birch_forest_house",
+            "kaisyn:village/village_forest_ruins/forest_ruins_butcher",
+            "kaisyn:village/village_forest_ruins/forest_ruins_library",
+            "kaisyn:village/village_forest_ruins/forest_ruins_temple",
+            "kaisyn:village/village_jungle_house",
+            "kaisyn:village/village_mushroom_house",
+            "kaisyn:village/village_swamp_house",
+            "kaleidoscope_cookery:chest/village_chest",
+            "minecraft:chests/abandoned_mineshaft",
+            "minecraft:chests/ancient_city_ice_box",
+            "minecraft:chests/basic_chest",
+            "minecraft:chests/bastion_hoglin_stable",
+            "minecraft:chests/bastion_other",
+            "minecraft:chests/chest_level_1",
+            "minecraft:chests/chest_level_2",
+            "minecraft:chests/farm_drop",
+            "minecraft:chests/nether_bridge",
+            "minecraft:chests/pillager_outpost",
+            "minecraft:chests/ruined_portal",
+            "minecraft:chests/shater",
+            "minecraft:chests/shipwreck_supply",
+            "minecraft:chests/simple_dungeon",
+            "minecraft:chests/stronghold_corridor",
+            "minecraft:chests/stronghold_crossing",
+            "minecraft:chests/underwater_ruin_big",
+            "minecraft:chests/underwater_ruin_small",
+            "minecraft:chests/village/village_armorer",
+            "minecraft:chests/village/village_butcher",
+            "minecraft:chests/village/village_cartographer",
+            "minecraft:chests/village/village_desert_house",
+            "minecraft:chests/village/village_fisher",
+            "minecraft:chests/village/village_fletcher"
+        ).apply(fieldMagicRoll(false, bonus))
+        event.addLootTableModifier(
+            "minecraft:chests/village/village_mason",
+            "minecraft:chests/village/village_plains_house",
+            "minecraft:chests/village/village_savanna_house",
+            "minecraft:chests/village/village_shepherd",
+            "minecraft:chests/village/village_snowy_house",
+            "minecraft:chests/village/village_taiga_house",
+            "minecraft:chests/village/village_tannery",
+            "minecraft:chests/village/village_temple",
+            "minecraft:chests/village/village_toolsmith",
+            "minecraft:chests/village/village_weaponsmith",
+            "pneumaticcraft:chests/mechanic_house",
+            "rats:chest/pet_shop",
+            "rats:chest/pet_shop_upstairs",
+            "takesapillage:chests/bastille/farm",
+            "takesapillage:chests/bastille/gallows",
+            "takesapillage:chests/bastille/graveyard",
+            "the_bumblezone:structures/battle_cubes",
+            "the_bumblezone:structures/bee_dungeon",
+            "the_bumblezone:structures/bee_house",
+            "the_bumblezone:structures/bumbling_beepartments/housing",
+            "the_bumblezone:structures/bumbling_beepartments/shop_cash_drawer",
+            "the_bumblezone:structures/candle_parkour",
+            "the_bumblezone:structures/cannon_range",
+            "the_bumblezone:structures/floaters",
+            "the_bumblezone:structures/honey_cave_room",
+            "the_bumblezone:structures/honitel",
+            "the_bumblezone:structures/mite_fortress_barrel",
+            "the_bumblezone:structures/pirate_ship/storage",
+            "the_bumblezone:structures/sempiternal_sanctum/blue_generic",
+            "the_bumblezone:structures/sempiternal_sanctum/green_generic",
+            "the_bumblezone:structures/sempiternal_sanctum/purple_generic",
+            "the_bumblezone:structures/sempiternal_sanctum/red_generic"
+        ).apply(fieldMagicRoll(false, bonus))
+        event.addLootTableModifier(
+            "the_bumblezone:structures/sempiternal_sanctum/white_generic",
+            "the_bumblezone:structures/sempiternal_sanctum/yellow_generic",
+            "the_bumblezone:structures/spider_infested_bee_dungeon",
+            "the_bumblezone:structures/subway_tunnel",
+            "the_bumblezone:structures/tree_dungeon",
+            "the_deep_void:chests/hunter_cabin",
+            "the_deep_void:chests/void_chest_common",
+            "the_deep_void:chests/void_chest_treasure",
+            "twilightforest:chests/aurora_cache",
+            "twilightforest:chests/basement",
+            "twilightforest:chests/darktower_cache",
+            "twilightforest:chests/foundation_basement",
+            "twilightforest:chests/labyrinth_dead_end",
+            "twilightforest:chests/stronghold_cache",
+            "twilightforest:chests/tower_library",
+            "twilightforest:chests/tower_room",
+            "twilightforest:chests/tree_cache",
+            "wythers:chests/village/forest_ruins_big_house"
+        ).apply(fieldMagicRoll(false, bonus))
+        event.addLootTableModifier(
+            "artifacts:chests/campsite_chest",
+            "forgottenruins:chest/burial_chamber",
+            "forgottenruins:chest/corrupted_garden",
+            "forgottenruins:chest/sacred_ruin",
+            "forgottenruins:chest/sanctuary_golem",
+            "goety:chests/assembly_treasure",
+            "goety:chests/blacksmith_treasure",
+            "goety:chests/crypt_book",
+            "goety:chests/dark_manor_treasure",
+            "goety:chests/graveyard_treasure",
+            "goety:chests/ruined_monastery_barrel",
+            "goety:chests/shack_treasure",
+            "goety:chests/shrine_treasure",
+            "goety:chests/sorcerous_keep_treasure",
+            "goety:chests/spider_den_treasure",
+            "good_content:expeditions/beach_command",
+            "good_content:expeditions/lookout",
+            "good_content:expeditions/monastery_reliquary",
+            "good_content:expeditions/osprey",
+            "good_content:expeditions/watchtower",
+            "good_content:expeditions/wilden_den",
+            "hexerei:chests/dark_coven_coffer",
+            "hexerei:chests/nature_coven_coffer",
+            "iceandfire:chest/cyclops_cave",
+            "iceandfire:chest/fire_dragon_roost",
+            "iceandfire:chest/graveyard",
+            "iceandfire:chest/hydra_cave",
+            "iceandfire:chest/ice_dragon_roost",
+            "iceandfire:chest/lightning_dragon_roost",
+            "iceandfire:chest/mausoleum_chest",
+            "kaleidoscope_cookery:chest/village_hide_chest",
+            "minecraft:chests/buried_treasure"
+        ).apply(fieldMagicRoll(true, bonus))
+        event.addLootTableModifier(
+            "minecraft:chests/chest_level_3",
+            "minecraft:chests/desert_pyramid",
+            "minecraft:chests/firewell_d",
+            "minecraft:chests/igloo_chest",
+            "minecraft:chests/jungle_temple",
+            "minecraft:chests/shipwreck_map",
+            "minecraft:chests/shipwreck_treasure",
+            "minecraft:chests/spawn_bonus_chest",
+            "minecraft:chests/stronghold_library",
+            "minecraft:chests/woodland_mansion",
+            "savage_and_ravage:chests/enclosure",
+            "takesapillage:chests/bastille/center",
+            "takesapillage:chests/bastille/church",
+            "takesapillage:chests/pillager_campsite/abandoned",
+            "takesapillage:chests/pillager_campsite/supply",
+            "takesapillage:chests/pillager_campsite/tent",
+            "takesapillage:chests/pillager_temple/ritual_brewing",
+            "takesapillage:chests/pillager_temple/ritual_conversion",
+            "takesapillage:chests/pillager_temple/ritual_enchant",
+            "takesapillage:chests/pillager_temple/ritual_nether",
+            "takesapillage:chests/pillager_temple/ritual_undying",
+            "takesapillage:chests/pillager_temple/shrine",
+            "takesapillage:chests/villager_campsite/abandoned",
+            "takesapillage:chests/villager_campsite/market",
+            "takesapillage:chests/villager_campsite/storage",
+            "takesapillage:chests/villager_campsite/tent",
+            "takesapillage:chests/villager_campsite/tradepost",
+            "wares:chests/village/desert_warehouse",
+            "wares:chests/village/plains_warehouse",
+            "wares:chests/village/savanna_warehouse",
+            "wares:chests/village/snowy_warehouse",
+            "wares:chests/village/taiga_warehouse"
+        ).apply(fieldMagicRoll(true, bonus))
+    }
+    registerFieldMagic(false)
     event.addLootTableModifier(
         "aether:chests/dungeon/bronze/bronze_dungeon",
         "aether:chests/dungeon/silver/silver_dungeon",
@@ -951,8 +1235,8 @@ LootJS.modifiers(event => {
         'water_collection:whiteclove_tonic',
         'water_collection:widows_whisper'
     ].filter(id => Item.exists(id))
-    if (!drinks.length) return
     function addDrink(ctx) {
+        if (!drinks.length) return
         const random = ctx.getRandom()
         if (random.nextFloat() < 0.15) {
             supplementBudget(ctx).add(Item.of(drinks[random.nextInt(drinks.length)], 1))
@@ -1148,4 +1432,19 @@ LootJS.modifiers(event => {
         "twilightforest:chests/tree_cache",
         "wythers:chests/village/forest_ruins_big_house"
     ).apply(addDrink)
+    registerFieldMagic(true)
+    event.addLootTableModifier(
+        "artifacts:chests/campsite_barrel",
+        "minecraft:chests/village/village_fisher",
+        "minecraft:chests/village/village_fletcher",
+        "minecraft:chests/village/village_mason",
+        "takesapillage:chests/villager_campsite/abandoned",
+        "takesapillage:chests/villager_campsite/market",
+        "takesapillage:chests/villager_campsite/storage",
+        "takesapillage:chests/villager_campsite/tent",
+        "takesapillage:chests/villager_campsite/tradepost"
+    ).apply(function addGlyphBonuses(ctx) {
+        roll(ctx, 0.05, 3, [["ars_nouveau:glyph_touch", 1, 1, 1], ["ars_nouveau:glyph_self", 1, 1, 1], ["ars_nouveau:glyph_projectile", 1, 1, 1]], 27)
+        roll(ctx, 0.1, 44, [["ars_nouveau:glyph_light", 1, 1, 6], ["ars_nouveau:glyph_break", 1, 1, 6], ["ars_nouveau:glyph_launch", 1, 1, 6], ["ars_nouveau:glyph_gust", 1, 1, 6], ["ars_nouveau:glyph_pull", 1, 1, 6], ["ars_nouveau:glyph_leap", 1, 1, 3], ["ars_nouveau:glyph_bounce", 1, 1, 3], ["ars_nouveau:glyph_snare", 1, 1, 3], ["ars_nouveau:glyph_pickup", 1, 1, 3], ["ars_nouveau:glyph_delay", 1, 1, 1], ["ars_nouveau:glyph_sensitive", 1, 1, 1]], 27)
+    })
 })

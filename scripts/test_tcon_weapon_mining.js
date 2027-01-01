@@ -8,6 +8,18 @@ function register(compat) {
     const handlers = new Map()
     vm.runInNewContext(read('kubejs/startup_scripts/policy/tcon_weapon_mining.js'), {
         Platform: { isLoaded: id => compat && id === 'cross_mod_fixes' },
+        Java: { loadClass(name) {
+            if (name === 'net.minecraft.tags.TagKey') return {create(registry, id) {
+                assert.equal(registry, 'item')
+                assert.equal(id.key, 'cross_mod_fixes:combat_first')
+                return id.key
+            }}
+            if (name === 'net.minecraft.core.registries.Registries') return {ITEM: 'item'}
+            if (name === 'net.minecraft.resources.ResourceLocation') return class {
+                constructor(ns, path) { this.key = `${ns}:${path}` }
+            }
+            assert.fail(`Unexpected Java dependency ${name}`)
+        } },
         JsonIO: { readString: read },
         ForgeEvents: { onEvent: (type, callback) => handlers.set(type, callback) }
     })
@@ -66,9 +78,10 @@ assert.deepEqual(straw, new Set([
     'midgard:beach_grass', 'midgard:golden_grass'
 ]))
 assert.deepEqual(cuts, new Set([...straw, 'minecraft:fern', 'minecraft:large_fern']))
+const stack = id => ({id, is: key => tags.get(id) === key})
 for (const [type, stackAccess] of [
-    ['net.minecraftforge.event.entity.player.PlayerInteractEvent$LeftClickBlock', id => ({ getItemStack: () => ({ id }) })],
-    ['net.minecraftforge.event.level.BlockEvent$BreakEvent', id => ({ getPlayer: () => ({ getMainHandItem: () => ({ id }) }) })]
+    ['net.minecraftforge.event.entity.player.PlayerInteractEvent$LeftClickBlock', id => ({ getItemStack: () => stack(id) })],
+    ['net.minecraftforge.event.level.BlockEvent$BreakEvent', id => ({ getPlayer: () => ({ getMainHandItem: () => stack(id) }) })]
 ]) {
     function check(item, block, denied) {
         const pos = {}

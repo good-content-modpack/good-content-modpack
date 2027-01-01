@@ -1,3 +1,6 @@
 [game]
-# All actions are available without learning them.
+# Permitted actions are available without learning them.
 enable_skill_tree = false
+
+[action.parcool.dodge]
+available = false

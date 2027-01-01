@@ -1,0 +1,9 @@
+{
+  "name": "Copper Bloom Module",
+  "signal_name": "Copper Bloom",
+  "icon": "ore_deposits:small_ore_chunk_copper_bloom",
+  "block_tag": "good_content:seismic/copper_bloom",
+  "color": "#45D3B0",
+  "sound_family": "metal",
+  "base_pitch": 0.85
+}

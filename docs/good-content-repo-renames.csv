@@ -1,6 +1,8 @@
 Status,Original repository,Target repository,Current origin owner,Target display name,Mod IDs,Notes
 Pack,better-content-modpack,good-content-modpack,good-content-modpack,Good Content,,Canonical checkout: good-content-modpack.
 Active,dynamic-item-load-management,staaaaaaaaaaaack-fork-dynamic-item-load-management,good-content-modpack,Staaaaaaaaaaaack (fork): Dynamic Item Load Management,staaaaaaaaaaaack,Maintained fork; preserve its upstream mod ID.
+Active,automated-excavation-fuel,automated-excavation-fuel,good-content-modpack,Automated Excavation Fuel,automated_excavation_fuel,Automated digging costs.
+Active,unsolicited-advice,unsolicited-advice,good-content-modpack,Unsolicited Advice,unsolicited_advice,Visits and leaflets.
 Active,first-person-particle-culling,first-person-particle-culling,good-content-modpack,First-Person Particle Culling,first_person_particle_culling,Client-only particle visibility.
 Active,better-abyssal-horror,the-deep-void-the-sleeper,good-content-modpack,The Deep Void: The Sleeper,the_sleeper,A configurable Deep Void encounter.
 Active,better-abyssal-city,underwater-city-dimension,good-content-modpack,Underwater City Dimension (Prototype),underwater_city,Keep prototype status out of the repository name.
@@ -30,7 +32,7 @@ Active,better-nuclear-engineering,nuclearcraft-neohaul-fork-create-fission-react
 Active,better-oc2r-create-controls,oc2r-create-machine-controls,good-content-modpack,OC2R: Create Machine Controls,oc2r_machine_controls,
 Active,better-oc2r-wireless-messaging,oc2r-wireless-cards-and-relays,good-content-modpack,OC2R: Wireless Cards & Relays,oc2r_wireless,
 Active,better-ore-geology,ore-deposits-and-surface-samples,good-content-modpack,Ore Deposits & Surface Samples,ore_deposits,
-Active,better-pillager-campaigns,pillager-scouts-and-hunting-parties,good-content-modpack,Pillager Scouts & Hunting Parties,pillager_scouts,
+Active,better-pillager-campaigns,pillager-scouts-and-hunting-parties,good-content-modpack,Incursions,pillager_scouts,Display name only; retain repository and runtime ID.
 Active,better-player-traces,player-footprints-and-death-echoes,good-content-modpack,Player Footprints & Death Echoes,footprints_and_death_echoes,
 Active,better-rail-beetle,rail-beetle-automatic-track-layer,good-content-modpack,Rail Beetle: Automatic Track Layer,rail_beetle,
 Active,better-regolith-farming,unearthed-tillable-regolith,good-content-modpack,Unearthed: Tillable Regolith,tillable_regolith,

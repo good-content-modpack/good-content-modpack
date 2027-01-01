@@ -1,5 +1,7 @@
 # Smoke, Overworld Tele Soak, Tele Soak and fresh distributions
 
+**For PT work, start with the [operator runbook](releasing.md#start-here).** It covers the [sealed ZIP lookup](releasing.md#find-the-sealed-zips), isolated repair confirmations and qualification. This page defines the runtime checks and the separate [flag-only distribution route](#fresh-distributions-explicit-optional-runtime-tiers). Running a tier directly with `test.main.kts` earns neither a PT repair confirmation nor RC credit.
+
 The incomplete automated gameplay progression suite was removed without qualification. Existing release gates are unchanged. Smoke does not verify onboarding, early progression, two-player interaction or save continuity across restart. Check those separately on an exact candidate before drawing conclusions about them.
 
 ## What progression checks can establish
@@ -8,14 +10,15 @@ Automated tests protect specific contracts; exhaustive survival progression veri
 
 For progression repairs, check the affected routes on an isolated candidate. Harvest and relocate valuable blocks with identifiable contents, check first-template drops before duplication, try a glyph and the aerospace press chain, and check altar tier transitions. Exercise variant recipes and confirm quarantined outputs are absent. Record what was actually attempted, including failures and untested paths. These checks complement, not replace, the required release tiers. Player observations are needed for pacing, discovery and whether newcomers can supply work that established players want. Local preparation is not friends' playtest evidence.
 
-For a fresh server `/runtimedata dump`, run `python3 scripts/check_progression_dump.py /path/to/generated/runtime-dumps` alongside `python3 scripts/check_bronze_workshop_dump.py /path/to/generated/runtime-dumps`. These check loaded material cycles, selectors and recipe inputs, not actual machine execution. `node scripts/test_sky_stone_loot.js` exercises the LootJS removal rules separately. Check the actual entrance chest, both mine key tables, seals, first Tau and continued key supply in an isolated world. For Malum check the plain and inlaid tablet for each pair, including after a restart; check the colored glass with brass on the pedestal, and verify four Power still selects blazing quartz.
+For a fresh server `/runtimedata dump`, run `python3 scripts/check_progression_dump.py /path/to/generated/runtime-dumps` alongside `python3 scripts/check_bronze_workshop_dump.py /path/to/generated/runtime-dumps` and `python3 scripts/check_loaded_grout_and_metals.py /path/to/generated/runtime-dumps` on the same fully restarted candidate. Both workshop and metal checks require Ironstone to be absent. The metal check uses final output temperatures after `nether_heat.js`, not just the earlier isolated stock rewrite. These check loaded material cycles, selectors and recipe inputs, not actual machine execution. `node scripts/test_sky_stone_loot.js` exercises the LootJS removal rules separately. Check the actual entrance chest, both mine key tables, seals, first Tau and continued key supply in an isolated world. For Malum check the plain and inlaid tablet for each pair, including after a restart; check the colored glass with brass on the pedestal, and verify four Power still selects blazing quartz.
 
 ## Existing runtime tiers and releases
 
-There are three release-selectable pack-level runtime tiers; the focused Dimension Fonts and EMI index suites below are standalone. Ordinary configurable-duration Soak is retired; historical Soak receipts remain unchanged, but new commands reject it. They share one lifecycle and consume existing packaged inputs; they do not build mods, deploy JARs, refresh Packwiz, package a release, or run repository-local verification. Current authorization comes from workspace `AGENTS.md` and the user's requested operation, not historical consolidation instructions. A disposable fixture requires the selected command and exact candidate pair, and the run receipt must still prove its lifecycle.
+The flag-only distribution route offers three runtime tiers: Smoke and the two Tele Soaks. PT also requires Dimension Fonts, EMI Pages and Industrial Heat as distinct checks ([`RUNTIME` and `Checks.execute`](../scripts/pt_checks.py)). All six can run individually on an existing ZIP pair without rebuilding the distribution or running repository suites. Configurable-duration Soak is retired. Check workspace `AGENTS.md` and the current request before launching a disposable fixture.
 
-The dedicated server and real client processes load concurrently. The disposable client's startup
-script waits at the title screen until the harness verifies server readiness and, for the soaks,
+[The session lifecycle](../src/main/kotlin/com/goodcontent/tests/SessionLifecycle.kt) starts the
+dedicated server and real clients concurrently. The disposable [join script](../src/main/resources/session_join.js)
+waits at the title screen until the harness verifies server readiness and, for the soaks,
 records the pre-join dimension registry. It then requests one loopback login, never a reconnect.
 On each Heat boot the peer starts as soon as the primary launcher hands off to Forge; its login
 waits for the primary's first heartbeat. No startup time counts toward a soak.
@@ -28,7 +31,7 @@ waits for the primary's first heartbeat. No startup time counts toward a soak.
 
 Tele Soak allocates remote X coordinates across the entire connected itinerary, rather than restarting at the same X in each dimension. This prevents a later real Font entry into Bumblezone from mapping to a chunk already visited during its initial dwell; the Font guard and interaction remain intact. Actual native Font arrivals must still be fresh and at least 10,000 blocks from the previous Bumblezone landing. No remote target is pre-generated.
 
-No reconnect, second client, feature tour, multiplayer campaign, integrated-server branch or restart campaign is part of these tiers. Only the full Tele Soak sweeps dimensions; neither Smoke nor the Overworld-only dwell implies it. A failed connection is a failure, not an invitation to reconnect until green. For Overworld only, initial preparation, arrival and initial TPS recovery do not count toward dwell; relocation recovery can extend its duration but cannot omit any of the ten relocations.
+Smoke and both Tele Soaks exclude reconnects, a second client, feature tours, multiplayer campaigns, integrated servers and restarts. Only the full Tele Soak sweeps dimensions; neither Smoke nor the Overworld-only dwell implies it. A failed connection is a failure, not an invitation to reconnect until green. For Overworld only, initial preparation, arrival and initial TPS recovery do not count toward dwell; relocation recovery can extend its duration but cannot omit any of the ten relocations.
 
 ## Run existing artifacts
 
@@ -44,13 +47,13 @@ Use Java 17 and the repository's Gradle wrapper. The command requires Kotlin, Py
 ./test.main.kts tele-soak --client /path/client.zip --server /path/server.zip
 ```
 
-**Industrial heat (standalone, instrumented; not Smoke or a release gate).** With authorization to run:
+**Industrial heat (instrumented).** A standalone run is not Smoke and earns no PT credit. The [PT checklist](../scripts/pt_checks.py) includes `industrial-heat` as a separate required suite. With authorization to run:
 
 ```sh
 ./test.main.kts industrial-heat --client /path/client.zip --server /path/server.zip
 ```
 
-Standalone and `--offline` runs require a warm ForgeGradle cache for `test-support/forge`. Online PT runs can resolve the fixture dependencies during preparation. All runs require two simultaneous clients (8 GiB heap each) and a 6 GiB server. The runner compiles only test instrumentation against APIs from the extracted server, installs the reobfuscated fixture on all three disposable instances and classifies only `bc_heat_fixture` as infrastructure in their crafting policies. Never install it into a real pack. Seed 424242, fixed noon/clear weather, paired plains platforms 16 blocks apart. The harness changes players, chunks, inventories, fuel and initial temperatures **only in its own fresh world**. It starts two clients, saves, stops and boots that same world once more with both clients. This tier needs its own explicit run request.
+Standalone and `--offline` runs require a warm ForgeGradle cache for `test-support/forge`. Online PT runs can resolve the fixture dependencies during preparation. All runs require two simultaneous clients (8 GiB heap each) and a 6 GiB server. The runner compiles only test instrumentation against APIs from the extracted server, installs the reobfuscated fixture on all three disposable instances and classifies only `bc_heat_fixture` as infrastructure in their crafting policies. Never install it into a real pack. Seed 424242, fixed noon/clear weather, paired plains platforms 16 blocks apart. The harness changes players, chunks, inventories, fuel and initial temperatures **only in its own fresh world**. It starts two clients, saves, stops and boots that same world once more with both clients. Request this tier explicitly for standalone work; it is part of a complete PT run.
 
 - **23 first-boot cases + 1 restart case.** Power Grid → HeatSync → PneumaticCraft in both directions against broken paths, isolated HU balance, saturation and stale handles, rated TCon/Manufacturing surfaces, branching, firebox → Create demand and disconnection, reserved face, coolant and Create tank backpressure, AE2, Cold Sweat/Weather2, player exposure and body episodes, food storage, drying, cooking gates, cups, placed bites and Curios. Recovery requires observed chunk absence, new transfers from saved endpoints, and both clients independently reading retained heat, ratings, water and coal on both boots.
 - **Limits:** live server ticks drive networks. Capability edge cases deliberately call the interfaces. Recipe grids use supplied ingredients, not survival acquisition. The firebox is fixture-placed when `captive_hearth` is off. Fluid collection uses Forge transfer into real Create tanks, not a powered pump. AE2 uses a finite test source and a competing injection, not a production source. Pot/mat gates use deliberately broad fixture recipes. The drink test enters at the Water receipt boundary. Cold Sweat WORLD response and seeded BODY transitions are separate tests, not proof of thermal damage. No physical GUI actions or scale qualification.
@@ -65,12 +68,12 @@ Standalone and `--offline` runs require a warm ForgeGradle cache for `test-suppo
 
 For the packaged GUI scale of 3, the disposable EMI client uses 854×480 at scale 2 instead of 1280×720 at scale 3. Both give a 427×240 logical inventory; the actual live grid and frame sequence must still pass. Other GUI profiles retain the previous window and scale.
 
-The runner adds a test-only KubeJS probe to the disposable client, opens the inventory and scrolls the visible, unfiltered EMI item index one notch per rendered page. It reads the entry count and cells per page from the live sidebar. Success requires page 1 through the calculated last page in order (including any partial page), then a rendered wrap to page 1. An ignored scroll, skipped or repeated page, changed grid size, missing frame or lost client fails the run. Per-page counts and the total visited are in `generated/test-evidence/<run-id>/emi-pages/events.jsonl`; `run.json` records the terminal result after the normal lifecycle checks. This exercises EMI's wheel handler, not physical mouse delivery, pixel correctness or every recipe detail screen. It does not run with Smoke or gate releases.
+The runner adds a test-only KubeJS probe to the disposable client, opens the inventory and scrolls the visible, unfiltered EMI item index one notch per rendered page. It reads the entry count and cells per page from the live sidebar. Success requires page 1 through the calculated last page in order (including any partial page), then a rendered wrap to page 1. An ignored scroll, skipped or repeated page, changed grid size, missing frame or lost client fails the run. Per-page counts and the total visited are in `generated/test-evidence/<run-id>/emi-pages/events.jsonl`; `run.json` records the terminal result after the normal lifecycle checks. This exercises EMI's wheel handler, not physical mouse delivery, pixel correctness or every recipe detail screen. It is separate from Smoke and required for PT, not selectable with `--runtime-tiers`.
 
 **Dimension Fonts (standalone gameplay suite).** For example, with authorization to run:
 
 ```sh
-./test.main.kts dimension-fonts --client dist/build-106/client/good-content.zip --server dist/build-106/server/good-content.zip
+./test.main.kts dimension-fonts --client /path/client.zip --server /path/server.zip
 ```
 
 One fresh dedicated world and one connected full-pack client. The suite checks the live `/font audit` candidate roster against the expected Aether, Bumblezone and Nether routes (Overworld and End definitions are disabled in this pack). A missing or unexpected route fails the suite. For each route the server-only fixture command creates a charged origin and invokes the block's empty-hand use on the connected player. The suite requires fresh client receipt in the expected destination, native return-seal use, receipt back in the Overworld near that exact origin, and no remaining active/pending Font run. Evidence: `generated/test-evidence/<run-id>/dimension-fonts/{run.json,events.jsonl,server.log,client.log}`. Normal save, cleanup and ZIP hash checks still apply. This is a travel test, not proof of natural generation, survival acquisition, physical mouse input, or visual quality. It neither runs as part of Smoke nor writes a release marker.
@@ -133,9 +136,9 @@ Evidence is retained at `generated/test-evidence/<run-id>/<smoke|overworld-tele-
 - disposable extracted installations and saved world;
 - process/thread diagnostics on failure and cleanup outcome.
 
-Run IDs cannot overwrite an existing tier result. Inspect the first useful error and retained fixture before retrying. Reruns get fresh identities/worlds; there is no automatic retry campaign. Neither success nor failure prunes old evidence, player worlds or launcher state. Manual cleanup of known disposable runs is a separate operation.
+Run IDs cannot overwrite an existing tier result. Inspect the first useful error and retained fixture before retrying. Reruns get fresh identities/worlds; there is no automatic retry campaign. Standalone tiers do not prune old evidence, player worlds or launcher state. Runner-owned PT workspaces have a separate [retention policy](releasing.md#storage-and-retention).
 
-Smoke, Overworld Tele Soak, full Tele Soak and fresh releases share a fail-fast kernel-backed runner lock. Contention exits 75 with owner metadata. The lock is a safety primitive, not a coordinator/queue service. Do not bypass the supported facade to run heavyweight Gradle tasks.
+Standalone tiers and flag-only distributions share a [kernel-backed runner lock](../pack-test-lock.main.kts). Standalone contention exits 75 with owner metadata. [PT-managed subprocesses](../scripts/pt_inputs.py) queue at the lock. Do not bypass it or set internal queue flags to run competing workloads.
 
 ## Standalone Lineage checks (diagnostic only)
 
@@ -347,17 +350,16 @@ After the playable server logs `Done`, the runner sends `list` on the dedicated 
 
 ## Fresh distributions: explicit, optional runtime tiers
 
+This section describes the flag-only `./release.main.kts` distribution route. It does not define [PT qualification](releasing.md). PT requires fresh Smoke for a new distribution; its [suite list](../scripts/pt_checks.py) also includes Dimension Fonts, EMI Pages, Industrial Heat, both Tele Soaks and applicable repository and pack checks.
+
 New candidate descriptors require **original pinned ParCool and Valkyrien Skies JARs on both sides**. Native ParCool 4 replaces the Epic ParCool bridge, which must be absent. Valkyrien Skies registers a Chain Conveyor renderer in common and an unsupported vibration interface injector. Cross-Mod Fixes & Tweaks owns the two exact VS Mixin cancellations (via its packaged MixinSquared dependency) and the bounded VS vibration replacement. Packaging rejects any `bc-interface` derivative and requires the provider's cancellation service and JarJar dependency. MixinSquared cancels at target pre-apply, so packaging alone cannot rule out an earlier config-parse or server entrypoint failure. Build 109's `ready.json` records Smoke and both Tele Soaks passed on its exact ZIP pair (visual not run). That result does not qualify a later candidate or verify every integration.
 
 **Earlier generated pairs containing a derivative are immutable local evidence**, and neither a package-ready nor Smoke-ready marker authorizes uploading them. Historical recipes and scripts remain in recovery and under `docs/historical/`; old Git history is retained, not the active pack index. No binary publication or redistribution authorization is granted by this change; review bundled dependency terms and produce fresh exact-pair runtime evidence before any release claim.
 
-Lineage: World Succession & Inheritance is an active runtime provider for Scout Your Spawn and Threads: Discovery Cards & Lessons. Its custom initial-spawn search remains removed. For the ordinary source-aware build, supply reviewed ChemLib Hazards and Celestial Events JARs as **nonshipping** API fixtures. Only those two JARs belong in the fixture directory; neither belongs in `mods/`. Celestial Events remains a compile input for Fonts, Spirit Commerce and World Management, not an active source repository.
+Lineage: World Succession & Inheritance is an active runtime provider for Scout Your Spawn and Threads: Discovery Cards & Lessons. Its custom initial-spawn search remains removed. For the ordinary source-aware build, supply reviewed ChemLib Hazards and Celestial Events JARs as **nonshipping** API fixtures. Only those two JARs belong in the fixture directory; neither belongs in `mods/`. Celestial Events remains a compile input for Fonts, Spirit Commerce and World Management, not an active runtime provider. The example assumes the [pinned local cache](releasing.md) is provisioned. Check both files against [the fixture hashes](../gradle/pt-inputs.json) before use.
 
 ```sh
-fixtures=$(mktemp -d "${TMPDIR:-/tmp}/bc-release-fixtures.XXXXXX")
-cp ../mod_source/better-chemlib-hazards/build/libs/better-chemlib-hazards-0.2.0.jar "$fixtures/"
-cp disabled/celestial-events/mods/better-celestial-events-0.1.0.jar "$fixtures/"
-BC_RELEASE_COMPILE_FIXTURE_DIR="$fixtures" BC_RELEASE_FORCE_REBUILD_ALL=1 \
+BC_RELEASE_COMPILE_FIXTURE_DIR="$HOME/.cache/good-content/pt/fixtures" BC_RELEASE_FORCE_REBUILD_ALL=1 \
   ./release.main.kts --runtime-tiers smoke
 ```
 
@@ -365,7 +367,7 @@ Omit `BC_RELEASE_FORCE_REBUILD_ALL=1` for an incremental source-aware dist; omit
 
 Fresh release preparation reuses source-identical bundled custom JARs and stages changed runtime sources in dependency order. Building uses `stageRuntimeJar`, not `clean`, `verifyFull` or a blanket repository test sweep. Native staging uses the shared `$HOME/.tmp/better-content-gradle.lock` and caps each Gradle invocation at two workers; the preparation job count does not bypass Forge/MCP cache serialization. Local verification belongs to the owning repository and is deliberately separate from release acceptance.
 
-The ordinary route can reuse source-identical bundled JARs. The force switch instead rebuilds every active source-owned JAR with Gradle's `--no-build-cache --rerun-tasks`, in provider order, before packaging. Compile-only inputs are recorded in `release/provider-inputs.tsv` under the run's evidence directory and are not deployed. The current Cooking-retired source route rejects `--use-bundled-mods`; the force switch does not select or relax `--fresh-source-plan` qualification and does not run the owning repositories' test suites. Celestial Events is an active typed provider for Fonts in the candidate manifest. See [custom mod workspace](implementation.md#custom-mod-workspace).
+The ordinary route can reuse source-identical bundled JARs. The force switch instead rebuilds every active source-owned JAR with Gradle's `--no-build-cache --rerun-tasks`, in provider order, before packaging. Compile-only inputs are recorded in `release/provider-inputs.tsv` under the run's evidence directory and are not deployed. The current Cooking-retired source route rejects `--use-bundled-mods`; the force switch does not select or relax `--fresh-source-plan` qualification and does not run the owning repositories' test suites. See [custom mod workspace](implementation.md#custom-mod-workspace).
 
 When the launcher cache contains the pinned GLFW Linux library, the session opens and closes a test window on its own Xvfb display before launching Forge. This warms Mesa before Forge’s game-window timeout; `display-preflight.log` records the renderer. It does not count as a client join or Distant Horizons readiness. A cold launcher cache still goes through PortableMC for the initial download.
 
@@ -375,7 +377,7 @@ The release flow refreshes Packwiz, snapshots existing releases, invokes the pac
 
 ### Strict qualified fresh-source candidate
 
-This separate **pack-release route** still has its existing all-source qualification rules. The current consolidation deliberately uses the non-strict experimental route: freshly rebuild every included source-owned JAR, run existing source/unit checks, then run exact-artifact Smoke. No strict full-source qualification, Overworld Tele Soak, full Tele Soak, native campaign or visual acceptance is claimed. The user's later reduction of the Better Cooking **recipe-migration task** does not require using this strict route or completing unrelated Cooking gameplay gates to make recipe edits; nor does it grant an exception to strict-release requirements if that route is selected.
+Select this separate **pack-release route** only when strict source qualification is requested. A fresh non-strict rebuild, standalone checks or PT `full` do not select `--fresh-source-plan` or supply its required evidence.
 
 `./release.main.kts --fresh-source-plan /absolute/path/qualified-plan.json --runtime-tiers smoke` is the strict route, distinct from an ordinary force rebuild. Cooking is retired, not an active source or a bundled fallback. This path requires a fresh qualification for **every approved active custom source**, including a **new World Management JAR and supervisor script**: no fixed membership count and no substitution of Build 1's accepted World Management bytes. Plans and receipts bind source, test, build, provider hashes, native checks, supervisor snapshot and the independent current-request cohort bound (`BC_FRESH_SOURCE_REQUEST_NOT_BEFORE_UTC`). Qualified raw JAR hashes must agree with staged and packaged bytes. Build 1's historical archive/hash guard stays intact; it is not authorization for a new artifact. Unqualified or source-only projects cannot be activated to fill the cohort. Third-party binaries remain hash-pinned.
 

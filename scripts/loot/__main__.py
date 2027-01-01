@@ -230,6 +230,9 @@ def run(args):
                 plan = report['tables'][key].get('reward')
                 if plan and plan['role'] != 'unique' and item not in plan.get('remove', []):
                     errors.append(f'{key}: power treasure outside unique loot: {item}')
+        magic = {'ars_nouveau:spell_parchment', *design['field_equipment']['magic']['implements']}
+        for item in sorted(magic & report['filter_targets'].keys()):
+            errors.append(f'field magic: reward has a progression filter or conversion: {item}')
         for name, choices in design['themes'].items():
             for item in choices.keys() & report['filter_targets'].keys():
                 errors.append(f'{name}: new reward has a progression filter or conversion: {item}')

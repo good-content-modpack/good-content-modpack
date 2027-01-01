@@ -19,7 +19,8 @@ def markets(run, s):
     for theme in ('power', 'motion', 'endurance', 'control', 'renewal'):
         referrals = set(ask(s, 'advice referrals '+theme).split(','))
         utilities = {r['result']['id'] for r in rows if r['spirit']==theme and r['id'].startswith('utility-')}
-        require(len(referrals)==12 and len(utilities)==5, 'incomplete market '+theme)
+        require(len(referrals)==12 and len(utilities)==(3 if theme=='control' else 5), 'incomplete market '+theme)
+        require(not any(item.startswith('exposure:') for item in referrals | goods.keys()), 'photography must not be sold')
         wanted = referrals | utilities
         seen = set()
         for start in range(0,256,8):

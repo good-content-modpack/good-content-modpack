@@ -2,17 +2,17 @@
 
 This inventory covers every `.js` file under the three executable KubeJS roots. A listed file is loaded from its root, but a guard, placeholder or inert file may add no live recipe. `compat/retained` and `compat/reviewed` are review-history names, not disabled directories. `kubejs/inactive_review` is outside these roots and is excluded.
 
-Current inventory: **124 scripts** — 9 client, 99 server, and 16 startup. Complicated Bees forage flights are implemented in `complicated-bees-visible-foraging`; they add no executable KubeJS script.
+Current source inventory: **145 scripts** — 10 client, 111 server, and 24 startup. Complicated Bees forage flights are implemented in `complicated-bees-visible-foraging`; they add no executable KubeJS script.
 
 ## Client scripts
 
-- `kubejs/client_scripts/compat/retained/check__46_hide_hexerei_mahogany_tree_products.js` — Hides Hexerei’s superseded mahogany tree products from recipe viewers.
 - `kubejs/client_scripts/compat/retained/remove__40_hide_quarantined_systems.js` — Hides exact quarantined and unsupported items from recipe viewers.
 - `kubejs/client_scripts/guidance/10_hover_annotations.js` — Adds the pack's item-local hover annotations through the normal tooltip pipeline.
 - `kubejs/client_scripts/policy/hide_completed_tcon_tools.js` — Hides completed TConstruct and extension tools from recipe viewers while retaining wearable armor and construction inputs.
 - `kubejs/client_scripts/policy/hide_disabled_potions.js` — Hides disabled vanilla potion-delivery stacks and surfaces from recipe viewers while preserving plain water bottles.
 - `kubejs/client_scripts/policy/hide_excavated_variants.js` — Hides Excavated Variants’ host-stone permutations from recipe viewers without removing their recipes or world content.
 - `kubejs/client_scripts/policy/hide_fire_content.js` — Hides generated Better Wildfire smoldering and burnt blocks from recipe viewers while leaving world effects intact.
+- `kubejs/client_scripts/policy/hide_legacy_andesite_alloy.js` — Hides the superseded Create Andesite Alloy item from recipe viewers.
 - `kubejs/client_scripts/policy/hide_native_ordinary_spirits.js` — Hides native ordinary Malum spirit shards while retaining their registered IDs; Good Content spirits remain visible.
 - `kubejs/client_scripts/policy/hide_retired_ratlantis.js` — Hides exact Ratlantis-only items while keeping ordinary Rats items visible.
 - `kubejs/client_scripts/policy/hide_vanilla_tools.js` — Hides vanilla-style tools whose reachable native-system replacements own progression.
@@ -51,6 +51,7 @@ Current inventory: **124 scripts** — 9 client, 99 server, and 16 startup. Comp
 - `kubejs/server_scripts/compat/retained/remove__10_ae2_skystone_tier.js` — Adjusts block tags so AE2 skystone occupies the intended mining tier.
 - `kubejs/server_scripts/compat/retained/remove__10_campfire_recipe.js` — Replaces the native campfire recipe with the pack’s explicit crafting route.
 - `kubejs/server_scripts/compat/stone_conversion.js` — Uses an explicit ordinary-stone roster for one-way crafting conversions.
+- `kubejs/server_scripts/compat/reviewed/bronze_workshop.js` — Selects brass exceptions, replaces steel and iron fluid inputs, retires obsolete routes and adds the copper bucket.
 - `kubejs/server_scripts/compat/reviewed/furnace_policy.js` — Applies the reviewed furnace recipe and fuel policy.
 - `kubejs/server_scripts/compat/reviewed/conventional_tool_inputs.js` — Replaces unavailable fixed tools in reviewed production recipes with material-specific Tinkers’ parts, weapons or component costs. Leaves salvage and repair alone.
 - `kubejs/server_scripts/compat/reviewed/ingot_rewrites.js` — Rewrites exact ingot recipes to the pack's canonical material forms.
@@ -59,9 +60,12 @@ Current inventory: **124 scripts** — 9 client, 99 server, and 16 startup. Comp
 - `kubejs/server_scripts/compat/reviewed/occultism_crushing_outputs.js` — Pins eleven exact crushing outputs and retires two without providers.
 - `kubejs/server_scripts/compat/reviewed/recycling.js` — Bounds wire, molded bronze, weapon, wood-chip and siltstone salvage against production costs.
 - `kubejs/server_scripts/compat/reviewed/replaceable_deepslate.js` — Maintains the exact replaceable-deepslate compatibility tags used by worldgen.
+- `kubejs/server_scripts/compat/reviewed/skyroot_branch_tag.js` — Removes a block-only Skyroot branch from the item tag, not the block tag.
+- `kubejs/server_scripts/compat/reviewed/stock_identity.js` — Rewrites loose iron stock to bronze, including queued recipes, and normalizes nuclear stock without renaming plates or equipment.
 - `kubejs/server_scripts/compat/reviewed/untamed_thalassophobia_pearls.js` — Adds Thalassophobia clam pearls as a natural input for Untamed pearl recipes.
 - `kubejs/server_scripts/policy/ore_deposits_tag_policy.js` — Removes generated Excavated Variants item forms from generic ore tags so geological feedstocks keep their identity.
 - `kubejs/server_scripts/policy/closed_end_dragon_replacements.js` — Replaces vanilla dragon-boss inputs with finite Ice and Fire families and authors the closed-End Elytra and netherite-sheet routes.
+- `kubejs/server_scripts/policy/combat_first.js` — Validates the combat/tool catalogue and publishes separate synced item tags for input, tooltips and block protection.
 - `kubejs/server_scripts/policy/conventional_tool_authority.js` — Removes conventional native tool-family recipes so Tinkers' Construct owns pickaxe, axe, shovel, hoe, and sword progression.
 - `kubejs/server_scripts/policy/dimension_access.js` — Removes direct portal recipes, keeps Blood Magic dungeon keys loot-only and blocks vanilla End portal activation.
 - `kubejs/server_scripts/policy/disable_jumbo_furnace.js` — Removes unsupported Jumbo Furnace processing and restores More Red red-alloy acquisition.
@@ -74,11 +78,20 @@ Current inventory: **124 scripts** — 9 client, 99 server, and 16 startup. Comp
 - `kubejs/server_scripts/policy/ore_raw_material_recipes.js` — Redirects legacy raw-metal recipe outputs to geological feedstocks while retaining ingredient costs.
 - `kubejs/server_scripts/policy/removed_items.js` — Applies the exact deny list for intentionally unavailable outputs.
 - `kubejs/server_scripts/policy/storage_barrel_recipe.js` — Closes a native barrel conversion that bypasses the authored plank recipe.
+- `kubejs/server_scripts/policy/thalassophobia_swim_speed.js` — Adjusts Thalassophobia swimming speed with a transient modifier.
 - `kubejs/server_scripts/policy/tnt_recipe.js` — Restricts TNT to the two vanilla sand inputs instead of broad sand tags.
+- `kubejs/server_scripts/processing/family_splits.js` — Replaces standalone family separation with 64 mesh/water choices and recovers old intermediates.
+- `kubejs/server_scripts/processing/grout_aggregate.js` — Mills exact lining rocks into their matching aggregates for grout.
+- `kubejs/server_scripts/processing/lining_splits.js` — Adds mesh-specific recovery alternatives for crushed lining rocks.
+- `kubejs/server_scripts/processing/metal_stock.js` — Replaces cold stock resizing with melting and casting, sets direct chunk yields and applies the initial heat policy.
+- `kubejs/server_scripts/processing/nether_heat.js` — Sets final Tinkers heat by primary fluid, filters hotter byproducts and removes low-heat bypasses.
+- `kubejs/server_scripts/processing/ore_alloys.js` — Mirrors enabled two-metal Tinkers charges in heated Create mixing and PneumaticCraft fluid mixing.
+- `kubejs/server_scripts/processing/ore_crushing.js` — Turns each full deposit chunk into two or four family feeds according to processing tier.
 - `kubejs/server_scripts/processing/ore_sifting_and_spouting.js` — Disables Bulk Washing, migrates granular separations to waterlogged Sifting, and assigns direct water treatments to Spouting.
+- `kubejs/server_scripts/processing/specialist_linings.js` — Adds Brass Mesh alternatives for specific crushed hosts without a generic stone input.
 - `kubejs/server_scripts/processing/terrain_recovery.js` — Registers exact capped Crushing and Sifting terrain-recovery recipes from the pack-owned profile catalogue.
 - `kubejs/server_scripts/progression/00_primitive_workshop.js` — Establishes the pre-Font fiber, fired-goods, and simple-fittings recipe layer for local handling and homestead utilities.
-- `kubejs/server_scripts/progression/10_hand_workshop.js` — Adds distinct underground-rock Refractory Compound, Seared Brick, Andesite Alloy casting and iron hand-crank entry; old Font grout routes are inert.
+- `kubejs/server_scripts/progression/10_hand_workshop.js` — Combines three distinct crushed linings and clay into grout, fires Seared Brick and supplies the metal-free Hand Crank.
 - `kubejs/server_scripts/progression/20_logistics_roots.js` — Inert historical placeholder; active Certus logistics recipes live in 20_meteor_logistics.js.
 - `kubejs/server_scripts/progression/20_meteor_logistics.js` — Gates physical logistics and the AE2 Energy Acceptor with Certus, Sky Stone and later cross-system materials while retaining native Manufacturing parts.
 - `kubejs/server_scripts/progression/20_powered_works.js` — Authors the Powered Works Machine Block roots and early kinetic machinery.
@@ -105,8 +118,11 @@ Current inventory: **124 scripts** — 9 client, 99 server, and 16 startup. Comp
 - `kubejs/server_scripts/progression/85_certus_quartz_components.js` — Substitutes meteor Certus in selected existing quartz component recipes while preserving provider shapes and costs.
 - `kubejs/server_scripts/progression/85_dimension_font_ecology.js` — Adds renewable Font libations and dimension-native materials for later machine families.
 - `kubejs/server_scripts/progression/86_dimension_transport.js` — Adds repeatable transport crafted from each first Font destination while retaining ordinary boats and rails.
+- `kubejs/server_scripts/progression/external_processing.js` — Moves pre-network AE2 production to external machines while preserving existing machines and drops.
 - `kubejs/server_scripts/progression/food_eras.js` — Stages foraged and animal foods before renewable garden crops and expands cooking-pot combinations.
+- `kubejs/server_scripts/progression/industrial_fabrication.js` — Converts selected industrial hardware to mechanical fabrication and pressure routes after stock and part rewrites.
 - `kubejs/server_scripts/progression/plant_drinks.js` — Removes superseded juice and drink recipes while Water Collection & Purification owns replacement recipes.
+- `kubejs/server_scripts/progression/refractory_alloy.js` — Replaces legacy Andesite Alloy inputs with Seared Brick and adds lining melts, alloying, casting and recovery.
 - `kubejs/server_scripts/transport/10_optional_engineering_roots.js` — Places Eureka, Clockwork, Trackwork, and Create train roots at their intended optional eras.
 - `kubejs/server_scripts/transport/20_found_rail_beetles.js` — Generated by [exploration loot](scripts/loot/README.md). Adds early found Rail Beetle loot markers that yield fixed ordinary rail supplies.
 - `kubejs/server_scripts/utility/10_recipe_surface_helpers.js` — Defines reusable Rhino-safe helpers for constructing and rewriting recipes.
@@ -118,14 +134,26 @@ Current inventory: **124 scripts** — 9 client, 99 server, and 16 startup. Comp
 ## Startup scripts
 
 - `kubejs/startup_scripts/99_world_axioms.js` — Registers physical lineage intermediate items; holding one does not activate an Axiom.
+- `kubejs/startup_scripts/compat/dynamic_waters_login.js` — Comment-only placeholder; leaves the Dynamic Waters river warning visible.
 - `kubejs/startup_scripts/compat/retained/check__12_unearthed_regolith_hand_mining.js` — Adjusts Unearthed regolith blocks for the intended manual mining behavior.
 - `kubejs/startup_scripts/compat/retained/remove__10_ae2_skystone_hardness.js` — Adjusts AE2 skystone block hardness and mining behavior.
+- `kubejs/startup_scripts/policy/00_crafting_policy_schema.js` — Shares crafting policy validation across recipe removals, loot and reporting.
+- `kubejs/startup_scripts/policy/01_formal_magic_schema.js` — Defines the common formal-magic schema for recipes, tags and source checks.
+- `kubejs/startup_scripts/policy/bee_nest_light.js` — Removes Complicated Bees nest light emission.
+- `kubejs/startup_scripts/policy/closed_end_access.js` — Blocks ordinary End entry server-side even through previously activated portals.
 - `kubejs/startup_scripts/policy/crafting_policy_contract.js` — Loads `bc.crafting_policy.v1` and blocks startup when a loaded namespace has no policy classification.
 - `kubejs/startup_scripts/policy/disable_jumbo_furnace.js` — Removes the unsupported Jumbo Furnace item from the creative tab while its dependency remains loaded.
 - `kubejs/startup_scripts/policy/disable_potion_brewing.js` — Clears vanilla and modded Brewing Stand registrations so potion delivery has no brewing path.
 - `kubejs/startup_scripts/policy/disable_trickster_weight.js` — Removes the incompatible Trickster Weight effect from the startup registry surface.
 - `kubejs/startup_scripts/policy/hide_vanilla_tools_from_creative.js` — Removes replaced vanilla tools from creative tabs while leaving registry identities intact.
+- `kubejs/startup_scripts/policy/saved_merchant_offers.js` — Filters retired sales from saved merchants before trading without rerolling other offers.
+- `kubejs/startup_scripts/policy/tcon_weapon_mining.js` — Fallback weapon-mining restrictions when Cross-Mod Fixes is absent.
 - `kubejs/startup_scripts/progression/aerospace_alloys.js` — Registers four tank-only aerospace melts; copronickel uses existing TCon constantan.
 - `kubejs/startup_scripts/progression/assembly_workpieces.js` — Registers distinct intermediate blanks for the assembly lines.
+- `kubejs/startup_scripts/progression/bronze_stock.js` — Registers bronze solids for Tinkers casting and workshop recipes.
+- `kubejs/startup_scripts/progression/grout_aggregate.js` — Validates the lining palette and registers distinct crushed aggregates.
+- `kubejs/startup_scripts/progression/metal_stock_fluids.js` — Registers tank-only specialty stock fluids for remelting and casting.
+- `kubejs/startup_scripts/progression/ore_nuggets.js` — Registers missing nugget forms, keeping fallback IDs when nuclear stock is available.
+- `kubejs/startup_scripts/progression/refractory_lining_fluids.js` — Registers separate tank-only molten fluids for the lining rocks.
 - `kubejs/startup_scripts/progression/10_machine_blocks.js` — Registers six structural Machine Block identities, including a retired but save-compatible Space Machine Block; recipes are elsewhere.
 - `kubejs/startup_scripts/progression/20_transition_items.js` — Registers pack intermediates and molten Andesite Alloy; retained Font grout identities have no live metallurgy routes.

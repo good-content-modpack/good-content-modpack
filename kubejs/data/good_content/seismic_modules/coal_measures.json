@@ -1,0 +1,9 @@
+{
+  "name": "Coal Measures Module",
+  "signal_name": "Coal Measures",
+  "icon": "ore_deposits:small_ore_chunk_coal_measures",
+  "block_tag": "good_content:seismic/coal_measures",
+  "color": "#A4B3C0",
+  "sound_family": "stone",
+  "base_pitch": 1.15
+}

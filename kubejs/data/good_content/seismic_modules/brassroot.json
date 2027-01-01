@@ -1,0 +1,9 @@
+{
+  "name": "Brassroot Module",
+  "signal_name": "Brassroot",
+  "icon": "ore_deposits:small_ore_chunk_brassroot",
+  "block_tag": "good_content:seismic/brassroot",
+  "color": "#E5C954",
+  "sound_family": "metal",
+  "base_pitch": 1.25
+}

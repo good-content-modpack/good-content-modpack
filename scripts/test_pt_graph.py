@@ -111,19 +111,20 @@ class ProfileChecks(unittest.TestCase):
     def test_only_indirect_single_output_versions_can_collapse(self):
         graph = {'root': {'modId': 'root'}, 'typed': {'modId': 'water_collection'}, 'leaf': {'modId': 'leaf'}}
         planned = dict.fromkeys(graph, '0.0.1')
-        prior = {'components': {n: {'version': '0.0.0'} for n in graph}}
+        prior = {'mod_label': 'numeric', 'components': {n: {'version': '0.0.0'} for n in graph}}
         report = {'components': {n: {'proposed': '0.0.0'} for n in graph}}
         report['components']['root']['proposed'] = '0.0.1'
         self.assertEqual(contingent_versions(graph, report, planned, prior), {'leaf'})
         self.assertFalse(contingent_versions(graph, report, planned, None))
+        self.assertFalse(contingent_versions(graph, report, planned, dict(prior, mod_label=None)))
         prior['components']['leaf']['compiled_commit'] = 'old'
         report['components']['leaf']['commit'] = 'new'
         self.assertFalse(contingent_versions(graph, report, planned, prior))
 
     def test_gameplay_projection_keeps_forge_and_secondary_metadata(self):
-        source = (b'[[mods]]\r\nmodId="owner"\r\ndisplayName = "Owned [PT 0.2.3]"\r\nversion="1.2.3"\r\n'
-                  b'[[mods]]\r\nmodId="extra"\r\ndisplayName="Extra [PT 0.2.3]"\r\n')
-        expected = source.replace(b'Owned [PT 0.2.3]', b'Owned')
+        source = (b'[[mods]]\r\nmodId="owner"\r\ndisplayName = "Owned [0.2.3]"\r\nversion="1.2.3"\r\n'
+                  b'[[mods]]\r\nmodId="extra"\r\ndisplayName="Extra [0.2.3]"\r\n')
+        expected = source.replace(b'Owned [0.2.3]', b'Owned')
         self.assertEqual(gameplay_descriptor(source, 'owner', '0.2.3'), expected)
         self.assertEqual(gameplay_descriptor(source, 'owner', '0.2.4'), source)
         self.assertNotEqual(gameplay_descriptor(source.replace(b'1.2.3', b'1.2.5'), 'owner', '0.2.3'), expected)

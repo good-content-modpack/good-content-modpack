@@ -1,0 +1,14 @@
+{
+  "type": "forge:conditional",
+  "recipes": [
+    {
+      "conditions": [{"type": "forge:item_exists", "item": "construct_arsenal:curved_blade"}],
+      "recipe": {
+        "type": "tconstruct:part_builder_tool_recycling",
+        "parts": ["tconstruct:broad_blade", "construct_arsenal:curved_blade", "tconstruct:tough_binding", "tconstruct:tough_handle"],
+        "pattern": {"item": "tconstruct:venom_bottle"},
+        "tools": {"item": "tinkers_katanas:muramasa"}
+      }
+    }
+  ]
+}

@@ -50,7 +50,7 @@ def suite_harness(name, harness):
 def gameplay_descriptor(data, mod_id, version):
     # Match only our exact primary Forge label. Any other descriptor change stays
     # in the fingerprint, including secondary mods and every version constraint.
-    suffix = f' [PT {version}]'.encode()
+    suffix = f' [{version}]'.encode()
     blocks = re.split(rb'(?m)(?=^[ \t]*\[\[)', data)
     for i, block in enumerate(blocks):
         if (block.split(b'\n', 1)[0].strip() == b'[[mods]]' and

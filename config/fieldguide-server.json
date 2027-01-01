@@ -1,0 +1,31 @@
+{
+  "enableFieldGuideItem": true,
+  "requireItemToOpen": false,
+  "enableFieldGuideScanning": true,
+  "fieldGuideScanDistance": 4.0,
+  "enableSpyglassScanning": true,
+  "spyglassScanDistance": 64.0,
+  "enableSpyglassDiscovery": false,
+  "enableNakedEyeScanning": false,
+  "enableNakedEyeDiscovery": false,
+  "enableLensItem": false,
+  "enableLensScanning": false,
+  "enableLensDiscovery": false,
+  "disableObtainUnlocks": true,
+  "exposureUnlockViaPhotograph": true,
+  "enableCopyingPages": true,
+  "disableLootDisplay": false,
+  "disableBiomeDisplay": false,
+  "unlockAllVariants": false,
+  "hideTabsUntilUnlocked": true,
+  "showUndiscoveredNames": false,
+  "hideUndiscoveredFromSearch": true,
+  "grantXpOnScan": true,
+  "xpAmountOnScan": 5,
+  "categoryXpAmounts": {
+    "fieldguide:plants": 2,
+    "fieldguide:animals": 5,
+    "fieldguide:monsters": 7,
+    "fieldguide:bosses": 50
+  }
+}

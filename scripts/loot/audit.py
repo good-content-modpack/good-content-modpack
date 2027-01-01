@@ -286,12 +286,17 @@ def archive_evidence(scan, details, owners, files, excluded, actions, hooks, pro
         raw_items[key].update(items(document))
         direct[key].update(raw_items[key])
         direct[key].update(items(owner.get('supplement', [])))
-        lootjs = {k: owner[k] for k in ('beetle', 'hooks', 'remove', 'supplement') if k in owner}
+        direct[key].update(items(owner.get('glyph_bonus', [])))
+        lootjs = {k: owner[k] for k in ('beetle', 'hooks', 'remove', 'supplement', 'glyph_bonus') if k in owner}
         if 'general' in owner:
             general = owner['general']
             lootjs['drink_chance'] = general['drink_chance']
             direct[key].update('water_collection:' + name for name in general['drinks'])
             lootjs.setdefault('hooks', {'items': actions['hook_order'], 'chance': general['hook_chance']})
+        if 'field_magic' in owner:
+            lootjs['field_magic'] = owner['field_magic']
+            direct[key].add('ars_nouveau:spell_parchment')
+            direct[key].update(owner['field_magic']['implements'])
         if 'hooks' in lootjs:
             direct[key].update('starter_hooks:' + name for name in lootjs['hooks']['items'])
         if 'beetle' in owner:

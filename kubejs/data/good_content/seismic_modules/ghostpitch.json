@@ -1,0 +1,9 @@
+{
+  "name": "Ghostpitch Module",
+  "signal_name": "Ghostpitch",
+  "icon": "ore_deposits:small_ore_chunk_ghostpitch",
+  "block_tag": "good_content:seismic/ghostpitch",
+  "color": "#A4E65A",
+  "sound_family": "special",
+  "base_pitch": 0.7
+}

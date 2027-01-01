@@ -568,9 +568,9 @@ internal fun playtestLabel(toml: String, modId: String, version: String): String
     val label = Regex("""(?m)^[ \t]*displayName[ \t]*=[ \t]*"([^"\r\n]+)"[ \t]*\r?$""")
         .findAll(toml.substring(section.first, section.second)).singleOrNull()?.groups?.get(1)
         ?: error("$modId: missing or ambiguous displayName")
-    val name = label.value.replace(Regex(""" \[PT [0-9]+\.[0-9]+\.[0-9]+]$"""), "")
+    val name = label.value.replace(Regex(""" \[(?:PT )?[0-9]+\.[0-9]+\.[0-9]+]$"""), "")
     return toml.replaceRange(section.first + label.range.first, section.first + label.range.last + 1,
-        "$name [PT $version]")
+        "$name [$version]")
 }
 
 internal fun annotateJar(path: Path, mod: ActiveMod, commit: String, fingerprint: String? = null, ptVersion: String? = null) {

@@ -4,19 +4,18 @@ title: Deposit → guaranteed primary → choose one guaranteed secondary
 flowchart LR
     %% String dry/wet, Andesite dry/wet, Zinc dry/wet, Brass dry/wet.
     %% Metals denote nuggets unless noted. See ore-sifting.md for bonus rolls.
-    Coal[Coal Measures] --> P1([Coal]) --> C1[Gravel pile · Clay ball · Flint · Sulfur<br/>Iron · Redstone · Quartz · Gold]
-    Iron[Ironstone] --> P2([Iron]) --> C2[Gravel pile · Flint · Redstone · Clay ball<br/>Copper · Quartz · Nickel · Gold]
-    Copper[Copper Bloom] --> P3([Copper]) --> C3[Gravel pile · Clay ball · Iron · Gold<br/>Aluminum · Sulfur · Quartz · Silver]
-    Tin[Tin Quartz] --> P4([Tin]) --> C4[Flint · Clay ball · Lapis · Quartz<br/>Aluminum · Amethyst chip · Emerald chip · Calcite shard]
-    Brass[Brassroot] --> P5([Zinc]) --> C5[Gravel pile · Clay ball · Copper · Silver<br/>Lead · Iron · Silver dust · Cadmium]
-    Skarn[Highland Skarn] --> P6([Tungsten]) --> C6[Gravel pile · Calcite shard · Iron · Molybdenum<br/>Copper · Quartz · Flint · Sulfur]
-    Ghost[Ghostpitch] --> P7([Uranium]) --> C7[Gravel pile · Clay ball · Flint · Quartz<br/>Iron · Redstone · Copper · Lead]
-    Ember[Embercrown] --> P9([Thorium]) --> C9[Sand pile · Lead · Iron · Cobalt<br/>Titanium · Sulfur · Nickel · Osmium]
-    Shale[Black Shale] --> P8([Redstone]) --> C8[Flint · Clay ball · Coal · Sand pile<br/>Copper · Sulfur · Iron · Gold]
+    Coal[Coal Measures] --> P1([Coal]) --> C1[Gravel pile · Clay ball · Flint · Sulfur<br/>Calcite shard · Redstone · Quartz · Sand pile]
+    Copper[Copper Bloom] --> P2([Copper]) --> C2[Gravel pile · Clay ball · Calcite shard · Nickel<br/>Aluminum · Sulfur · Quartz · Silver]
+    Tin[Tin Quartz] --> P3([Tin]) --> C3[Flint · Clay ball · Lapis · Quartz<br/>Aluminum · Amethyst chip · Emerald chip · Calcite shard]
+    Brass[Brassroot] --> P4([Zinc]) --> C4[Gravel pile · Clay ball · Nickel · Silver<br/>Lead · Sulfur · Silver dust · Cadmium]
+    Skarn[Highland Skarn] --> P5([Tungsten]) --> C5[Gravel pile · Calcite shard · Nickel · Molybdenum<br/>Lead · Quartz · Flint · Sulfur]
+    Ghost[Ghostpitch] --> P6([Uranium]) --> C6[Gravel pile · Clay ball · Flint · Quartz<br/>Calcite shard · Redstone · Sulfur · Lead]
+    Ember[Embercrown] --> P7([Thorium]) --> C7[Sand pile · Lead · Quartz · Calcite shard<br/>Titanium · Sulfur · Nickel · Osmium]
+    Shale[Black Shale] --> P8([Redstone]) --> C8[Flint · Clay ball · Coal · Sand pile<br/>Nickel · Sulfur · Quartz · Lead]
 
     classDef deposit fill:#fff1d6,stroke:#a46721,color:#442b13;
     classDef primary fill:#e7f1fa,stroke:#44789f,color:#17364d;
     classDef coproduct fill:#e3f4e9,stroke:#428465,color:#193e2b;
-    class Coal,Iron,Copper,Tin,Brass,Skarn,Ghost,Ember,Shale deposit;
-    class P1,P2,P3,P4,P5,P6,P7,P8,P9 primary;
-    class C1,C2,C3,C4,C5,C6,C7,C8,C9 coproduct;
+    class Coal,Copper,Tin,Brass,Skarn,Ghost,Ember,Shale deposit;
+    class P1,P2,P3,P4,P5,P6,P7,P8 primary;
+    class C1,C2,C3,C4,C5,C6,C7,C8 coproduct;

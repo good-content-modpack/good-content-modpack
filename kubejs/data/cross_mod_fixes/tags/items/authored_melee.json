@@ -1,0 +1,17 @@
+{
+  "replace": true,
+  "values": [
+    "additionalweaponry:butcher_knife", "additionalweaponry:cutlass", "additionalweaponry:pitchfork",
+    "additionalweaponry:scepter", "additionalweaponry:sniffer_claws", "additionalweaponry:wrench",
+    "construct_arsenal:buckler", "construct_arsenal:helix_blade", "construct_arsenal:quarterstaff",
+    "tconstruct:battlesign", "tconstruct:broad_axe", "tconstruct:cleaver", "tconstruct:dagger",
+    "tconstruct:excavator", "tconstruct:hand_axe", "tconstruct:javelin", "tconstruct:kama",
+    "tconstruct:mattock", "tconstruct:minotaur_axe", "tconstruct:pickadze", "tconstruct:pickaxe",
+    "tconstruct:scythe", "tconstruct:sledge_hammer", "tconstruct:sword", "tconstruct:vein_hammer",
+    "tconstruct:war_pick", "tinker_rapier:estoc_tic", "tinker_rapier:rapier_tic",
+    "tinkers_battle_spades:battle_spade", "tinkers_katanas:fuma_shuriken", "tinkers_katanas:katana",
+    "tinkers_things:amethyst_staff", "tinkers_things:blockram", "tinkers_things:chisel",
+    "tinkers_things:halberd", "tinkers_things:shovel", "tinkersweaponry:greatsword",
+    "tinkersweaponry:lance", "tinkersweaponry:pike"
+  ]
+}

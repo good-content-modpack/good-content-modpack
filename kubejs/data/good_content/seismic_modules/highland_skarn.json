@@ -1,0 +1,9 @@
+{
+  "name": "Highland Skarn Module",
+  "signal_name": "Highland Skarn",
+  "icon": "ore_deposits:small_ore_chunk_highland_skarn",
+  "block_tag": "good_content:seismic/highland_skarn",
+  "color": "#E26D77",
+  "sound_family": "stone",
+  "base_pitch": 1.55
+}

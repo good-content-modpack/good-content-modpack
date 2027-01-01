@@ -32,7 +32,7 @@ class Finds(unittest.TestCase):
 
     def test_novice_glyphs_use_only_shared_supply_roots_and_castable_tier_one_items(self):
         plan = load(ROOT/'scripts/loot/rewards.json')
-        pools = {'novice_form': .25, 'novice_glyph': .40}
+        pools = {'novice_form': .05, 'novice_glyph': .10}
         expected = {
             'novice_form': {'touch', 'self', 'projectile'},
             'novice_glyph': {'light', 'break', 'launch', 'gust', 'pull', 'leap', 'bounce',

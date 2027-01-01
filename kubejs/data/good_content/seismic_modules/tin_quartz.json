@@ -1,0 +1,9 @@
+{
+  "name": "Tin Quartz Module",
+  "signal_name": "Tin Quartz",
+  "icon": "ore_deposits:small_ore_chunk_tin_quartz",
+  "block_tag": "good_content:seismic/tin_quartz",
+  "color": "#77BEFF",
+  "sound_family": "crystal",
+  "base_pitch": 1.35
+}

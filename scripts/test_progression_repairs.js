@@ -102,7 +102,13 @@ function run(manufacturing) {
     assert.equal(recipe.inputItems[0].item.item, 'bloodmagic:blankslate')
     assert.equal(recipe.inputItems[1].item.tag, 'kubejs:formal_magic/glyph_origin/' + id.split(':glyph_')[1])
   }
-  assert.equal(catalyst('break').nbt.Material, 'tconstruct:bronze')
+  const breakGlyph = output.get('kubejs:formal_magic/ars/glyph/break')
+  assert.equal(breakGlyph.exp, 27)
+  assert.deepEqual(breakGlyph.inputItems, [
+    { item: { item: 'bloodmagic:blankslate' } },
+    { item: { tag: 'kubejs:formal_magic/glyph_origin/break' } },
+    { item: { tag: 'kubejs:dirt_like' } }
+  ])
   assert.equal(catalyst('amplify').item, 'wom:diamond_greataxe')
 
   // One altar entry preserves the Axiom's tier override for both legacy and new swords.

@@ -24,6 +24,8 @@ Use `Parent (fork): Subtitle` for forks and substantial source ports. Name all s
 
 | Repository | Local history evidence |
 |---|---|
+| automated-excavation-fuel | `2a79703` Forge excavation fuel implementation; AGPL-3.0-or-later |
+| unsolicited-advice | `fd0c179` behavior-triggered visitors, leaflets and opt-outs; Forge metadata declares All Rights Reserved, review redistribution separately |
 | underwater-city-dimension | `df2eebe` isolated Better Content prototype and project README |
 | the-deep-void-the-sleeper | `43b95d4` The Sleeper encounter, client presentation and fixtures |
 | complicated-bees-visible-foraging | `ca00dac` colony swarm extraction |

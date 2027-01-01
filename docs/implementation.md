@@ -8,13 +8,17 @@ Worklane checks out [Good Content](https://github.com/good-content-modpack/good-
 
 ### Build And Deploy
 
+**For PT builds and qualification, start with the [operator runbook](releasing.md#start-here).** PT builds and checks freeze committed sources and stage providers in private checkouts. Do not manually deploy JARs into the live pack as a PT preparation step. The instructions below describe individual repository work and the separate flag-only route.
+
 Run the listed validation and staging command from the custom-mod repository. `stageRuntimeJar` writes the deployable reobfuscated JAR to the canonical `build/libs/` path shown below.
 
 Copy that JAR into `../../good-content-modpack/mods/` only when deployment is explicitly requested, removing a superseded version of that custom mod. Do not deploy development-mapped or sources JARs. Repository-local validation alone does not authorize deployment, packaging or pack-level testing.
 
 For ordinary pack implementation changes, run `./gradlew test` and `git diff --check` as relevant. Local verification is separate from Smoke, Overworld Tele Soak, full Tele Soak and fresh-distribution acceptance; none automatically runs all source-repository suites. Packwiz refresh belongs only to explicit fresh-distribution preparation after deployment settles.
 
-An explicitly requested fresh distribution uses `./release.main.kts`. The ordinary source-aware route stages changed active runtime sources in dependency order with `stageRuntimeJar` (not `clean` or `verifyFull`), reuses matching bundled artifacts, refreshes Packwiz and packages exactly once. By default it runs **no** runtime tier and writes `package-ready.json` for the unchanged ZIP pair. Select `--runtime-tiers smoke` for Smoke-certified `ready.json`; `--runtime-tiers overworld-tele-soak` and/or `tele-soak` opt into other complete tests on the same pair. A ready marker requires selected Smoke to pass, and never implies unrun tiers. The stricter `--fresh-source-plan` route requires a fresh qualified source and raw JAR for **every** approved active mod, including separately qualified World Management/supervisor bytes, even for a package-only candidate. The earlier permission for an **incomplete Cooking JAR** applied to the existing unchanged installed candidate, not to the next source release. Cooking is absent from the active manifest, local runtime set and Packwiz index. Candidate archives must exclude its old JAR; never mix it with the replacement owners. Historical pass-through evidence never qualified Cooking gameplay or World Condenser. There is no `--skip-tests`, legacy Debug selector or targeted-release bypass. For a real all-source rebuild on the non-strict route, set `BC_RELEASE_FORCE_REBUILD_ALL=1` and supply the nonshipping Hazards API fixture described in [fresh distributions](testing.md#fresh-distributions-explicit-optional-runtime-tiers). The current Cooking-retired source route rejects `--use-bundled-mods`. Independent visual review is a separate optional tier; see [testing](testing.md#smoke-overworld-tele-soak-tele-soak-and-fresh-distributions).
+Bare `./release.main.kts` starts [flag-only packaging](testing.md#fresh-distributions-explicit-optional-runtime-tiers), with **no** runtime tier by default. For a real all-source rebuild on the non-strict route, set `BC_RELEASE_FORCE_REBUILD_ALL=1` and supply the nonshipping ChemLib Hazards and Celestial Events API fixtures described there. That does not select [strict `--fresh-source-plan` qualification](testing.md#strict-qualified-fresh-source-candidate) or [independent visual review](testing.md#independent-visual-tier-optional-separate-invocation).
+
+Cooking is retired. Candidate archives must exclude its old JAR; never mix it with the replacement owners. Historical pass-through evidence never qualified Cooking gameplay or World Condenser. The current source route rejects `--use-bundled-mods`. There is no `--skip-tests`, legacy Debug selector or targeted-release bypass.
 
 The machine-readable active set is `gradle/active-custom-mods.json`. Its `dependsOn` graph orders typed providers before consumers; existing bundled providers seed release staging, and newly staged active providers replace them before consumers build. Optional compile-only fixtures can be supplied through `BC_RELEASE_COMPILE_FIXTURE_DIR`; they are recorded build inputs, never implicitly activated or deployed. Celestial Events is no longer active. Fonts, Spirit Commerce and World Management still compile against its optional API; use the [nonshipping fixtures](testing.md) rather than restoring the runtime mod.
 
@@ -70,13 +74,13 @@ checkout is unchanged, changed, or based on a legacy JAR without an identity. Pr
 
 Maintain [Custom mod origins](custom-mod-origins.md) alongside the active manifest. It distinguishes original projects, maintained forks and unresolved source histories.
 
-The next-source candidate has **51 custom projects** (50 shared, including Unsolicited Advice, and one client-only) in `gradle/active-custom-mods.json`. Nuclear Engineering is restored with Industrial Heat and ZeroCore. Seasonal Daylight and Mining Lamp remain removed. Arena Trials, Buried Encounters, Celestial Events and Exploration Load Control remain outside the runtime. The seasonal sky clock no longer adjusts the daylight fraction or extends the day; do not reset the Serene Seasons calendar. Keep the nonshipping Celestial Events API fixture for the three consumers above. This is not a save migration or a qualified distribution. Keep prior builds and full backups together. Do not load an existing world with missing reactor blocks, fluids, inventory items or encounter state without a recovery review on a copy. Electrochemistry and Arena Trials were removed from the active checkout on 2026-11-17 at the user's request; their source repositories and previous distributions are preserved. Only the Electrochemistry JAR and its two recipes are retained under Packwiz-excluded `disabled/electrochemistry-arena/`. This is not an existing-save migration: do not load a save with reserved Electrochemistry inputs, its registered fluids/items, Arena blocks/rewards or pending match snapshots without a separate recovery review. The candidate also excludes Dynamic Trees Dimension Compat, includes Seasonal Trees, and retains experimental Abyssal City. Better Spaceflight is retired; the old local JAR is kept outside the export under `disabled/better-spaceflight/` and the merged source archive is private. Creating Space 1.7.21 is a pinned third-party download, not an active custom build. Abyssal City uses `verifyGeneration` and a controlled reobfuscated output. All included source-owned JARs, including unchanged providers, require a fresh isolated rebuild with source/provider/artifact provenance for this consolidation. Finite Water and Undergarden remain excluded. No gameplay qualification, world migration or source-test result follows from manifest membership.
+The next-source candidate has **52 custom projects** (51 shared and one client-only) in `gradle/active-custom-mods.json`. Nuclear Engineering is restored with Industrial Heat and ZeroCore. Seasonal Daylight and Mining Lamp remain removed. Arena Trials, Buried Encounters, Celestial Events and Exploration Load Control remain outside the runtime. The seasonal sky clock no longer adjusts the daylight fraction or extends the day; do not reset the Serene Seasons calendar. Keep the nonshipping Celestial Events API fixture for the three consumers above. This is not a save migration or a qualified distribution. Keep prior builds and full backups together. Do not load an existing world with missing reactor blocks, fluids, inventory items or encounter state without a recovery review on a copy. Electrochemistry and Arena Trials were removed from the active checkout on 2026-11-17 at the user's request; their source repositories and previous distributions are preserved. Only the Electrochemistry JAR and its two recipes are retained under Packwiz-excluded `disabled/electrochemistry-arena/`. This is not an existing-save migration: do not load a save with reserved Electrochemistry inputs, its registered fluids/items, Arena blocks/rewards or pending match snapshots without a separate recovery review. The candidate also excludes Dynamic Trees Dimension Compat, includes Seasonal Trees, and retains experimental Abyssal City. Better Spaceflight is retired; the old local JAR is kept outside the export under `disabled/better-spaceflight/` and the merged source archive is private. Creating Space 1.7.21 is a pinned third-party download, not an active custom build. Abyssal City uses `verifyGeneration` and a controlled reobfuscated output. All included source-owned JARs, including unchanged providers, require a fresh isolated rebuild with source/provider/artifact provenance for this consolidation. Finite Water and Undergarden remain excluded. No gameplay qualification, world migration or source-test result follows from manifest membership.
 
 | Local checkout | Mod ID | Runtime artifact | Local validation and staging |
 |---|---|---|---|
 | [staaaaaaaaaaaack-fork-dynamic-item-load-management](https://github.com/good-content-modpack/staaaaaaaaaaaack-fork-dynamic-item-load-management) | `staaaaaaaaaaaack` | `staaaaaaaaaaaack-fork-dynamic-item-load-management-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar`; replaces upstream on both sides. ItemPhysic Lite is a separate client-only download. |
 | [first-person-particle-culling](https://github.com/good-content-modpack/first-person-particle-culling) | `first_person_particle_culling` | `first-person-particle-culling-1.0.0.jar` | `./gradlew verifyFull stageRuntimeJar`; client only. Never ship the separate `-Pfixture` test driver. |
-| [tinkers-construct-and-create-machine-parts-and-performance](https://github.com/good-content-modpack/tinkers-construct-and-create-machine-parts-and-performance) | `machine_parts` | `tinkers-construct-and-create-machine-parts-and-performance-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar`; local staged JAR identifies `4c4c3722`; staging does not qualify gameplay |
+| [tinkers-construct-and-create-machine-parts-and-performance](https://github.com/good-content-modpack/tinkers-construct-and-create-machine-parts-and-performance) | `machine_parts` | `tinkers-construct-and-create-machine-parts-and-performance-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar`; Build 199 checkout cache stamp `d1cbfaebbe`, not a gameplay qualification |
 | [powered-chunk-loaders](https://github.com/good-content-modpack/powered-chunk-loaders) | `powered_chunk_loaders` | `powered-chunk-loaders-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar` |
 | [malum-spirit-shard-trading](https://github.com/good-content-modpack/malum-spirit-shard-trading) | `spirit_shard_trading` | `malum-spirit-shard-trading-1.0.1.jar` | `./gradlew verifyFull stageRuntimeJar`; resident/settlement simulation and Player Stalls removed from the source candidate; private [better-villager-society](https://github.com/geraldsummers/better-villager-society) is a non-compiling, non-packaged preservation snapshot, not an active dependency |
 | [complicated-bees-visible-foraging](https://github.com/good-content-modpack/complicated-bees-visible-foraging) | `visible_foraging` | `complicated-bees-visible-foraging-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar`; deploy with the BC Fixes build that no longer registers colony particles. Roll back both JARs together. |
@@ -88,6 +92,8 @@ The next-source candidate has **51 custom projects** (50 shared, including Unsol
 | [inventory-and-status-journal](https://github.com/good-content-modpack/inventory-and-status-journal) | `status_journal` | `inventory-and-status-journal-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar` |
 | [scout-your-spawn](https://github.com/good-content-modpack/scout-your-spawn) | `scout_your_spawn` | `scout-your-spawn-1.0.0.jar` | `./gradlew verifyFull stageRuntimeJar` |
 | [lineage-world-succession-and-inheritance](https://github.com/good-content-modpack/lineage-world-succession-and-inheritance) | `lineage` | `lineage-world-succession-and-inheritance-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar` with reviewed World Axiom API fixtures |
+| [automated-excavation-fuel](https://github.com/good-content-modpack/automated-excavation-fuel) | `automated_excavation_fuel` | `automated-excavation-fuel-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar`; automated digging fuel and break payouts |
+| [unsolicited-advice](https://github.com/good-content-modpack/unsolicited-advice) | `unsolicited_advice` | `unsolicited-advice-0.1.0.jar` | `./gradlew verifyFast stageRuntimeJar`; visits, leaflets and starter guidance |
 | [create-speed-based-train-fuel-use](https://github.com/good-content-modpack/create-speed-based-train-fuel-use) | `speed_based_train_fuel` | `create-speed-based-train-fuel-use-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar` |
 | [create-transmission-losses](https://github.com/good-content-modpack/create-transmission-losses) | `transmission_losses` | `create-transmission-losses-0.1.0.jar` | `./gradlew verifyFull stageRuntimeJar` |
 | [depth-scaled-cave-encounters](https://github.com/good-content-modpack/depth-scaled-cave-encounters) | `depth_scaled_cave_encounters` | `depth-scaled-cave-encounters-0.2.1.jar` | `./gradlew verifyFull stageRuntimeJar` |
@@ -168,6 +174,8 @@ some kinetic transmission demand, but that alone does not establish an air/elect
 
 #### Functional acquisition audit boundary
 
+Native cost comparisons below describe inputs before pack rewrites. The [brass list](../kubejs/config/brass_inputs.json) and [workshop exceptions](../kubejs/server_scripts/compat/reviewed/bronze_workshop.js) run before the [stock rewrite](../kubejs/server_scripts/compat/reviewed/stock_identity.js). Remaining ordinary iron ingots, nuggets and storage blocks (including tags in queued recipes) become bronze. This does not change plate, machine or equipment IDs. The [English names](../kubejs/assets/zz_lineage_workshop/lang/en_us.json) call Create's `iron_sheet` a **Bronze Sheet** even though recipes still reference `forge:plates/iron`.
+
 The [Create/addon family ledger](progression.md#create-and-addon-acquisition-audit--source-only-not-a-retier)
 reconciles native recipe IDs, pack JSON overrides, KubeJS removals/replacements,
 and conditional Manufacturing/fallback branches at **source level**. Its
@@ -197,7 +205,7 @@ optional mods and loaded recipes. The earlier isolated Create/Sifter core checkp
 processes and casting were also authored; PLA/PP production, downstream consumers, bootstrap
 and combined Hazards propylene identity remain unverified. Generic plastic alternatives remain.
 
-Shared `20_powered_works.js` retains millstone stone, press iron block, and all four alloys
+Shared `20_powered_works.js` retains millstone stone, the press block (bronze after rewriting), and all four alloys
 in the mechanical-pump root while adding consumed working parts where applicable. Mixer
 consumes and binds its **configured native whisk** rather than discarding whisk settings or
 adding another handle. The no-Manufacturing shapes remain pack progression but have **not**
@@ -240,7 +248,7 @@ but loaded serializer/RecipeManager behavior is unverified. Native
 (chance 5) and shaft (chance 2) byproducts. Recipes-create saved an exact-ID
 conditional adaptation adding one **consumed handle per native loop (five handles
 per five-loop batch)** while retaining the gold plate, five each of cogwheel,
-large cogwheel and iron nugget, all 15 original operations, all nine weighted
+large cogwheel and nugget (bronze after stock rewriting), all 15 original operations, all nine weighted
 results and the unchanged no-Manufacturing recipe. That five-handle cost is an
 explicit new gameplay tradeoff, not a one-time handle charge. Its isolated pinned
 Create-archive source unit passed 2/2; it does **not** prove Forge condition
@@ -318,10 +326,10 @@ using a 3×4 Create mechanical craft: each keeps its full previous Certus-gated
 construction-only modules consume a large plate; high speed/extraction consume
 a handle and use a bounded native-ID serializer that bakes new settings while
 retaining the medium predecessor's unrelated native NBT. Medium speed likewise
-uses that serializer to keep its full-grid native iron/sugar cost and consume a
+uses that serializer to keep its full-grid ingot/sugar cost and consume a
 handle; the partly empty low speed/extraction and medium extraction grids retain
-their native redstone/iron counts by moving the displaced ingredient into a free
-slot. Medium extraction also copies the low predecessor's native NBT. The
+their native counts by moving the displaced ingredient into a free slot. The two
+medium recipes take brass ingots after the pack rewrite. Medium extraction also copies the low predecessor's native NBT. The
 without-Manufacturing hand crafts are unchanged. The mechanical-crafter
 dependency, compiled serializer, metadata preservation and all alternate module
 routes require progression and loaded-recipe review before any ID is promoted.
@@ -330,7 +338,7 @@ Source-only Create recipe cost repairs also keep the native iron/stone/copper in
 alongside consumed parts for drill, saw, millstone, press, whisk, harvester,
 fluid tank, both fluid-pipe orientations, hose pulley, fluid valve, plough and
 propeller. The actual powered-works whisk override also retains its second
-original iron ingot beside the handle. In the four-blade
+ingot beside the handle (bronze after rewriting). In the four-blade
 propeller grid the native four iron plates occupy the cardinal positions and
 four blades occupy the corners. All changed part-slot bindings and extra-cost
 routes remain uncompiled and unloaded; do not infer effective acquisition,
@@ -355,28 +363,19 @@ loaded availability proofs.
 
 Earlier powered-works constructs are not silently moved to precision_factory:
 the actual propeller override now consumes its four native iron plates in
-addition to four real blades and the shaft; water-wheel and large-water-wheel
-roots consume all five Skyroot logs, four iron ingots and their shaft or wheel,
-with one of those logs first marked by a physically consumed tool handle. The
-windmill bearing retains both native Skyroot logs and puts its tool binding in
-a vacant row. The no-Manufacturing shapes and yields remain unchanged. The
-marked log is tied to the wheel route, not a new registry component; its
-source-only crafting/ingredient behavior remains unverified. In the optional
-eternal_engine world axiom, any plank species can pay the eighth original plank
-and the binding before the marked plank enters the original full grid. The
-optional captive_hearth route similarly prepares an eight-brick/furnace bill,
-then attaches a consumed large plate to a rated thermal firebox at the early
-crafting station. No-Manufacturing world-axiom branches are unchanged.
+addition to four real blades and the shaft. With Manufacturing, [each wheel](../kubejs/server_scripts/progression/20_powered_works.js)
+takes four Skyroot logs, three bronze ingots and a Tool Handle around a shaft
+(small) or the small wheel (large). The windmill bearing takes two Skyroot logs,
+a casing, shaft and binding. No marked log is needed. Two [optional world axioms](../kubejs/server_scripts/99_world_axioms.js)
+also fit their parts directly: `eternal_engine` uses seven planks and a binding
+around the small wheel's center, and `captive_hearth` uses seven bricks, a furnace
+and a Large Plate for a rated thermal firebox.
 
-The early Sifter now pays both native sticks and its Nether-brick gate in a
-marked existing-identity brick before its two real tool handles are installed.
-Four tier-specific meshes pay the full eight-stick/center-material bill in a
-marked existing-identity stick before a mandatory four-handle configuration;
-the original BM stock-output alternatives have been removed. The brass Sifter
-pays all original brass plates/ingots/redstone in a marked redstone precursor,
-then consumes its predecessor and two real handles so the predecessor rating
-can be retained. These marks do not add registry components or claim tested
-KubeJS/Forge ingredient behavior; no-Manufacturing forms remain unchanged.
+The [Manufacturing Sifter recipes](../kubejs/data/createsifter/recipes/) require no marked precursors.
+The early Sifter takes two sticks, a Nether Brick, two Tool Handles, two planks,
+an Andesite Casing and a Cogwheel. Each mesh takes four sticks, four handles and
+its center material. The Brass Sifter consumes the predecessor, two handles,
+one brass plate, four brass ingots and redstone. Check part retention in game.
 
 The three PNCR drill-bit thermo exact-ID branches now require their original
 ingot/block tag paid together with a pick head, retaining original lubricant,
@@ -392,15 +391,14 @@ receipts; any other loaded alternate acquisition remains unreviewed.
 
 AE2 source-only exact-ID alternatives now cover both native energy-acceptor
 roots and the cable-to-interface/pattern-provider conversions with consumed
-plates while keeping their original input costs. Pretty Pipes' effective
-Certus/Sky-Stone pressurizer override and its native-ID fallback now pay the
-original fourth iron ingot along with the rated tough handle in a 3×4 craft;
-the high-speed-module predecessor remains an input. Quark's precision_factory
-crafter already requires a Create mechanical crafter: its Manufacturing branch
-now uses that available station for all five original iron ingots plus two
-construction parts, without adding a material-performance setting. The
-iron-workshop shaft batch keeps two iron ingots and eight outputs while paying
-one tool handle; workshop cogwheel and large-cogwheel alternatives pay their
+plates while keeping their original input costs. With Manufacturing, Pretty Pipes' pressurizer takes four brass ingots,
+four high-speed modules, Sky Stone and a rated Tough Handle in a 3×4 craft.
+Quark's crafter consumes a Mechanical Crafter, crafting table, redstone, Tool Handle,
+Large Plate and five brass ingots. The [assembly pass](../kubejs/server_scripts/progression/assembly_lines.js)
+turns the first ingot into a stonecut blank and deploys the remaining inputs;
+[brass substitutions](../kubejs/server_scripts/compat/reviewed/ingot_rewrites.js) apply to both steps. The
+`workshop/iron_shaft` batch consumes two bronze ingots and one tool handle
+for eight shafts; workshop cogwheel and large-cogwheel alternatives pay their
 native shaft/planks and an additional handle. The effective workshop
 mechanical-bearing branch now keeps its slab, casing and shaft while consuming
 an additional handle. No-Manufacturing workshop roots
@@ -509,9 +507,9 @@ applies. For the scope and limits of the source tests, see the [Manufacturing so
 
 ### Recipe-only Cooking policy
 
-`kubejs/config/cooking_recipes.json` retains the historical `better_cooking:recipe_policy.v1` schema as pack-owned recipe data, **not** as an active Cooking gameplay qualification. `84_cooking_recipes.js` is the sole installer; `83_culinary_policy.js` is inert and its former source is archived under `docs/historical/`. The exhaustive `culinary_policy.json` is historical data, not read by the live installer. The 84 script checks only the recipes it changes (including queued creamy fig chicken), validates all definitions before mutation and preserves exact queued-object removal. The new pack-owned pure source check is `scripts/check_cooking_recipes.py`; the former Cooking repository tooling remains historical, not a required active mod or cookbook compiler. No source check proves live serializer acceptance or runtime tag membership.
+`kubejs/config/cooking_recipes.json` retains the historical `better_cooking:recipe_policy.v1` schema as pack-owned recipe data, **not** as an active Cooking gameplay qualification. `84_cooking_recipes.js` is the sole installer; `83_culinary_policy.js` is inert and its former source is archived under `docs/historical/`. The exhaustive `culinary_policy.json` is historical data, not read by the live installer. `84_cooking_recipes.js` checks only the recipes it changes (including queued creamy fig chicken), validates all definitions before mutation and preserves exact queued-object removal. The new pack-owned pure source check is `scripts/check_cooking_recipes.py`; the former Cooking repository tooling remains historical, not a required active mod or cookbook compiler. No source check proves live serializer acceptance or runtime tag membership.
 
-The pack's recipe policy defines **84 exact-ID redirects**: the existing 26 deterministic knife cuts (104 pack-owned model stages), 21 stockpot routes, 20 wok routes, 15 flour/dough or dependency redirects, plus **two distinct fixed KC wok ports** of pineapple fried rice and market fried rice. Each preserves its own six paid ingredients, explicit bowl carrier and one original feast-block output. KC oil/stirring and native XP differ from FD cooking-pot processing; no feast-serving quality inheritance is claimed. Specialist/conditional/bulk alternatives and already KC-gated recipes remain unchanged. Verify the policy in the exact packaged pair before attributing these definitions to a runtime result.
+The pack's recipe policy defines **85 exact-ID redirects**: 26 deterministic knife cuts (104 pack-owned model stages), one `fruitsdelight:cutting/pineapple` cut (six slices, no planting stock), 21 stockpot routes, 20 wok routes, 15 flour/dough or dependency redirects, plus **two distinct fixed KC wok ports** of pineapple fried rice and market fried rice. Each preserves its own six paid ingredients, explicit bowl carrier and one original feast-block output. KC oil/stirring and native XP differ from FD cooking-pot processing; no feast-serving quality inheritance is claimed. Specialist/conditional/bulk alternatives and already KC-gated recipes remain unchanged. Verify the policy in the exact packaged pair before attributing these definitions to a runtime result.
 
 Flour/dough producers use Kaleidoscope items with old-stock alternatives and additive wheat flour/dough tags. Slime-ball and Power Grid circuit-board consumers accept canonical dough without changing nonfood outputs, sequence steps or loops. Native retention is recipe-specific: probabilistic cuts, competing native cut formats, wild-crop acquisition, axe cuts, baking mats, distinct desserts/beverages/feasts, final plating, specialist processes, drying and nonfood infrastructure are preserved. Pineapple fried-rice routes retain their required bowl rather than silently losing it through Kaleidoscope's implicit stir-fry carrier lookup. Retained routes record source facts and same-output comparisons; unknown serializers fail review rather than receiving a blanket fallback. Registered items and FD/addon infrastructure stay installed. No new food properties, preservation/canning, intake profiles, custom preparation stages or physiology gates are introduced.
 
@@ -531,6 +529,10 @@ These changes are in source or pack data. The checks below concern preparation, 
 
 ### Saves and multiplayer
 
+- **The Sleeper — before the friends’ Lineage world.** The [internal testing override](../defaultconfigs/the_sleeper-server.toml) enables a fixed 20-second delay. Confirm whether to enable the encounter and restore `wakeDelaySeconds = 0` for randomized 60–90-second timing before shared play. On disposable copies check moving targets, multiplayer handoff, excavation cost, drops, interrupted grabs and spectator entry. Players can lead it through another base. Back up first: disabling it cannot restore terrain, machines or inventories.
+- **Heart Fragments and Blood Magic.** Verify the candidate actually contains both source fixes from `per-life-rpg-stats`: capture the greater of peak and current XP before reset, and block victim sacrifice even with existing equipment. Peak 30 → spend down to 10 → reconnect → final death must pay 28 fragments once, not 4. Check a last-moment gain, no payment on revival, fresh peak next life and preservation of outstanding entitlements. Test first slate access without deliberate death, a minimum heart in a fresh altar versus piped throughput, Incense Altar self-sacrifice, mob and automated sacrifice, dependent runes and Sacrificial Tradition. Preserve existing hearts, LP, transfers and saves.
+- **Manual machine crafting — unresolved.** Obtain the failing build, grid and part materials for [row 11](backlog-source-handoff-2026-11-16.md). Build 71 did not reproduce the failure with supported presses and sifters. The wooden large plate was unsupported; do not relax material checks on that evidence.
+
 - **Fresh worlds only.** Keep older worlds with their original distributions. Midgard, Ironstone removal, the wild fruit handoff and finite extraction do not provide backfill or migration. Do not regenerate explored chunks. Compare watershed settings and old/new terrain seams on disposable copies before considering any upgrade.
 - **Upgrade safety.** Back up the stopped server’s world, config and distribution together. For compatible anchor upgrades, merge only `[loading]` from `defaultconfigs/powered_chunk_loaders-server.toml` into the corresponding world `serverconfig`; preserve buffers and saved hardware. Review `coordinateScale` in `config/timed_expeditions/fonts/nether.json` (1.0 for the new mapping); preserve existing arrival sites. Rehearse on a stopped copy. Restore matched backups rather than removing registered blocks or seasonal foliage code from a live save.
 - **Drops.** Before reverting the item-load fork, recover dropped piles; upstream may expire them on load. Check multiplayer pickup, sustained item load, TaCZ rendering and frame times. Resolve the ItemPhysic Lite 1.6.13 license discrepancy (Forge JAR LGPL-3.0-only versus Modrinth LGPL-2.1-only) before redistribution.
@@ -538,11 +540,21 @@ These changes are in source or pack data. The checks below concern preparation, 
 
 - **Ore margins and cores — fresh worlds only.** Old shared-state cores have no migration. Restore the matching pre-update pack and save together for rollback. The [processing rules](progression.md#processing-depth) distinguish standalone cores from host-specific margins. The `ironstone/split-04` probe and Smoke `20261214T005947Z-4141225` used disposable fixtures; Smoke replaced the geology JAR in Build 131. The 18 intact-core recipes were checked in a recipe dump, not by running the machines.
 - **Scout Your Spawn.** Check operator and console permissions, multiplayer recovery and persistence across restart. Restore only verified stacks to empty slots of their online owner. With two clients, check first-life marker visibility, particle readability and comfort, multiple nearby markers and deactivation. After relocation, verify delayed conversion to crying obsidian across restart, only in loaded chunks and never for another owner’s marker (including offline owners) or a replaced block. Restore a pre-update backup to undo conversions.
-- **Death’s Door and Scout Your Spawn.** Update server and clients together (Scout Your Spawn protocol 9). Test watch entry and failure recovery, reconnects and restart with two clients and pack inventories. Watching must not transfer items. K returns home with retained gear. Shift+K starts irrevocable scouting from home and leaves that gear in a public cache there. Invalid landings must preserve scouting and the cache. Check distant terrain, immediate flight and private cues without position resets or repeated cues on reconnect. Before rollback, finish watches and reselections, back up the save and revert both mods together.
+- **Death’s Door and Scout Your Spawn.** Use the same Scout artifact on both sides. `ClassSelectorNetwork` at `38bbd7f974` requires protocol **13** in both directions. The Build 199 checkout's cached `scout-your-spawn-1.0.0.jar` (`95b58a05c9`) uses **9**; the filename alone does not establish compatibility. Test watch entry and failure recovery, reconnects and restart with two clients and pack inventories. Watching must not transfer items. K returns home with retained gear. Shift+K starts irrevocable scouting from home and leaves that gear in a public cache there. Invalid landings must preserve scouting and the cache. Check distant terrain, immediate flight and private cues without position resets or repeated cues on reconnect. Before rollback, finish watches and reselections, back up the save and revert both mods together.
 - **Last body.** Check that two clients see the same skin and placement on ejection and after reconnect, only for online owners in loaded chunks within 64 blocks in the same dimension. Check replacement on the next death and dimension changes. Revert both sides together for owner-only rendering.
 - **Encounter debugging.** Check full-pack timing and a mid-run restart for [Depth Director](../../mod_source/depth-scaled-cave-encounters/docs/playtest-qualification.md) and [Pillager Campaigns](../../mod_source/pillager-scouts-and-hunting-parties/docs/playtest-qualification.md). The isolated campaign checks used staged route evidence. Stopping a debug run cannot undo damage.
 
 ### Gameplay and presentation
+
+These changes are in source. Isolated Forge fixtures and screenshots do not qualify a packaged client/server pair.
+
+- **Windmills.** Check smoothed Weather2 capacity, brief lulls, sustained calm shutdown, sail-based RPM while turning and restart on a shared Create network near capacity.
+- **Prestige paperwork.** Verify one anonymous seven-item clipboard per player on initial arrival and in each successor world. Check opt-out, full-inventory retry and no repeat on disposal, death, reconnect or restart.
+- **Exposure.** Verify mechanical camera assembly regardless of generator, silver dust for every film, optional plastic yields, extra color processing and manual/Create development without brewing. Check stock, referrals, old rolls, image data, printing, copying, albums and multiplayer sharing.
+- **Overworld bee nests.** Check species coverage, duplicate placements, valid nests and search distance on new terrain. No guarantees per tree, retrofits or changes to cave, dimensional or bred bees.
+- **Local Market.** Six client scenes reviewed. Verify Get/Pay, merchant and availability at supported scales, eight-block range and selection followed by purchase. Test stale results, competing buyers, departing merchants, persistence, prices and inventory.
+- **Shared stamina.** The native server fixture covered ParCool/Epic Fight balance, restoration, exhaustion and cooldown. Check actual action packets, dash and combat costs, Diet, mode changes, lag, reconnect and respawn. Expect one ParCool bar, one recovery clock and no duplicate charges or stale overwrites.
+- **Saturation recovery.** A registered survival player exercised hunger-first healing, direct writes, clamping, depleted reserves, Regeneration, stacked Instant Health pulses and the first 80-tick recovery on the rebuilt Diet/Death’s Door pair. Check one saturation per actual hunger point or HP, one ordinary point per 80 ticks, gamerules, eating at full hunger, magic, fractional drinks, repeated Instant Health doses, spice and nested writes. Keep brewing disabled. Verify injury locks, treatment, revival, respawn and no charge for blocked gains, saved state or initialization.
 
 - **Dimensional Fonts.** Test sustained group fueling without the Pourer cap and tank persistence after restart. Expect 48 charge per mB and 1,000 mB water per basin batch.
 - **Progression.** Check [Part Builder costs](progression.md#prelude--primitive-workshop) and repairs in game, including two matching shards per unit. Run the wood-and-stone Create Millstone, small Cogwheels and Hand Crank in world. See [metal finishing and crushed grout](progression.md#processing-depth) and the [lining split plan](crushed-lining-split-plan.md) for the 92 ordinary sift inputs and four added whole-obsidian Wheels routes. Check actual consumers and reassembly loops.
@@ -552,6 +564,18 @@ These changes are in source or pack data. The checks below concern preparation, 
 - **Wild nests.** Check cosmetic trips to loaded blocks matching the default flower gene and circling without a match. Keep scan and particle budgets unchanged. Rollback restores nest loops.
 - **First-Person Particle Culling.** Isolated checks covered hiding within 0.5 blocks, fading through 1 block and unchanged third-person rendering. Custom renderers may ignore opacity. Remove the client JAR to roll back.
 - **Rail Beetle.** See the [crawler comparison](../../feature-labs/rail-beetle-visual/evidence/crawler-comparison.png), [isolated rendering fixture](../../feature-labs/rail-beetle-visual/evidence/crawler/metadata.json) and [26 approved upgrade icons](../../feature-labs/rail-beetle-visual/upgrade-icon-review/contact-sheet.png). Reverting the renderer and textures requires no world rollback.
+
+- **Grounded melee.** Cross-Mod Fixes verified [the iron-tool correction](progression.md#weapon-balance-philosophy) on all 39 items and 87 measured phases with the pack’s actual definitions. The fixture checks native contact distances, damage-source output, sprint and airborne exclusions and unchanged tool stacks. Before release, check actual damage to armored targets, skill and alternate-style selection, throws, Bonk, projectile speed and the sprint signature on the packaged pair. Removing only `cross_mod_fixes:combat/grounded.json` restores native budgets after reload.
+
+### Returning trees
+
+Wild Fruit Trees stores an optional `earnedThrough` game-time watermark beside each root’s existing credit. Missing history starts on observation; wall-clock time and repeated same-tick loads do not buy fruit. The cap stays at two replacements. Only successful native placements spend credit. Back up the entire world before upgrading: older strict root-ledger readers may reject the added field. Restore the matching save and mod versions together rather than editing the ledger.
+
+Seasonal Foliage’s `work.treeReturnLimit` is **zero by default**. Use a disposable copy for opt-in. The Overworld allowlist is oak, birch, cherry, apple oak and tropical acacia. The pack sets apple oak to `UNCHANGED`: it can record structural work without joining the seasonal canopy queue. Wild Fruit Trees still owns fruit credit; this does not enable leaf changes or blossom overlays. Each chunk tracks up to 16 interior roots with bounded wood (at most 24 connected branch blocks). Sampling follows native section selection and growth folding for at most 24,000 missed ticks; larger gaps, rate changes, inconsistent season clocks and dormant intervals do not earn structural work. The chunk stores root identities, seeds and cursors. A pending interval takes priority over new work. One native growth call per server tick may use spare canopy budget, only with the surrounding 5×5 chunk area already published. Missing neighbors defer; invalid wood or soil cancels the attempt. Evergreen controls remain native.
+
+In 36 oak pairs after eight opportunities each, loaded controls added 112 vertical branch blocks and returning trees added 108. This compares matched native opportunities, not elapsed-time multiplayer growth. A separate two-JVM `partialGrowth` fixture saved a half-used interval, resumed exactly one remaining charge, checked for replay and verified birch spring restoration. The first server tick may resume sampled work while the season clock is stationary; it cannot mint work. Birch and cherry shared a chunk in the native fixture; spruce stayed outside the scheduler.
+
+The isolated `-PwithReturnFixture=true verifyNativeLog` run loaded the pack’s `UNCHANGED` apple-oak profile and Unloaded Activity 0.6.3. Its random-tick handler recognized wheat but not the apple root. Apple oak deferred without loading a missing neighbor and resumed when the ring was available. A missing cursor and a severed trunk both invalidated the receipt. Acacia used a savanna biome and the wet-season clock. A separate fixture released its tick ticket for 4,096 game ticks, checked actual unload, then recovered all 16 oak identities and settled 21 sampled opportunities. That count varies with root identities; the fixture does not inject clocks or expected work. Before rollout, qualify real multiplayer travel, the full pack’s fruit and foliage interactions, interrupted saves, canopy damage, server costs and client visibility. Disable structural catch-up by setting the limit to zero, **not** by removing Seasonal Foliage from a world with outstanding canopy restoration.
 
 ## Current Implementation Manifests
 
@@ -566,7 +590,7 @@ Complicated Bees forage flights and wild-nest loops are owned by `complicated-be
 
 KubeJS executes JavaScript recursively under `kubejs/client_scripts`,
 `kubejs/server_scripts` and `kubejs/startup_scripts`. The current candidate has
-**124 executable-root JavaScript files**: 11 client, 97 server and 16 startup.
+**145 executable-root JavaScript files**: 10 client, 111 server and 24 startup.
 See the [script summaries](../kjs-script-summaries.md) for their roles. This is a file inventory, not a claim that every loaded script installs a
 live recipe: the duplicate logistics path is inert, and some scripts are conditional.
 The current aerospace script is active with Creating Space.
@@ -582,7 +606,7 @@ a staging area inside an active root.
 
 | Surface | Runtime authority | Pack-owned boundary |
 | --- | --- | --- |
-| Five power-centered technology eras and Machine Blocks | Pack KubeJS | Cumulative workshop supply options; exact cross-mod capability roots, transition items and optional transport gates remain unchanged; aerospace deferred |
+| Five power-centered technology eras and Machine Blocks | Pack KubeJS | Cumulative workshop supply options; exact cross-mod capability roots, transition items and optional transport gates remain unchanged; Creating Space expeditions belong to Electrical, not a sixth era |
 | Fitted working parts and conversion hardware | Tinkers' Construct & Create: Machine Parts & Performance + native TCon parts | Pack supplies recipes/roles; selected settings affect native machines, construction-only ingredients do not imply ratings; acceptance remains family-specific |
 | Pressure/electrical supply to Create | PneumaticCraft + Compressed Creativity / PowerGrid | Pack gates access; native storage, networks and conversion supply existing kinetic machines rather than replacement processing blocks |
 | Kinetic transmission demand | Create: Transmission Losses | Pack config sets component/RPM costs; no material-dependent shaft loss |
@@ -631,7 +655,7 @@ Custom-mod repository, artifact, and command ownership is canonical in
 [`implementation.md#custom-mod-workspace`](implementation.md#custom-mod-workspace). A source change is complete
 only after that repository's documented validation passes. Deployment uses the
 reobfuscated runtime JAR from `build/libs/` only when explicitly requested. Pack-local checks use `./gradlew test` separately from runtime acceptance.
-An explicitly ordered fresh distribution refreshes Packwiz hashes, packages once and requires Smoke on that exact pair; optional Overworld Tele Soak uses the unchanged artifacts. Neither tier runs source-local verification automatically.
+The [flag-only distribution route](testing.md#fresh-distributions-explicit-optional-runtime-tiers) refreshes Packwiz and packages once; by default it runs no runtime tier. `package-ready.json` is not acceptance. `ready.json` requires Smoke and every other selected tier to pass on that unchanged pair. [PT qualification](releasing.md) requires fresh Smoke for each new distribution and the full applicable checklist, not just the flag-only tiers.
 
 ## Performance And Mods
 
@@ -650,7 +674,7 @@ wood and progression; `dthexerei` restores dynamic Hexerei mahogany, willow,
 and witch hazel trees. The CurseForge Dynamic Trees addons for Aether and Twilight Forest remain
 active, along with `dtmalum`.
 
-TaCZ 1.1.8 is active with playerAnimator and client-only Accelerated Rendering. Create Armorer,
+[TaCZ 1.2.0-hotfix2](../mods/timeless-and-classics-zero.pw.toml) is active with playerAnimator and client-only Accelerated Rendering. Create Armorer,
 Applied Armorer, and Immersive Armorer remain external gun-pack ZIPs under `tacz/`. Manufacture
 weapons, ammunition, attachments, ammo boxes, and turret hardware in PneumaticCraft Pressure
 Chambers. Build the base Gunsmith Table in the chamber, then use its **Misc** tab to issue a
@@ -678,7 +702,7 @@ The pinned Valkyrien Skies transport family is active on both sides:
 - VS: Clockwork `clockwork-0.5.7.2.jar` with standalone `kelvin-1.20.1-0.5.2.jar`; the shaped gas engine inherits the mean transfer rating of its two configured ducts;
 - Trackwork `trackwork-1.20.1-1.2.4.jar`.
 
-ParCool 4 and Valkyrien Skies resolve their original JARs on both sides. Epic Fight remains in battle mode; `camera_mode = "ALWAYS_BACK"` removes its detached shoulder rotation so third-person Dodge follows movement input. There is no Epic ParCool bridge, gesture override or bridge-specific Mixin cancellation. Cross-Mod Fixes & Tweaks retains the narrowly bound VS MixinSquared cancellations and its vibration bridge. Earlier locally modified JARs remain only in historical builds/commits and recovery, not the active Packwiz index.
+ParCool 4 and Valkyrien Skies resolve their original JARs on both sides. Epic Fight remains in battle mode; `camera_mode = "ALWAYS_BACK"` removes its detached shoulder rotation. Pack defaults disable ParCool Dodge and leave both dodge inputs unbound. There is no Epic ParCool bridge or bridge-specific Mixin cancellation. Cross-Mod Fixes & Tweaks' `DashClient` handles double-taps of left, back and right. It uses ParCool's one-move velocity override and reports dash cost to the shared server pool, leaving position updates to vanilla. Verify multiplayer displacement, exactly one 200-point debit and normal forward sprint. It never starts a roll; its sound and particles are local. `DodgePolicy` rejects Epic Fight dodge-slot casts on both sides, not knockdown recovery. Cross-Mod Fixes & Tweaks retains the narrowly bound VS MixinSquared cancellations and its vibration bridge. Earlier locally modified JARs remain only in historical builds/commits and recovery, not the active Packwiz index.
 
 Eureka owns primitive post-Part-Builder wooden watercraft, Trackwork is a peer of Create trains,
 and powered Eureka/Clockwork flight progresses through Aether, Airtight lift, PneumaticCraft gas
@@ -698,9 +722,9 @@ burner, smeltery, and generator emitters.
 Weapons of Miracles is added as a pinned candidate input. Its Epic Fight and tooltip
 ownership must be reconciled against the exact installed version; manifest
 presence does not qualify broad combat behavior. Electrochemistry's optional branch
-is retired; PneumaticCraft native petroleum, plastic and PCB etching remain. ChemLib acids and the custom PLA/PP acquisition chains are retired; Manufacturing's existing material registrations remain for save continuity. Seasonal Daylight
-and Seasonal Trees are fresh-world candidate additions; keep one sky-clock owner
-and preserve existing saved calendar state.
+is retired; PneumaticCraft native petroleum, plastic and PCB etching remain. ChemLib acids and the custom PLA/PP acquisition chains are retired; Manufacturing's existing material registrations remain for save continuity. Seasonal Daylight is removed. Seasonal Trees remains in the fresh-world candidate;
+[Simple Day Length Extender](../config/simpledaylengthextender-common.toml) controls day length.
+Preserve existing saved calendar state.
 
 Create Sifting 1.8.6 is active with Create 6.0.8. String-mesh hand sifting is the
 pre-power ore separation path; standard and Brass Sifters automate the same recipe
@@ -718,8 +742,9 @@ remains active. Learning is owned by Threads, loading lessons, hover, and native
 
 ### Runtime and memory policy
 
-`release.main.kts` is the only fresh tested distribution path. It stages clean custom-mod builds,
-packages once, and tests the unchanged candidate pair. Runtime fixtures extract those candidates
+`release.main.kts` separates packaging from testing. [PT](releasing.md#start-here) and
+[flag-only distributions](testing.md#fresh-distributions-explicit-optional-runtime-tiers) can reuse
+verified inputs; packaging alone runs no runtime checks. Runtime fixtures extract the unchanged pair
 and change disposable EULA, authentication, and port settings, plus disable FTB Backups'
 scheduled backups inside the fixture. The production backup configuration is unchanged.
 The production server profile
@@ -779,10 +804,10 @@ SubWild-hosted deposits, should not glow; Mellow maps only lit redstone ore stat
 The optional EV substrate data in Ore Deposits & Surface Samples covers SubWild's full terrain lining blocks and
 its vanilla surface palettes except snow blocks and regular, packed and blue ice. These four exclusions
 retire 36 EV IDs relative to Build 132; check a backup copy of existing saves before updating.
-The private lining type matches only the nine geological deposits.
+The current private lining type matches only the eight geological deposits. The Build 132 comparison predates Ironstone retirement.
 Gravel, blackstone and basalt reuse their existing EV IDs and retain their other type. No ore
-placement frequencies or height bands change. See the owning mod's `tools/check_subwild_chunks.py`
-for the distinction between block registration and naturally exposed matching ore in saved chunks.
+placement frequencies or height bands change. Registration alone does not prove natural exposure beside a matching host. The owning mod's
+`tools/check_subwild_chunks.py` still requires Ironstone on its reference seed; it cannot qualify the eight-family candidate.
 
 The Ore Deposits & Surface Samples client integration with BetterGrassify 1.4.4 treats vanilla grass, `config/bettergrass.json5`
 `moreBlocks` and their grassy ore margins as connected turf in FANCY mode. Keep that list limited to grassy
@@ -884,8 +909,9 @@ deserialize old pieces.
 
 `pillager_scouts` bounds its loaded-column sampling, route search, and spawn production; it must
 never load terrain to seek a route. Village fortifications likewise keep tick work
-bounded and clean transient state. `scout-your-spawn` owns first-join spectator scouting and permanent spawn locking. The
-active pack includes World Management and launches the dedicated server through its
+bounded and clean transient state. `scout-your-spawn` owns first-join spectator scouting and permanent spawn locking.
+The [pack Embark config](../config/scout_your_spawn/embark.json) selects `progression`, not the bundled `none` template. Generation zero without perks is spawn-only; Lineage perks govern later class and Embark access.
+The active pack includes World Management and launches the dedicated server through its
 supervisor for succession. Generation zero uses normal Minecraft/Forge spawn selection;
 the custom initial-spawn search is not shipped. The supervisor still refuses automatic
 startup on a legacy `.lineage/initial-spawn/active-v2.tsv` marker. Back up the whole server first. Inspect the protected attempts, original `server.properties.before`, final world name and any player data/login marker before manual recovery. Restore the original properties bytes if interrupted; never clear the marker blindly, promote an attempt by hand, or delete an established save to retry. Do not open old single-player staging folders as normal saves. Successor-world landing behavior is separate and unchanged. Back up the complete server directory
@@ -908,7 +934,7 @@ suites only when explicitly ordered, following [Testing and fresh distributions]
 
 ## Distant Horizons 2.4.5 render geometry audit
 
-This audit records the source geometry for the exact pinned Forge 1.20.1 artifact:
+**Historical only.** The [current pin](../mods/distant-horizons.pw.toml) is 3.4.1. The geometry below was inspected on the following older Forge 1.20.1 artifact and has not been established for 3.4.1:
 
 - File: `DistantHorizons-2.4.5-b-1.20.1-fabric-forge.jar`
 - CurseForge project/file: `508933/7375280`

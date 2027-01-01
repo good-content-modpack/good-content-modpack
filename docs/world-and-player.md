@@ -123,10 +123,10 @@ spirit stock for unlocked levels. Valid saved offers keep their remaining uses. 
 that uses the removed custom stations or professions has no migration path.
 
 The five markets retain the original eight stock templates and add five finite
-utilities per market. With duplicate fires collapsed, 313 authored wandering rows
-supply 310 distinct rows. Visits still select **12 goods plus the matching fire**;
+utilities per market except Control, which adds three. Cameras and film are workshop products.
+With duplicate fires collapsed, 311 authored wandering rows supply 308 distinct rows. Visits still select **12 goods plus the matching fire**;
 native egg/Font offers remain separate. Some selections bring companion offers
-(e.g. camera and film, Millstone with small Cogwheels and Hand Crank). Each is
+(e.g. Millstone with small Cogwheels and Hand Crank). Each is
 priced and depleted separately. Ledger v4 adds only the new utility balances to
 v3 saves, never refilling depleted goods. Back up before upgrading: older builds
 cannot read a v4 ledger. Existing traders may reselect when their catalogue changes.
@@ -156,13 +156,12 @@ Existing creative-tab and recipe-viewer policies hide raw native ordinary shards
 actual client behavior remains unverified. Obsolete economy-to-native refinement
 adapters are retired rather than converted into self-to-self recipes.
 
-**Release hold:** nine pairs of native recipes lose input distinctions after
-merging. Their exact IDs and unresolved output-selection risks are recorded in the
-[five-spirit recipe follow-up](design.md#five-spirit-recipe-follow-up-release-hold).
-The foundation preserves their IDs/outputs/costs; it has **not** disabled them or
-chosen substitute reagents. Native first-match order is not an acceptable
-resolution. All authored tests are **UNRUN**; do not deploy this source candidate
-before catalogue/recipe follow-up and authorized runtime qualification.
+**Release hold:** the merge collapsed distinctions in [ten recipe pairs](design.md#five-spirit-recipe-follow-up-release-hold).
+[Pack selectors](../kubejs/server_scripts/compat/reviewed/malum_selection.js) now distinguish
+crucible reagents, stained-glass colors and plain versus inlaid tablets. Do not
+rely on native first-match order. Before deployment, review the catalogue and
+verify loaded selection, actual machine outputs and recipe viewers for both
+members of each pair, including after restart.
 
 ### New worlds and backups
 
@@ -212,7 +211,7 @@ Map offers use the saved index of already discovered natural Fonts. The five-mar
 
 ### Libation and Pourer
 
-A Create basin mixes one bucket of water with three native ingredients into one bucket of the matching Font Libation. An overhead Font Pourer accepts fluid through Forge fluid capability or a bucket, but the Font itself does not accept pipes. Place the Pourer exactly two blocks above the Font with one air block between them. During an active run, the updated Pourer checks each tick and spends as many whole millibuckets of matching libation as the missing charge can accommodate, at 48 charge per millibucket. A bucket supplies 48,000 charge. With enough fluid, the Pourer can offset the full default drain of 80 charge per second plus 40 per player. The Pourer is idle when there is no active run, its fluid does not match the Font, or the air gap is obstructed. It never loads chunks.
+A Create basin mixes one bucket of water with three native ingredients into one bucket of the matching Font Libation. An overhead Font Pourer accepts fluid through Forge fluid capability or a bucket, but the Font itself does not accept pipes. Place the Pourer exactly two blocks above the Font with one air block between them. During an active run, the updated Pourer checks each tick and spends as many whole millibuckets of matching libation as the missing charge can accommodate, at 48 charge per millibucket. A bucket supplies 48,000 charge. With enough fluid, the Pourer can offset the default drain of **80 charge per second per active run**, regardless of party size. Without refills or modifiers, 15,000 charge less the 600 opening cost lasts 180 seconds. The Pourer is idle when there is no active run, its fluid does not match the Font, or the air gap is obstructed. It never loads chunks.
 
 ### Recipe audit
 
@@ -491,7 +490,7 @@ teaching cues. No shared gameplay-state service is introduced.
 | --- | --- | --- | --- | --- |
 | Power / `power` | Protein / `proteins` | ✦ | `#FF4055` | Ghostpitch, Embercrown, Tin Quartz |
 | Motion / `motion` | Fruit / `fruits` | ➜ | `#E0B01F` | Copper Bloom, Brassroot |
-| Endurance / `endurance` | Grains / `grains` | ∞ | `#52606A` | Coal Measures, Ironstone, Highland Skarn |
+| Endurance / `endurance` | Grains / `grains` | ∞ | `#52606A` | Coal Measures, Highland Skarn |
 | Renewal / `renewal` | Vegetables / `vegetables` | ✚ | `#6CCAF0` | No current deposit |
 | Control / `control` | Dairy / `dairy` | ⊕ | `#8E5BB7` | Black Shale |
 
@@ -500,7 +499,7 @@ atlases, and the Endurance badge retains its existing art. Matching identities
 and teaching colors do not mean that copying one mod's numeric atlas slot selects
 the correct art in another.
 
-All nine deposits, their morphology and processing outputs remain distinct.
+All eight deposits, their morphology and processing outputs remain distinct.
 Eldritch and Umbral remain specialist spirits outside the five ordinary types
 (seven spirit types total). Stamina, mana, souls, Life allocations and nutrition
 remain independent native pools. See the [exact lean Life packages](progression.md#life-attributes--five-choice-source-candidate-not-gameplay-accepted).
@@ -512,8 +511,8 @@ without inventing acquisition events. Spirit mergers conserve existing quantitie
 Infernal/Impact + Arcane/Work → Power; Aerial/Mobility + Tempo → Motion;
 Aqueous/Endurance + Earthen/Robustness → Endurance; Sacred → Renewal; Wicked →
 Control. No new Tempo supply or second payout is introduced. Reagents are included,
-not merely renamed coins. Catalogue goods/prices and recipe-specific substitute
-reagents remain separate follow-up; no new Font trade destinations are authorized.
+not merely renamed coins. Catalogue goods/prices and verification of the authored recipe selectors
+remain separate follow-up; no new Font trade destinations are authorized.
 This is a fresh-world target with no old-character, item or auto-plan migration or
 refunds. Existing worlds remain untouched.
 
@@ -525,7 +524,7 @@ Every identity has one recurring motion and sound phrase. These cues play only a
 | --- | --- | --- | --- |
 | Power | radial burst | retained impact-family thud/transient | fractured Ghostpitch; amber Embercrown bands; Tin Quartz ribbons |
 | Motion | directional sweep | retained mobility-family whoosh | clustered Copper Bloom; branching Brassroot |
-| Endurance | expanding ring | retained endurance-family low tone | Coal Measures seams; dense Ironstone bands |
+| Endurance | expanding ring | retained endurance-family low tone | Coal Measures seams; Highland Skarn |
 | Renewal | rising bloom | ascending chimes | No current ore exemplar |
 | Control | converging points | ticks resolving to a ping | Black Shale convergence |
 
@@ -560,10 +559,9 @@ non-death clones and reconnects preserve fresh five-choice characters. Obsolete
 allocation requests must fail atomically, including mixed old/valid IDs. See the
 [exact effects and independent resource pools](progression.md#life-attributes--five-choice-source-candidate-not-gameplay-accepted).
 
-Five-choice Life source and regression tests are authored and compile-only checked.
-Historical Build 55 Smoke and singleplayer checks used the older candidate and
-establish neither these five choices nor their combat/climate effects. No tests, Minecraft launches or new JAR
-staging are authorized in this source pass; authored regressions remain **UNRUN**.
+The five-choice source handoff recorded compilation only, not regression or
+gameplay acceptance. Historical Build 55 Smoke and singleplayer checks used the
+older candidate and establish neither these five choices nor their combat/climate effects.
 
 Slice of Life: Carrot remains the sole owner of maximum-health progression.
 
@@ -604,7 +602,7 @@ connected-client synchronization and fresh-world restart still need acceptance.
 
 ### Ores
 
-The complete player-facing roster is nine deposits plus the unrelated Oil Seep surface feature. Each deposit uses its aspect palette as an accent, a unique geological morphology, an immediate promise, and deeper assay routes:
+The complete player-facing roster is eight deposits plus the unrelated Oil Seep surface feature. Each deposit uses its aspect palette as an accent, a unique geological morphology, an immediate promise, and deeper assay routes:
 
 - Ghostpitch: follow surface samples down to deep uranium pipes at Y −64 or below. Only large deposits generate, in any Overworld biome.
 - Embercrown: look for amber-rich thorium bands at Y 48–68 in any Overworld biome. Scattered deposits have no large-deposit indicator circles.
@@ -612,13 +610,12 @@ The complete player-facing roster is nine deposits plus the unrelated Oil Seep s
 - Tin Quartz: productive toolmaking, quartz, and later gem-bearing assays.
 - Brassroot: zinc/brass for moving machinery.
 - Coal Measures: stored fuel for sustained work.
-- Ironstone: durable iron and nickel-bearing depth.
 - Highland Skarn: tungsten carbide cutting tips and molybdenum-bearing Hastelloy; a rare Overworld mountain resource rather than a salt deposit.
 - Black Shale: redstone control, soul contamination, and precious traces.
 
 Complex constituent recovery remains processing depth. Removed worldgen identities have no compatibility aliases or migrations.
 
-In the source candidate, small ore chunks collected from surface samples can be melted directly when their full-sized chunk already has a supported molten output. Direct melting rounds down: for a 40 mB full chunk made from nine small chunks, each small chunk gives **4 mB**. Nine direct melts therefore give **36 mB**, while bundling those nine first still gives **40 mB**. Direct melting is convenient, not equally efficient; existing full-chunk and processing yields are unchanged.
+For the six meltable families, a small chunk from a surface sample gives **1 mB**. Combine nine matching small chunks before melting for **10 mB** instead of 9. For higher yields, [crush and sift](ore-processing-surfaces.md) the full chunk. Coal Measures and Black Shale have no direct melt.
 
 ### Acceptance rule
 
@@ -682,12 +679,16 @@ especially for solo and multiplayer travel, distant deaths, and repeated deaths.
    clears the current life's committed allocations and grants its XP-level-based
    Heart Fragment entitlement on a confirmed final death. Other owners react to
    death using their own Forge hooks; their effects are listed below.
-4. **Respawn.** [Class Selector](https://github.com/good-content-modpack/scout-your-spawn)
-   returns an onboarded player to the separately locked personal starting
-   location, with scripted sound and particle effects. Its personal spawn takes
+4. **Respawn or relocate.** Watching does not transfer gear. Press **K** to
+   return to your personal home with retained equipment. **Shift+K commits to
+   re-scouting**: on successful entry your retained gear goes into a **public
+   recovery cache near your previous home**, not to the new site. Other players
+   can take it. This is a voluntary move, not an ordinary death drop.
+
+   The personal spawn set by [Scout Your Spawn](https://github.com/good-content-modpack/scout-your-spawn) takes
    priority over ordinary non-forced bed and anchor changes. The native death
    screen remains visible because `do_immediate_respawn=false` in
-   [Global Game Rules](../config/globalgamerules-common.toml). Generation zero uses normal Minecraft/Forge shared-spawn selection, not a staged Cold Sweat biome search. Scout Your Spawn' first-join scouting and permanent personal respawn are separate from the shared spawn and from World Management's successor-world landing. The player's permanent personal respawn can
+   [Global Game Rules](../config/globalgamerules-common.toml). Generation zero uses normal Minecraft/Forge shared-spawn selection, not a staged Cold Sweat biome search. Scout Your Spawn's first-join scouting and permanent personal respawn are separate from the shared spawn and from World Management's successor-world landing. The player's permanent personal respawn can
    be selected in any biome. The shared-spawn fallback now uses Minecraft's
    `spawn_radius=10`: the former 256-block radius could require fresh chunk
    generation during login, before the client finished connecting. This
@@ -783,7 +784,7 @@ boundary. [Enhanced AI](../mods/enhanced-ai.pw.toml),
 [Farsighted Mobs](../mods/farsighted-mobs-forge.pw.toml),
 [In Control](../mods/in-control.pw.toml), and [The Deep Void](../mods/the-deep-void.pw.toml) affect where and how dangerous encounters
 occur. Forge selects the initial shared spawn normally in fresh worlds.
-[Tectonic](../mods/tectonic.pw.toml), [Nature's Spirit](../mods/natures-spirit.pw.toml),
+[Tectonic](../mods/tectonic.pw.toml),
 [Large Ore Deposits](../mods/large-ore-deposits.pw.toml), and
 [Excavated Variants](../mods/excavated-variants.pw.toml) affect the spatial
 context of travel or resources. These are relevant to tension without owning
@@ -813,7 +814,7 @@ Creature deaths form a separate economy boundary: Malum: Spirit Shard Trading an
 Malum handle credited mob-kill spirit release, and the economy explicitly excludes
 players as spirit victims. They do not own the player's death/return lifecycle.
 
-For the endgame aspiration, see [Optional late-game threats](design.md#optional-late-game-threats).
+For optional world-ending threats, see [Lineage endgame: entropy caching and Condemnation](design.md#lineage-endgame-entropy-caching-and-condemnation).
 
 ## Threads
 
@@ -892,6 +893,30 @@ verify their own outcomes. These checks do not imply pack deployment or full-pac
 Good Content teaches through the systems the player encounters, not an achievement
 ledger or objective graph. FTB Quests and its custom integration are not active pack
 content. Their tasks and rewards are not transferred into Learning Surfaces or another system. The `threads` mod owns cards and on-demand lessons; Threads remains the card reader and card vocabulary.
+
+### Field Guide and shared observations
+
+Configured for the next playtest; in-game validation is pending. Craft a Field Guide
+from a book and a feather (no starting copy). Hold use with the guide to study a
+subject within four blocks, use a spyglass out to 64 blocks, or take an Exposure
+photograph. Press **apostrophe** to consult your discoveries without carrying the
+book. Use the same key over an EMI item to search discovered sources of that drop.
+Ctrl-hover descriptions are independent of discovery. They describe upstream
+content; check pack recipes in EMI.
+
+Discovery rewards include XP, drops and spawn biomes where available. Untouched
+categories and undiscovered search results are hidden, but opened categories can
+show silhouettes. Copy an entry onto paper to share it, including notes and a
+photograph, without awarding the recipient discovery XP. Coverage follows upstream
+categories, not a custom geological or supernatural catalogue.
+
+Carry a compass for coordinates and biome, a Supplementaries altimeter for depth,
+and a clock for time. The extra day, moon, temperature and season displays are off.
+
+Back up the whole world, including `fieldguide_progress/<uuid>.json` and Exposure
+image data. Progress belongs to the player in that world, not to the crafted book.
+**Before the first Lineage succession**, verify preservation of notes, discoveries
+and linked photographs on a disposable copy; automatic transfer is not configured.
 
 ### Information ownership
 
