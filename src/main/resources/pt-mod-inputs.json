@@ -16,7 +16,9 @@
     ],
     "create-transmission-losses": ["gradle/native-gametest-fixture.gradle"],
     "cross-mod-fixes-and-tweaks": [
-      "gradle/native-gametest-fixture.gradle", "scripts/verify-village-animal-pool-abi.groovy",
+      "gradle/native-gametest-fixture.gradle", "gradle/native-gametest-population.groovy",
+      "gradle/test-native-gametest-population.groovy", "scripts/verify-village-animal-pool-abi.groovy",
+      "src/upstreamRuntime/overrides-v3.json", "scripts/test_upstream_runtime_overrides_v3.py",
       "scripts/native_default_configs.py", "scripts/test_native_default_configs.py"
     ],
     "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning": [
