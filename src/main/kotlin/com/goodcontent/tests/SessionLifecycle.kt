@@ -86,7 +86,8 @@ internal fun runLifecycle(request: SessionRequest, driver: SessionDriver, clock:
         SessionTier.DIMENSION_FONTS -> (driver as? DimensionFontDriver ?: error("Font suite requires a real-client Font driver")).testDimensionFonts()
         SessionTier.TELE_SOAK, SessionTier.OVERWORLD_TELE_SOAK -> runTeleSoak(
             driver as? TeleSoakDriver ?: error("Tele Soak requires an instrumented real-client driver"),
-            clock, replay, overworldOnly = request.tier == SessionTier.OVERWORLD_TELE_SOAK)
+            clock, replay, overworldOnly = request.tier == SessionTier.OVERWORLD_TELE_SOAK,
+            terrainStress = request.stressSeed != null)
         SessionTier.SMOKE -> driver.ensureConnected()
     }
     driver.disconnectClient()

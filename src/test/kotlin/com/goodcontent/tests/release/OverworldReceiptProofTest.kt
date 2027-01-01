@@ -40,10 +40,11 @@ class OverworldReceiptProofTest {
 
     @Test fun relocationDeadlinesAreIndependentOfPreviousStarts() {
         val start = java.time.Instant.parse("2026-01-01T10:00:00Z")
-        requireOverworldRelocationDue(start, start.plusSeconds(65), 1)
-        requireOverworldRelocationDue(start, start.plusSeconds(110), 2)
-        for (ordinal in 1..10) {
-            val due = start.plusNanos(600_000_000_000L * ordinal / 11)
+        requireOverworldRelocationDue(start, start.plusSeconds(195), 1)
+        requireOverworldRelocationDue(start, start.plusSeconds(360), 2)
+        assertThrows(IllegalArgumentException::class.java) { requireOverworldRelocationDue(start, start.plusSeconds(720), 4) }
+        for (ordinal in 1..3) {
+            val due = start.plusSeconds(180L * ordinal)
             requireOverworldRelocationDue(start, due.minusSeconds(1), ordinal)
             assertThrows(IllegalArgumentException::class.java) {
                 requireOverworldRelocationDue(start, due.minusSeconds(1).minusNanos(1), ordinal)

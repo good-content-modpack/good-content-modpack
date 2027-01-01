@@ -43,12 +43,14 @@ private val SECOND = Duration.ofSeconds(1).toNanos()
 // Target 12s client receipts; allow a bounded 30s delayed server console response.
 // A gap >2s still resets the continuous TPS stability window.
 private val HEARTBEAT = Duration.ofSeconds(12).toNanos()
-internal const val OVERWORLD_RELOCATIONS = 10
-// Leave the last slot for recovery rather than deliberately starting a move at the deadline.
+// Keep three minutes between departures rather than compressing ten moves into a shorter dwell.
+private val OVERWORLD_INTERVAL = Duration.ofMinutes(3)
+internal val OVERWORLD_RELOCATIONS = SOAK_DURATION.dividedBy(OVERWORLD_INTERVAL).toInt()
 internal fun overworldRelocationOffset(ordinal: Int): Duration {
     require(ordinal in 1..OVERWORLD_RELOCATIONS)
-    return SOAK_DURATION.multipliedBy(ordinal.toLong()).dividedBy(OVERWORLD_RELOCATIONS + 1L)
+    return OVERWORLD_INTERVAL.multipliedBy(ordinal.toLong())
 }
+private const val STRESS_RELOCATIONS = 10
 private val RECOVERY = Duration.ofSeconds(120).toNanos()
 private val STABILITY = Duration.ofSeconds(30).toNanos()
 private const val MIN_TPS = 19.0
@@ -58,7 +60,7 @@ internal val TELE_SOAK_DIMENSION_BLACKLIST = setOf("minecraft:the_end", "rats:ra
 /** Full sweep: one initial landing and one relocation per eligible dimension.
  * Absolute slots absorb travel jitter; recovery is mandatory even after the target. */
 internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: DiagnosticReplay? = null,
-    overworldOnly: Boolean = false) {
+    overworldOnly: Boolean = false, terrainStress: Boolean = false) {
     require(!overworldOnly || replay == null) { "10-minute Overworld Tele Soak cannot replay a partial dwell" }
     require((replay?.failedHop?.circuit ?: 0) == 0) { "nonzero Tele Soak circuit checkpoints are not replayable" }
     var nextHeartbeat = clock.nanos() + HEARTBEAT
@@ -145,10 +147,14 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
     if (!overworldOnly) driver.teleSoakEvent("sweep_started", mapOf("required_seconds" to SOAK_DURATION.seconds))
     val sweepStart = clock.nanos()
     val budget = SOAK_DURATION.toNanos()
+    val count = when {
+        !overworldOnly -> 1
+        terrainStress -> STRESS_RELOCATIONS
+        else -> OVERWORLD_RELOCATIONS
+    }
     fun dwell(index: Int, dimension: String) {
         visit(dimension, circuit = 0)
         val from = clock.nanos()
-        val count = if (overworldOnly) OVERWORLD_RELOCATIONS else 1
         val end = if (overworldOnly) from + budget else sweepStart + budget * (index + 1) / dimensions.size
         driver.teleSoakEvent("dwell_started", mapOf("dimension" to dimension,
             "required_seconds" to if (overworldOnly) SOAK_DURATION.seconds else STABILITY / SECOND,
@@ -161,8 +167,11 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
             }
         }
         (1..count).forEach { relocation ->
-            waitUntil(if (overworldOnly) from + overworldRelocationOffset(relocation).toNanos()
-                else sweepStart + budget * (2 * index + 1) / (2 * dimensions.size))
+            waitUntil(when {
+                !overworldOnly -> sweepStart + budget * (2 * index + 1) / (2 * dimensions.size)
+                terrainStress -> from + budget * relocation / (count + 1)
+                else -> from + overworldRelocationOffset(relocation).toNanos()
+            })
             visit(dimension, circuit = 0, relocation = relocation)
         }
         waitUntil(end)
@@ -198,7 +207,7 @@ internal fun runTeleSoak(driver: TeleSoakDriver, clock: SessionClock, replay: Di
         driver.ensureConnected()
         driver.heartbeat()
         driver.teleSoakEvent("overworld_tele_soak_complete", mapOf("dimension_count" to 1,
-            "dwell_seconds" to SOAK_DURATION.seconds, "fresh_relocations" to OVERWORLD_RELOCATIONS))
+            "dwell_seconds" to SOAK_DURATION.seconds, "fresh_relocations" to count))
         return
     }
     check(replay != null || elapsed >= budget) { "incomplete 10-minute Tele Soak" }
