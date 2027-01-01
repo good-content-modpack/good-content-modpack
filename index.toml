@@ -10002,7 +10002,7 @@ hash = "68e2b6eeb401fab31811918a6d28a8148c8a9c64b9553ec71a1136f2b07a52fa"
 
 [[files]]
 file = "kubejs/config/crafting_policy.json"
-hash = "31f99629948c5ef7b3a8acfabb48f7e60a57747f9b09e1ab2693b0f800ec0439"
+hash = "13fd714576960a189b72939c84072210e18051ddae7f9b08a9ca9a667e6773b7"
 
 [[files]]
 file = "kubejs/config/cross_mod_boundaries.json"
