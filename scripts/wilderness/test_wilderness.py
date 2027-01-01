@@ -1,6 +1,8 @@
 """Structural invariants for the shipped data; no game, downloads or renderer needed."""
+from collections import Counter
 import csv
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -170,6 +172,100 @@ class Finds(unittest.TestCase):
             self.assertIn('midgard:steppe',gen.TAG_ADDITIONS[f'takesapillage:has_structure/{camp}_campsite'])
         self.assertIn('midgard:boreal_forest',gen.TAG_ADDITIONS['minecraft:has_structure/village_taiga'])
 
+    def test_workshop_grids(self):
+        cfg = load(gen.CONFIG)
+        structures = {v['name']:v for v in cfg['structures']}
+        sets = {v['name']:v for v in cfg['structure_sets']}
+        salts = {v[2] for v in gen.GRIDS.values()}
+        plans = []
+        families = []
+        for tier, count, spacing, separation, padding in [
+                ('small',4,28,7,1), ('medium',16,34,10,1), ('large',8,64,18,2)]:
+            grid = load(DATA/f'worldgen/structure_set/workshops/{tier}.json')
+            self.assertEqual(grid['placement']['type'], 'minecraft:random_spread')
+            salt = grid['placement']['salt']
+            self.assertNotIn(salt, salts)
+            salts.add(salt)
+            for settings in (grid['placement'], sets[gen.SHOP+tier]):
+                self.assertEqual((settings['spacing'], settings['separation']), (spacing, separation))
+            self.assertEqual(sum(e['weight'] for e in grid['structures']), count)
+            habitats = set()
+            for entry in grid['structures']:
+                key = entry['structure']
+                families.append(key)
+                override = structures[key]
+                self.assertEqual(override['overlap_padding'], padding)
+                self.assertTrue(override['enable_flatness_check'])
+                self.assertEqual(override['flatness_check_max_height_difference'], 3)
+                path = key.split(':')[1]+'.json'
+                site = load(DATA/'worldgen/structure'/path)
+                self.assertEqual(site['start_pool'], key)
+                self.assertEqual(site['terrain_adaptation'], 'beard_thin')
+                self.assertTrue(any(b.startswith('minecraft:') for b in site['biomes']))
+                habitats.update(site['biomes'])
+                pool = load(DATA/'worldgen/template_pool'/path)
+                self.assertEqual(len(pool['elements']), entry['weight'])
+                for option in pool['elements']:
+                    self.assertEqual(option['weight'], 1)
+                    self.assertEqual(option['element']['projection'], 'rigid')
+                    plans.append(option['element']['location'])
+            self.assertLessEqual(gen.MIDGARD, habitats)
+        self.assertCountEqual(families, [gen.SHOP+k for k in gen.SHOPS])
+        self.assertCountEqual(plans, [gen.SHOP+p.stem for p in (DATA/'structures/workshops').glob('*.nbt')])
+
+    def test_workshop_salvage_and_assays(self):
+        files = list((DATA/'structures/workshops').glob('*.nbt'))
+        self.assertEqual(len({p.read_bytes() for p in files}), 28)
+        locked = load(ROOT/'scripts/loot/inputs.lock.json')['source']['other_pack_data']
+        self.assertEqual({k:v for k,v in locked.items() if '/structures/workshops/' in k},
+                         {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files})
+        forbidden = {'create:'+name for name in ('water_wheel','large_water_wheel','windmill_bearing',
+            'steam_engine','creative_motor','mechanical_crafter','crushing_wheel','deployer','precision_mechanism')}
+        forbidden.update({'createsifter:sifter','createsifter:brass_sifter','minecraft:diamond',
+                          'minecraft:wheat','minecraft:wheat_seeds','minecraft:lava','minecraft:water','tconstruct:pickaxe'})
+        for path in files:
+            with self.subTest(plan=path.stem):
+                t = NbtReader(gzip.decompress(path.read_bytes())).root()
+                self.assertEqual(t['entities'], [])
+                blocks = {tuple(b['pos']):t['palette'][b['state']]['Name'] for b in t['blocks']}
+                self.assertEqual(len(blocks), len(t['blocks']))
+                self.assertTrue(all(0 <= n < limit <= 32 for pos in blocks for n,limit in zip(pos,t['size'])))
+                counts = Counter(blocks.values())
+                self.assertEqual(counts['minecraft:barrel'], 1)
+                items = Counter()
+                for b in t['blocks']:
+                    if 'nbt' not in b:
+                        continue
+                    be = b['nbt']
+                    self.assertEqual(set(be), {'id','Items'})  # no runtime state, loot rolls or coordinates
+                    block = blocks[tuple(b['pos'])]
+                    self.assertIn(block, {'minecraft:barrel','tconstruct:part_builder',
+                                          'tconstruct:seared_table','tconstruct:scorched_table'})
+                    self.assertEqual(be['id'], 'tconstruct:table' if block.endswith('_table') else block)
+                    for slot, stack in enumerate(be['Items']):
+                        self.assertEqual(stack['Slot'], slot)
+                        self.assertTrue(1 <= stack['Count'] <= 4)
+                        items[stack['id']] += stack['Count']
+                        if 'tag' in stack:
+                            self.assertEqual(stack['tag'], {'Material':'tconstruct:wood'})
+                self.assertFalse(forbidden.intersection(counts.keys() | items.keys()))
+                for material in ('seared','scorched'):
+                    prefix = 'tconstruct:'+material+'_'
+                    self.assertNotIn(prefix+'faucet', counts)  # installed faucets do not rotate in 1.20.1
+                    self.assertEqual(items[prefix+'faucet'], counts[prefix+'table']+counts[prefix+'basin'])
+                if counts['create:mechanical_press']:
+                    x,y,z = next(p for p,b in blocks.items() if b == 'create:mechanical_press')
+                    self.assertEqual(blocks[x-1,y,z], 'create:hand_crank')
+                    self.assertEqual(blocks[x,y-2,z], 'create:depot')
+                if path.stem in ('assay_cabin','prospectors_assay_house'):
+                    for key in ('tconstruct:part_builder','tconstruct:tinker_station','create:millstone',
+                                'create:hand_crank','create:cogwheel'):
+                        self.assertEqual(counts[key], 1)
+                    for key in ('ore_deposits:ore_chunk_tin_quartz','createsifter:string_mesh',
+                                'tconstruct:tool_handle','tconstruct:tool_binding'):
+                        self.assertEqual(items[key], 1)
+                    self.assertGreaterEqual(items['tconstruct:pattern'], 1)
+
     def test_candidate_density_vs_build_190(self):
         sets = {row['name']:row for row in load(gen.CONFIG)['structure_sets']}
         def rate(name, before):
@@ -210,21 +306,22 @@ class Finds(unittest.TestCase):
         land = {r['structure'] for r in rows if r['scope']=='land'}
         self.assertTrue(gen.TAG_ADDITIONS.keys() <= {r['biomes'].lstrip('#') for r in rows if r['scope']=='land'})
         own = {gen.PREFIX+k for k in DESIGNS}
+        shops = {gen.SHOP+k for k in gen.SHOPS}
         self.assertEqual({r['name'] for r in cfg['structure_sets']},
-                         set(gen.SPACING) | {gen.PREFIX+k for k in gen.GRIDS})
+                         set(gen.SPACING) | {gen.PREFIX+k for k in gen.GRIDS} | {gen.SHOP+k for k in gen.SHOP_GRIDS})
         totems = {'takesapillage:villager_totem_'+kind for kind in ('inland','mountain','shore','ocean')}
         self.assertEqual({r['name'] for r in cfg['structures'] if r.get('is_disabled') and
                           r['name'].startswith('takesapillage:villager_totem_')}, totems)
         self.assertFalse(any('villager_totem' in tag for tag in gen.TAG_ADDITIONS))
         self.assertEqual({r['name'] for r in cfg['structures'] if not r.get('is_disabled')},
-                         (land | own)-totems-{'minecraft:shipwreck_beached','minecraft:trail_ruins'})
+                         (land | own | shops)-totems-{'minecraft:shipwreck_beached','minecraft:trail_ruins'})
         self.assertEqual({r['name'] for r in cfg['structures'] if 'whitelisted_biomes' in r}, set(gen.EXTRA))
         for key in ['structures','structure_sets']:
             self.assertEqual(len(cfg[key]),len({v['name'] for v in cfg[key]}))
         for row in cfg['structures']:
             if row.get('is_disabled'):
                 continue
-            self.assertIn(row['name'],land | own)
+            self.assertIn(row['name'],land | own | shops)
             if row['name'] in own:
                 self.assertEqual(row['overlap_padding'],0)
                 self.assertTrue(row['enable_flatness_check'])

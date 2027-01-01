@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "sophisticatedstorage:chest",
+    "sophisticatedstorage:barrel",
+    "sophisticatedstorage:shulker_box",
+    "farmersdelight:cabinet"
+  ]
+}

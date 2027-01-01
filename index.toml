@@ -2910,7 +2910,7 @@ hash = "a28644f6b56c8bfcdc82f00016b76fcd6b8912e8a780291bd26e70b213b31a08"
 
 [[files]]
 file = "config/rbp/block_definitions/generated_modded_sand.toml"
-hash = "b3159abbe87ea372a33513d168694b7f3a4bbe185004bb21acf4f7b710766fb8"
+hash = "52f695976355ec60e9e18d954c9957a584d787ba8268725f3d4637d9b6922fc9"
 
 [[files]]
 file = "config/rbp/block_definitions/generated_modded_stone.toml"
@@ -3294,7 +3294,7 @@ hash = "84aa0f2a16ceb4a368e01fbf0fc6afc36eb06869e5327d629193a08a0ebeb645"
 
 [[files]]
 file = "config/structurify.json"
-hash = "6b6dc68e07bab3c1cdafb5b0462532eb4cac82d1e07bda2c04f99b32afa2b4f7"
+hash = "a457bbe7c7860beef24d4f7b9684547d1f0a70a5889a2921ac557a33f817ae2f"
 
 [[files]]
 file = "config/subwild-common.toml"
@@ -4545,6 +4545,118 @@ file = "datapacks/wilderness_finds/data/good_content/structures/wilderness/woodc
 hash = "61fc31e1af93a5310277bd1d1485df6a722b8da2982fdd6a62ec4f9921e699cd"
 
 [[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/armourer.nbt"
+hash = "e51a4807a82d14eb3e451a59d2852d7c28c568d2739ef3ae1347f1d84dbd8a7d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/assay_cabin.nbt"
+hash = "f4cb2f5b9811312da28e19144d02120be8155ef8b8642b07ffdefd0411926328"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/bell_kiln_pottery.nbt"
+hash = "fec8f201590539ceef022bc39fd084a4b87e78fb2839355b2247069c1ab0b14a"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/carpenter.nbt"
+hash = "3943532c03378b4511e28934c89e7bdec7c58ae25d5863b9959562d42a743858"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/cistern_house.nbt"
+hash = "017660d46ad8c2cfcdbf094a89f5f3184d6654b1e59819be36f0c49c90bd4cbe"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/ember_smithy.nbt"
+hash = "ad9aeaf564ef1a47785d5cd3766119d26ddccafa54a71c145b11b12e9ba7fafe"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/granary_mill.nbt"
+hash = "a31e96e2d2f49bedc5af6604526cf9adedcacee70b73e222062e425e135065c0"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/great_smelting_works.nbt"
+hash = "76bbd42fd169e89026530b621aa8ef1d202dcb9b91b177df2c296a7c37d47a17"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/honey_bottling_house.nbt"
+hash = "82e7cc847db1d9228b83423597df6ccafcd92c5c4ce3cbdcb7cc7d1c9595ed2d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/horse_gin.nbt"
+hash = "4c5c3a0f7b2858b6c7f8a912722ba59d4ece069a9a85c25714c66b3bfb98dd66"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/hunter_lodge.nbt"
+hash = "c6e63e70ed46b1a1c361a664590ff6c7962b35d25debfe2422c8db27b30c5463"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/kingfisher_mill.nbt"
+hash = "4e1688cf2c7b1dadc645c375ee613ac7e84fb5b153d145c0e93cce4c1abc3c32"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/knappers_shelter.nbt"
+hash = "ab78e3fe052319669548cf98e6d53cf73096e474950165cc024744688d88550c"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/logwater_sawmill.nbt"
+hash = "36b1c2cf1fbf7b9597c1281558a03d4f0729bdbfc4e96b95c3069f474026115b"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/marigold_bakery.nbt"
+hash = "af00eb851721feaf435785c301febfbcab74edaed5922e6e0c02e14b199ee7d7"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/masons_yard.nbt"
+hash = "7c97eef2fbc04caa3a1586fbd8b7665cae5c21352a79633c51c59aa5519721d4"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/master_tinker.nbt"
+hash = "5a00be5ec11605b924f0bbf02699f70e4c8a6aa91b56627c340390266e8869a9"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/millwrights_hall.nbt"
+hash = "bb542bdb5aa954acc5eb259597db7d92b1898873b1f0a548d21df9a270484f5a"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/old_engine_house.nbt"
+hash = "dbb44c4fc8e4052e42dd8e7575d334a4ed5258152ba715c110732cce82daa350"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/orchid_dyeworks.nbt"
+hash = "baef2e3fca8678d18ec2192287823d9d83402de2570cc6dd590f3951171a9f54"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/prospectors_assay_house.nbt"
+hash = "1f2723684d44557c9250721fcd1914897320135d16ac793549712a867aacb544"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/redcap_windmill.nbt"
+hash = "375080244d8f22736074c5d172da7618a6852fa4d09360a371cc35fa57c5b445"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/reedbank_paper_mill.nbt"
+hash = "4a03a2c10f43037e245e6e59fdfd866d2e11269d9dc2978abc366e5ad82655ff"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/refractory_brickworks.nbt"
+hash = "4a6bf703db537e7ce27db887172e25048cb77478e9eb2e45ceaa7902f6c1d314"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/scorched_foundry.nbt"
+hash = "09699ab96c0b289caee9efb521b6f6a673c45ae2cf4ada9e5474af84f03421f3"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/travelling_tinkers_camp.nbt"
+hash = "ce8b631d40693eaa4df62a4a3b29743686064c6f6fc12172e8368bbd1be1392d"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/village_smithy.nbt"
+hash = "dde22461940748c92d9cf6f49ae0b995b8b3beff7d92db91d8e116df77444e8f"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/weaponsmith.nbt"
+hash = "39ae530a13b3a5645249a33a48acc34d7e3c7f03316605cb30760ec79edb8baf"
+
+[[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderness/apiary.json"
 hash = "710f7718da2f40f9b08b29b3412cebc082122ed4a18400710a7b7293d02fa161"
 
@@ -4593,6 +4705,50 @@ file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/wilderne
 hash = "56ef3504001676bd91672ddeeb78df07eabb675881ffd0e2407655e824b9e268"
 
 [[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/craft.json"
+hash = "e2b1023eab771aac786bc5390e8473219ccb0a1443450b5e8ef8caa7929a3539"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/draught.json"
+hash = "d47383c345e75626f953bec9b2e042930b14cf3cdf5898d21445d31211bc155c"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/guild.json"
+hash = "d308e23370809d207dc57bc7e4a853a1393ff71c29b9e2fa2e2fb8e7d13164db"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/metal.json"
+hash = "e5ba5c1672563b77266f294db80e49109965f021f13368b00d1f4c949d94a37c"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/prospecting.json"
+hash = "41c88048b5a8df392134e22da79eda331455ab34b2c96f642dc13690bd77a294"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/provisions.json"
+hash = "bf6d8bdc1c7af44200906f568e4995f6990a5d19072cfca3a03e4c6669de1f7f"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/stone.json"
+hash = "a29983b8327c05b2512eb9ebd0580e65edbc4caa9cbd4120e898f864d4f397dd"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/timber.json"
+hash = "9a7512f4e9bfc865df796122ed40419546d98a0ad240a69533a902fde59a91d9"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/water_trade.json"
+hash = "336b4398021311d9044e8d4cd15f79212fc426f36e8d280cc95b8fda52fbc03e"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/wayside.json"
+hash = "abd71954d5fbd7ddf9a9d695cf7bf89c630ce18f18f122b6cdfbd452fdb44780"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure/workshops/wind.json"
+hash = "4552d806683b4ce12bf686fab62a206973b94e082a9f6dc186cc2249215ae7f5"
+
+[[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/wilderness/remnants.json"
 hash = "0d8548939b8481068f907159f38c1a2fc7b60757c53f2c0f1d1c7067ad28c36d"
 
@@ -4603,6 +4759,18 @@ hash = "410f705fff99f898f2fe9a51ba0a2e4f00b02b9bbb9a7a1cb7fc6059e7e5377d"
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/wilderness/travel.json"
 hash = "1e237451643296c39866ef5eb837c4667d568f0eec11fd20efb653c970677ea3"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/workshops/large.json"
+hash = "5726c176ace814ac7dc9802d64e4b71090e2bf6a28f6ede98a4742b0985a5146"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/workshops/medium.json"
+hash = "4fafa4a94e0029f86516c4d2ddc5f0dd50c78d4fe88e3d8b9ce6fb70b13d47f2"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/workshops/small.json"
+hash = "dd17be49f7f627df4f71c1e850f602537b1d574f0877227c398ddf00f3fecf65"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/apiary.json"
@@ -4651,6 +4819,50 @@ hash = "aa0ee31b0f1df7b8f8fadbb65d0c1491c9351696b42256f62b3f42cff65b6400"
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/wilderness/woodcutters.json"
 hash = "9bae6401ae0ad771f1c8c9be08669fbc1d50c5fc172afb3d6a85ddf2aeeac005"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/craft.json"
+hash = "04cb949462be70599ceaa0d0b4a3c742957ea19f83dca0c246e6cb46c500ddc4"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/draught.json"
+hash = "ffd1c692e26c6e034de26489aebf91707ecbc3427a0e0b1855c7f2dffb9c3775"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/guild.json"
+hash = "9e50889835c9920a5b505530acd847c72b977691d206dad6533f94cf57e7bbff"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/metal.json"
+hash = "aff58d0227a5768ef4c9b6d5a2f816f27b0d9685671215d921ca70d428a61066"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/prospecting.json"
+hash = "c94eb173bab8f67a329a10d9fdb98db01ac379609cb6ddf8250efd63294301a8"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/provisions.json"
+hash = "682aee30d0688ebb8d7f78595b4d710fe973b576b8423f0661e9ea2b90f48699"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/stone.json"
+hash = "0d5fdfd7e3ea8f3feab1d2a2fd684115964368b4564cfe8cc0decded67d8c6fb"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/timber.json"
+hash = "b3d37a52a1134d5b32afffd986ffbc8e6d19bf121739cab3b0b3057bc789e5fd"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/water_trade.json"
+hash = "7e5cb9001a884ddc75e4d84b7e6d00c50ee6ad6ae52216a9ffcaefdb44293609"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/wayside.json"
+hash = "582efe5db3f7f95978dc6b741f60f3ba4e508e8675a29652a11b076a1791e24f"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/wind.json"
+hash = "fd68ad6b4feb610f811898bde2833210c5928ba5a4aa024dfe9f51f8fb449f23"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/minecraft/tags/worldgen/biome/has_structure/igloo.json"
@@ -4789,6 +5001,10 @@ file = "datapacks/worldgen_compat_fixes/data/kubejs/forge/biome_modifier/remove_
 hash = "06434999809cd2f75928ff3503223c11855d5fb573f0922caf9ea2f68dfced75"
 
 [[files]]
+file = "datapacks/worldgen_compat_fixes/data/kubejs/forge/biome_modifier/remove_vanilla_overworld_flowers.json"
+hash = "c1fb59cd2ed04f13828dcbf5f02a43f5d6ce847f3b75180ea2778939356629c0"
+
+[[files]]
 file = "datapacks/worldgen_compat_fixes/data/kubejs/forge/biome_modifier/remove_vanilla_overworld_ores.json"
 hash = "d5f9c5114b5b9e84bc41b7749feac4a608834259ea7888b03caa71766c2815ea"
 
@@ -4863,6 +5079,22 @@ hash = "a1da0aa23ddc4b12dcb53dea0b690fd8878f7c4ef5a243d0849853c9897a4b11"
 [[files]]
 file = "datapacks/worldgen_compat_fixes/data/projectvibrantjourneys/worldgen/configured_feature/charred_bones.json"
 hash = "ea7264356b67359e9f9951341e916a724554c903a6f36b06e7da9ce7b44bbebe"
+
+[[files]]
+file = "datapacks/worldgen_compat_fixes/data/seasonal_blooms/tags/worldgen/biome/cool.json"
+hash = "71dcf9343892b84662c0566216392884937d56afd53ea7509770c21f5892ab15"
+
+[[files]]
+file = "datapacks/worldgen_compat_fixes/data/seasonal_blooms/tags/worldgen/biome/edge.json"
+hash = "61e734d3421700825cf71ca75f60ad50f6c7b39d2cc16963437471210568c16e"
+
+[[files]]
+file = "datapacks/worldgen_compat_fixes/data/seasonal_blooms/tags/worldgen/biome/warm.json"
+hash = "3854a04d7c272ed723ec19489b3ccb12d10688dcf85de79c1c321aecfca3b44c"
+
+[[files]]
+file = "datapacks/worldgen_compat_fixes/data/seasonal_blooms/tags/worldgen/biome/wood.json"
+hash = "e2e5ad72a66833365b1f95d7bdf72a3f7e26a8c82652ea4591f3980798737790"
 
 [[files]]
 file = "datapacks/worldgen_compat_fixes/data/the_deep_void/forge/biome_modifier/befouled_marsh_liquid_void_biome_modifier.json"
@@ -14641,6 +14873,10 @@ file = "kubejs/data/minecraft/loot_tables/chests/village/village_temple.json"
 hash = "3e084048efbe642ab8d8cf0f997dec3c8459c425fed1ff9d20bf208591f8380d"
 
 [[files]]
+file = "kubejs/data/minecraft/recipes/chest.json"
+hash = "3f23c5aa47e68058579327c8486df2f827c6175bd2d2c017130f1788491daaa8"
+
+[[files]]
 file = "kubejs/data/minecraft/recipes/gyrofuge_panel.json"
 hash = "7448b0354c970a17b2e11929cf42d91e555073137255c5f24efcdd75b09121ff"
 
@@ -16101,6 +16337,10 @@ file = "kubejs/data/tconstruct/mantle/loot_injectors/piglin_bartering.json"
 hash = "61effd98c1c37a5f19c72ea4ada13b4536d2c5f8c8a8fb50edf506a5bfffd4c0"
 
 [[files]]
+file = "kubejs/data/tconstruct/recipes/tools/building/fishing_rod.json"
+hash = "aec2e052dcedef544767f2b5cd8e3bb9782098a70ca0bbaf35008e3a6b5975ed"
+
+[[files]]
 file = "kubejs/data/tconstruct/recipes/tools/modifiers/slotless/embellishment/slime/honey.json"
 hash = "f6970ededfe83daa7fed53a68a7f0ff81f00ac16a22152f13c08eea2ccae6712"
 
@@ -16121,12 +16361,20 @@ file = "kubejs/data/tconstruct/recipes/tools/modifiers/slotless/embellishment/wo
 hash = "5fecb85c0830794ea4004eb041897b08938ebb5383670ada06a3647727ddcf36"
 
 [[files]]
+file = "kubejs/data/tconstruct/tags/block_entity_type/side_inventories.json"
+hash = "43727aa5e68bdaae09baf34aceebb05810e397f3d69d3daed9efa27f93556ed4"
+
+[[files]]
 file = "kubejs/data/tconstruct/tags/worldgen/biome/islands/enderslime.json"
 hash = "e7eb45654cde40fcfa4ae92defac7d4904a5b2cbda3653205e3d9fbd0801082f"
 
 [[files]]
 file = "kubejs/data/tconstruct/tinkering/materials/stats/wood.json"
 hash = "00ecee8264d1e9e43c65ed8887aaf14a84b904c65dfdb295e90235c8b9588d24"
+
+[[files]]
+file = "kubejs/data/tconstruct/tinkering/station_layouts/fishing_rod.json"
+hash = "0bb396962e590221184d57ec403ec8e8c7580b63865f2d09b69d8cc8cd0e929b"
 
 [[files]]
 file = "kubejs/data/tconstruct/tinkering/tool_definitions/battlesign.json"

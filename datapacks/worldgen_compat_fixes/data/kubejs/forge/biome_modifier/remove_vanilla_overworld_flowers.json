@@ -1,0 +1,17 @@
+{
+  "type": "forge:remove_features",
+  "biomes": "#minecraft:is_overworld",
+  "features": [
+    "minecraft:flower_cherry",
+    "minecraft:flower_default",
+    "minecraft:flower_flower_forest",
+    "minecraft:flower_forest_flowers",
+    "minecraft:flower_meadow",
+    "minecraft:flower_plain",
+    "minecraft:flower_plains",
+    "minecraft:flower_swamp",
+    "minecraft:flower_warm",
+    "minecraft:forest_flowers",
+    "minecraft:patch_sunflower"
+  ]
+}

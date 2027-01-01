@@ -63,6 +63,32 @@ GRIDS = {
     'remnants': (12, 3, 8325173, 'shrine cellar woodcutters charcoal'),
 }
 
+# Ruined workshops are authored structure templates, not extra rolls on supply grids.
+# One candidate per size grid. Keep whole families habitat-specific; the last
+# selection is an equal draw among the workshop plans within that family.
+SHOP = 'good_content:workshops/'
+SHOP_GRIDS = {  # spacing, separation, salt, additional overlap padding
+    'small': (28, 7, 8325181, 1),
+    'medium': (34, 10, 8325182, 1),
+    'large': (64, 18, 8325183, 2),
+}
+COUNTRY = FOREST | OPEN | BANK
+FOOTHILLS = OPEN | WOODS | BANK | SNOW | ARID | mc('taiga windswept_hills windswept_gravelly_hills wooded_badlands')
+LOWLAND = COUNTRY | SHORE | mc('beach stony_shore')
+SHOPS = {
+    'wayside': ('small', LOWLAND, 'knappers_shelter travelling_tinkers_camp'),
+    'prospecting': ('small', FOOTHILLS, 'assay_cabin'),
+    'draught': ('small', OPEN | EDGE | BANK, 'horse_gin'),
+    'timber': ('medium', FOREST | BANK, 'logwater_sawmill carpenter hunter_lodge'),
+    'craft': ('medium', COUNTRY, 'millwrights_hall ember_smithy village_smithy weaponsmith'),
+    'provisions': ('medium', COUNTRY, 'granary_mill marigold_bakery honey_bottling_house'),
+    'water_trade': ('medium', LOWLAND, 'orchid_dyeworks reedbank_paper_mill bell_kiln_pottery'),
+    'stone': ('medium', FOOTHILLS, 'masons_yard refractory_brickworks prospectors_assay_house'),
+    'wind': ('large', LOWLAND, 'cistern_house redcap_windmill kingfisher_mill'),
+    'metal': ('large', FOOTHILLS, 'old_engine_house great_smelting_works scorched_foundry'),
+    'guild': ('large', COUNTRY, 'armourer master_tinker'),
+}
+
 # Add to consumer-specific tags rather than broadening climate, spawn or tree tags.
 TAG_ADDITIONS = {
     'takesapillage:has_structure/villager_campsite': WOODS | STEPPE | BANK,
@@ -208,7 +234,13 @@ def settings():
         structures[name] = item
     for name in DESIGNS:
         structures[PREFIX+name] = dict(override_global_overlap_padding=True, overlap_padding=0, **flat)
-    for name, (spacing, separation) in {**SPACING, **{PREFIX+k: v[:2] for k,v in GRIDS.items()}}.items():
+    workshop_flat = dict(flat, flatness_check_max_height_difference=3)
+    for family, (tier, _, _) in SHOPS.items():
+        structures[SHOP+family] = dict(override_global_overlap_padding=True,
+            overlap_padding=SHOP_GRIDS[tier][3], **workshop_flat)
+    grids = {**SPACING, **{PREFIX+k: v[:2] for k,v in GRIDS.items()},
+             **{SHOP+k: v[:2] for k,v in SHOP_GRIDS.items()}}
+    for name, (spacing, separation) in grids.items():
         item = dict(override_global_spacing_and_separation_modifier=True, spacing=spacing, separation=separation)
         if name in WEIGHTS:
             weights = {name.split(':')[0]+':'+k: v for k,v in WEIGHTS[name].items()}
@@ -239,6 +271,34 @@ def settings():
     return config
 
 
+def workshops():
+    seen = set()
+    for family, (tier, biomes, plans) in SHOPS.items():
+        key = SHOP + family
+        elements = []
+        for plan in plans.split():
+            if plan in seen:
+                raise ValueError('duplicate workshop: ' + plan)
+            seen.add(plan)
+            # Original NBT artwork is the source. Its bytes are pinned by the
+            # loot inventory and its contents checked in test_wilderness.py.
+            path = DATA/f'structures/workshops/{plan}.nbt'
+            yield path, path.read_bytes()
+            elements.append(dict(weight=1, element=dict(element_type='minecraft:single_pool_element',
+                location=SHOP+plan, processors='minecraft:empty', projection='rigid')))
+        yield DATA/f'worldgen/template_pool/workshops/{family}.json', dict(
+            name=key, fallback='minecraft:empty', elements=elements)
+        yield DATA/f'worldgen/structure/workshops/{family}.json', dict(type='minecraft:jigsaw',
+            biomes=sorted(biomes), step='surface_structures', spawn_overrides={}, start_pool=key,
+            size=1, start_height={'absolute': 0}, project_start_to_heightmap='WORLD_SURFACE_WG',
+            max_distance_from_center=32, terrain_adaptation='beard_thin', use_expansion_hack=False)
+    for name, (spacing, separation, salt, _) in SHOP_GRIDS.items():
+        yield DATA/f'worldgen/structure_set/workshops/{name}.json', dict(
+            structures=[dict(structure=SHOP+family, weight=len(plans.split()))
+                        for family, (tier, _, plans) in SHOPS.items() if tier == name],
+            placement=dict(type='minecraft:random_spread', salt=salt, spacing=spacing, separation=separation))
+
+
 def files():
     yield PACK/'pack.mcmeta', {'pack': {'description': 'Good Content | Wilderness finds', 'pack_format': 15}}
     for tag, values in TAG_ADDITIONS.items():
@@ -265,6 +325,7 @@ def files():
             biomes=sorted(HABITAT[family]), step='surface_structures', spawn_overrides={},
             start_pool=key, size=1, start_height={'absolute': 0}, project_start_to_heightmap='WORLD_SURFACE_WG',
             max_distance_from_center=16, terrain_adaptation='beard_thin', use_expansion_hack=False)
+    yield from workshops()
     for name, (spacing, separation, salt, group) in GRIDS.items():
         yield DATA/f'worldgen/structure_set/wilderness/{name}.json', dict(
             # 3×3 dropped supplies fit far more sites than the other stores on uneven ground.
@@ -293,7 +354,8 @@ def main():
             stale.append(path)
     if stale:
         raise SystemExit('Review stale outputs: '+str(stale))
-    print(f'{len(expected)} files; {len(DESIGNS)} neutral and {len(guarded.SITES)} guarded families; {sum(p.suffix == ".nbt" for p in expected)} templates')
+    print(f'{len(expected)} files; {len(DESIGNS)} neutral and {len(guarded.SITES)} guarded trace families; '
+          f'{len(SHOPS)} workshop families; {sum(p.suffix == ".nbt" for p in expected)} templates')
 
 
 if __name__ == '__main__':

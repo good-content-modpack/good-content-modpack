@@ -994,6 +994,116 @@
     {
       "name": "takesapillage:villager_totem_ocean",
       "is_disabled": true
+    },
+    {
+      "name": "good_content:workshops/craft",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/draught",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/guild",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 2,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/metal",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 2,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/prospecting",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/provisions",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/stone",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/timber",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/water_trade",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/wayside",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 1,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
+    },
+    {
+      "name": "good_content:workshops/wind",
+      "override_global_overlap_padding": true,
+      "overlap_padding": 2,
+      "override_global_flatness_check": true,
+      "enable_flatness_check": true,
+      "flatness_check_allow_non_solid_blocks": false,
+      "flatness_check_mode": "MANUAL",
+      "flatness_check_max_height_difference": 3
     }
   ],
   "structure_sets": [
@@ -1310,6 +1420,24 @@
       "override_global_spacing_and_separation_modifier": true,
       "spacing": 31,
       "separation": 16
+    },
+    {
+      "name": "good_content:workshops/large",
+      "override_global_spacing_and_separation_modifier": true,
+      "spacing": 64,
+      "separation": 18
+    },
+    {
+      "name": "good_content:workshops/medium",
+      "override_global_spacing_and_separation_modifier": true,
+      "spacing": 34,
+      "separation": 10
+    },
+    {
+      "name": "good_content:workshops/small",
+      "override_global_spacing_and_separation_modifier": true,
+      "spacing": 28,
+      "separation": 7
     }
   ]
 }

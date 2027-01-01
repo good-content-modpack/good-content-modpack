@@ -1,0 +1,22 @@
+{
+  "structures": [
+    {
+      "structure": "good_content:workshops/wind",
+      "weight": 3
+    },
+    {
+      "structure": "good_content:workshops/metal",
+      "weight": 3
+    },
+    {
+      "structure": "good_content:workshops/guild",
+      "weight": 2
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "salt": 8325183,
+    "spacing": 64,
+    "separation": 18
+  }
+}

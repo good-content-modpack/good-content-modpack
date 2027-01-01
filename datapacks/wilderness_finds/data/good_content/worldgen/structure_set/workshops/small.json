@@ -1,0 +1,22 @@
+{
+  "structures": [
+    {
+      "structure": "good_content:workshops/wayside",
+      "weight": 2
+    },
+    {
+      "structure": "good_content:workshops/prospecting",
+      "weight": 1
+    },
+    {
+      "structure": "good_content:workshops/draught",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "salt": 8325181,
+    "spacing": 28,
+    "separation": 7
+  }
+}

@@ -32,10 +32,12 @@ class StarcatcherRewardsTest {
         val policy = mapper.readTree(root.resolve("config/crafting_policy.json")).toString()
         assertFalse(policy.contains("non_starcatcher_rods"))
         assertFalse(root.resolve("data/forge/tags/items/tools/fishing_rods.json").exists())
-        assertFalse(root.resolve("data/tconstruct/tinkering/station_layouts/fishing_rod.json").exists())
+        for (path in listOf("recipes/tools/building", "tinkering/station_layouts")) {
+            val override = mapper.readTree(root.resolve("data/tconstruct/$path/fishing_rod.json"))
+            assertEquals(mapper.readTree("""[{"type":"forge:false"}]"""), override.path("conditions"), path)
+        }
         val index = File("index.toml").readText()
-        for (path in listOf("assets/starcatcher/", "data/kubejs/recipes/starcatcher/",
-                "data/tconstruct/tinkering/station_layouts/fishing_rod.json")) {
+        for (path in listOf("assets/starcatcher/", "data/kubejs/recipes/starcatcher/")) {
             assertFalse(index.contains("kubejs/$path"), path)
         }
     }

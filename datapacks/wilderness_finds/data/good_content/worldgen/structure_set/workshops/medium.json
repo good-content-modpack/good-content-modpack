@@ -1,0 +1,30 @@
+{
+  "structures": [
+    {
+      "structure": "good_content:workshops/timber",
+      "weight": 3
+    },
+    {
+      "structure": "good_content:workshops/craft",
+      "weight": 4
+    },
+    {
+      "structure": "good_content:workshops/provisions",
+      "weight": 3
+    },
+    {
+      "structure": "good_content:workshops/water_trade",
+      "weight": 3
+    },
+    {
+      "structure": "good_content:workshops/stone",
+      "weight": 3
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "salt": 8325182,
+    "spacing": 34,
+    "separation": 10
+  }
+}

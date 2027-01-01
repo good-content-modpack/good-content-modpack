@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "group": "oak_chest",
+  "pattern": ["###", "# #", "###"],
+  "key": {
+    "#": [
+      { "tag": "minecraft:planks" },
+      { "item": "ars_nouveau:archwood_planks" }
+    ]
+  },
+  "result": { "item": "minecraft:chest" }
+}

@@ -11,8 +11,7 @@ Blocks = [
 	"minecraft:suspicious_gravel",
 	"projectvibrantjourneys:ferrous_gravel",
 	"projectvibrantjourneys:gilded_gravel",
-	"projectvibrantjourneys:red_sandstone_rocks",
-	"projectvibrantjourneys:sandstone_rocks",
+	# Sandstone rock piles are harvestable groundcover. PVJ checks support itself.
 	"projectvibrantjourneys:sandy_sprouts",
 	"quark:gravisand",
 	"tconstruct:grout",
