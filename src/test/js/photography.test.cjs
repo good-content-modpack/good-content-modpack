@@ -40,6 +40,8 @@ test('industrial camera and film have mechanical routes without pneumatic prereq
       assert.equal(recipe.result.count, plastic ? 4 : 1)
       const bill = recipe.pattern.join('').replaceAll(' ','').split('').map(s => recipe.key[s].item)
       assert.ok(bill.includes('occultism:silver_dust'))
+      assert.equal(recipe.key.A.item, prefix ? 'minecraft:prismarine_crystals' : 'minecraft:bone_meal')
+      assert.equal(recipe.key.F.item, plastic ? 'pneumaticcraft:plastic' : 'minecraft:dried_kelp')
       assert.equal(bill.includes('pneumaticcraft:plastic'), plastic)
       assert.equal(bill.includes('create:polished_rose_quartz'), color)
       assert.ok(!bill.some(i => i.startsWith('exposure:')))
@@ -57,10 +59,12 @@ test('color development preserves native transfer paths and never uses brewed po
   for (const prefix of ['', 'high_sensitivity_']) {
     const recipe = out.get('create:sequenced_assembly/' + prefix + 'color_film_developing')
     assert.equal(recipe.ingredient.item, 'exposure:' + prefix + 'color_film')
+    assert.deepEqual(recipe.transitionalItem, recipe.ingredient)
     assert.deepEqual(recipe.results, [manual.result])
     assert.deepEqual(recipe.sequence.map(step => step.ingredients[1].fluid), ['minecraft:water','water_collection:lemon_juice','minecraft:water'])
     for (const step of recipe.sequence) {
       assert.equal(step.type, 'create:filling')
+      assert.deepEqual(step.ingredients[0], recipe.ingredient)
       assert.equal(step.ingredients[1].amount, 250)
       assert.deepEqual(step.results, [recipe.ingredient])
     }

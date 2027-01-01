@@ -21,10 +21,12 @@ ServerEvents.recipes(event => {
 
     // Color requires a polished optical filter. No recipe consumes another roll:
     // doing so would also accept a player's exposed film and destroy its frames.
-    for (const color of [false, true]) {
-        for (const fast of [false, true]) {
+    // Rhino needs a fresh function scope for the const bindings of each variant.
+    const variants = [false, true]
+    variants.forEach(color => {
+        variants.forEach(fast => {
             const film = (fast ? 'high_sensitivity_' : '') + (color ? 'color' : 'black_and_white') + '_film'
-            for (const plastic of [false, true]) {
+            variants.forEach(plastic => {
                 const materials = { S: 'occultism:silver_dust', H: 'kubejs:bronze_nugget',
                     F: plastic ? 'pneumaticcraft:plastic' : 'minecraft:dried_kelp',
                     A: fast ? 'minecraft:prismarine_crystals' : 'minecraft:bone_meal' }
@@ -36,8 +38,8 @@ ServerEvents.recipes(event => {
                 }
                 recipes.set((plastic ? 'kubejs:photography/plastic_' : 'exposure:') + film,
                     assembly(film, pattern, materials, plastic ? 4 : 1))
-            }
-            if (!color) continue // Keep native water development for monochrome.
+            })
+            if (!color) return // Keep native water development for monochrome.
             const roll = item('exposure:' + film)
             // Three baths, as in Exposure: rinse, acidic stop bath, final wash.
             // All steps must be spouts for Exposure to carry the images through.
@@ -48,8 +50,8 @@ ServerEvents.recipes(event => {
                 type: 'create:sequenced_assembly', ingredient: roll, transitionalItem: roll,
                 loops: 1, sequence: sequence, results: [item('exposure:developed_color_film')]
             })
-        }
-    }
+        })
+    })
     // One lemon presses into 250 mB. The native serializer returns the water bottles.
     function water() {
         return ['minecraft:water', 'water'].map(id => ({ type: 'forge:partial_nbt',
