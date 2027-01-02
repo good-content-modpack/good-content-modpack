@@ -17,11 +17,11 @@ For a fresh server `/runtimedata dump`, run `python3 scripts/check_progression_d
 The flag-only distribution route offers three runtime tiers: Smoke and the two Tele Soaks. PT also requires Dimension Fonts, EMI Pages and Industrial Heat as distinct checks ([`RUNTIME` and `Checks.execute`](../scripts/pt_checks.py)). All six can run individually on an existing ZIP pair without rebuilding the distribution or running repository suites. Configurable-duration Soak is retired. Check workspace `AGENTS.md` and the current request before launching a disposable fixture.
 
 [The session lifecycle](../src/main/kotlin/com/goodcontent/tests/SessionLifecycle.kt) starts the
-dedicated server and real clients concurrently. The disposable [join script](../src/main/resources/session_join.js)
+dedicated server and real client concurrently except for Industrial Heat. The disposable [join script](../src/main/resources/session_join.js)
 waits at the title screen until the harness verifies server readiness and, for the soaks,
 records the pre-join dimension registry. It then requests one loopback login, never a reconnect.
-On each Heat boot the peer starts after both primary JVM handoff and server readiness, before
-primary login is released. Its login waits for the primary's first heartbeat. No startup time counts toward a soak.
+On each Heat boot server readiness precedes client startup. The primary and peer each prove
+Forge window creation in order before primary login is released. Peer login waits for the primary's first heartbeat. No startup time counts toward a soak.
 
 | Tier | Acceptance |
 | --- | --- |

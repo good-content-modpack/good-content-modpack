@@ -194,7 +194,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         "LIBGL_ALWAYS_SOFTWARE" to "1", "MESA_GL_VERSION_OVERRIDE" to "4.6", "MESA_GLSL_VERSION_OVERRIDE" to "460",
         // A software-rendered soak shares the host with cold world generation. Do not
         // let llvmpipe schedule a raster worker on every server CPU during remote hops.
-        "ALSOFT_DRIVERS" to "null") + if (request.tier.isTeleSoak) mapOf("LP_NUM_THREADS" to "4") else emptyMap()
+        "ALSOFT_DRIVERS" to "null", "LP_NUM_THREADS" to "4")
     private val startupTimeout = Duration.ofMinutes(20)
     private lateinit var startupDeadline: ProbeDeadline
     private val responseTimeout = Duration.ofSeconds(60)
@@ -298,13 +298,13 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         evidence.event("server_started", launchIdentity(server!!))
     }
 
-    override fun awaitServerReady() {
+    private fun awaitPlayableServer(checkLaunch: () -> Unit) {
         // A supervised world first boots a closed candidate; only its final launch is playable.
         // The current pack has no supervisor and starts Forge directly from run.sh.
         val readiness = ServerStartupLog(supervisedWorldLaunch)
         val cursor = LogCursor(serverLog)
         server!!.waitUntil(startupDeadline.requireOpen("server startup"), "published world server readiness") {
-            checkStartingClients()
+            checkLaunch()
             if (!Files.isRegularFile(serverLog)) return@waitUntil false
             val update = cursor.poll()
             update.lines.forEach(readiness::accept)
@@ -316,11 +316,15 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         val response = LogCursor(serverLog, Files.size(serverLog))
         server!!.send("say $marker")
         server!!.waitUntil(startupDeadline.requireOpen("first playable tick"), "server tick after Forge startup") {
-            checkStartingClients()
+            checkLaunch()
             response.anyLine { serverTickReply(it, marker) }
         }
         probeServerList(port, startupDeadline)
         evidence.event("server_ready", mapOf("marker" to marker, "loopback_status_pong" to true))
+    }
+
+    override fun awaitServerReady() {
+        if (heat == null) awaitPlayableServer(::checkStartingClients)
         if (request.tier.isTeleSoak) captureDimensionRegistry()
         checkStartingClients()
         if (heat != null) {
@@ -332,6 +336,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             peer = launchClient(heat.peerRoot, "HeatPeer", heat.peerLog, resolution)
             pendingHeatPhase = null
             evidence.event("heat_peer_started", launchIdentity(peer!!) + mapOf("phase" to phase))
+            awaitHeatWindow(peer!!, heat.peerLog)
             checkStartingClients()
         }
         while (!connection.poll()) startupDeadline.requireOpen("pre-login log drain")
@@ -366,18 +371,31 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     override fun startClients(heatPhase: String?) {
         check(client == null && peer == null && pendingHeatPhase == null) { "clients may only launch once per boot" }
         check((heatPhase != null) == (heat != null)) { "incorrect client population" }
+        // A busy server bootstrap can starve Forge's ten-second GLFW window
+        // initialization. For the two-client fixture, serialize just the startup
+        // barriers, not the connected trial, without resetting the boot deadline.
+        if (heat != null) awaitPlayableServer { check(display!!.alive) { "display exited before Heat startup" } }
         check(display!!.alive) { "display exited before client launch" }
         client = launchClient(clientRoot, username, clientLog, resolution)
         evidence.event("client_started", launchIdentity(client!!) + mapOf("username" to username))
         if (heat != null) {
-            // PortableMC may populate the shared launcher cache. Require JVM handoff
-            // as well as a playable server tick before starting the peer.
-            val launch = LogCursor(clientLog)
-            client!!.waitUntil(startupDeadline.requireOpen("primary launcher"), "primary Forge launch") {
-                check(server!!.alive && display!!.alive) { "server or display exited during client launch" }
-                launch.anyLine { "ModLauncher running:" in it }
-            }
+            // Never overlap the two GLFW initializations on the same software display.
+            awaitHeatWindow(client!!, clientLog)
             pendingHeatPhase = checkNotNull(heatPhase)
+        }
+    }
+
+    private fun awaitHeatWindow(process: ManagedProcess, log: Path) {
+        val launch = LogCursor(log)
+        var handedOff = false
+        process.waitUntil(startupDeadline.requireOpen("Forge window"), "Forge game window in $log") {
+            check(server!!.alive) { "server exited during client launch" }
+            checkStartingClients()
+            launch.anyLine { line ->
+                check("Timed out trying to setup the Game Window" !in line) { "Forge window timed out; see $log" }
+                if ("ModLauncher running:" in line) handedOff = true
+                handedOff && "GL info:" in line
+            }
         }
     }
 
