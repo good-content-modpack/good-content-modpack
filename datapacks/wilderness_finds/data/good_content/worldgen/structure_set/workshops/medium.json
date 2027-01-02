@@ -2,7 +2,7 @@
   "structures": [
     {
       "structure": "good_content:workshops/timber",
-      "weight": 3
+      "weight": 4
     },
     {
       "structure": "good_content:workshops/craft",
@@ -10,7 +10,7 @@
     },
     {
       "structure": "good_content:workshops/provisions",
-      "weight": 3
+      "weight": 4
     },
     {
       "structure": "good_content:workshops/water_trade",

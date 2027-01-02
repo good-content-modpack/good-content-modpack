@@ -180,7 +180,7 @@ class Finds(unittest.TestCase):
         plans = []
         families = []
         for tier, count, spacing, separation, padding in [
-                ('small',4,28,7,1), ('medium',16,34,10,1), ('large',8,64,18,2)]:
+                ('small',4,28,7,1), ('medium',18,34,10,1), ('large',8,64,18,2)]:
             grid = load(DATA/f'worldgen/structure_set/workshops/{tier}.json')
             self.assertEqual(grid['placement']['type'], 'minecraft:random_spread')
             salt = grid['placement']['salt']
@@ -215,7 +215,7 @@ class Finds(unittest.TestCase):
 
     def test_workshop_salvage_and_assays(self):
         files = list((DATA/'structures/workshops').glob('*.nbt'))
-        self.assertEqual(len({p.read_bytes() for p in files}), 28)
+        self.assertEqual(len({p.read_bytes() for p in files}), 30)
         locked = load(ROOT/'scripts/loot/inputs.lock.json')['source']['other_pack_data']
         self.assertEqual({k:v for k,v in locked.items() if '/structures/workshops/' in k},
                          {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files})
@@ -227,8 +227,12 @@ class Finds(unittest.TestCase):
         for path in files:
             with self.subTest(plan=path.stem):
                 t = NbtReader(gzip.decompress(path.read_bytes())).root()
-                self.assertEqual(t['entities'], [])
+                draught = path.stem in ('horse_mill', 'draught_sawmill')
+                self.assertEqual(t['entities'], [{'blockPos':[6,4,7], 'pos':[6.5,4.0,7.5],
+                    'nbt':{'id':'minecraft:marker','Tags':['gc_draught_socket']}}] if draught else [])
                 blocks = {tuple(b['pos']):t['palette'][b['state']]['Name'] for b in t['blocks']}
+                self.assertEqual(blocks.get((6,3,7)) == 'createhorsepower:horse_crank', draught)
+                self.assertEqual(list(blocks.values()).count('createhorsepower:horse_crank'), int(draught))
                 self.assertEqual(len(blocks), len(t['blocks']))
                 self.assertTrue(all(0 <= n < limit <= 32 for pos in blocks for n,limit in zip(pos,t['size'])))
                 counts = Counter(blocks.values())
@@ -314,6 +318,37 @@ class Finds(unittest.TestCase):
                                 'tconstruct:tool_handle','tconstruct:tool_binding'):
                         self.assertEqual(items[key], 1)
                     self.assertGreaterEqual(items['tconstruct:pattern'], 1)
+
+    def test_draught_workshops(self):
+        for plan, end in [('horse_mill',14), ('draught_sawmill',16)]:
+            t = NbtReader(gzip.decompress((DATA/f'structures/workshops/{plan}.nbt').read_bytes())).root()
+            cells = {tuple(b['pos']):t['palette'][b['state']] for b in t['blocks']}
+            self.assertEqual(cells[6,3,7]['Properties'], dict.fromkeys(
+                ('has_worker','small_worker','medium_worker','large_worker'), 'false'))
+            # Horse Power checks all 48 blocks below the walk. Leave headroom on the entire ring.
+            for x in range(3,10):
+                for z in range(4,11):
+                    if (x,z) == (6,7):
+                        continue
+                    self.assertIn(cells[x,2,z]['Name'], ('minecraft:dirt_path','minecraft:gravel'))
+                    for y in range(3,6):
+                        self.assertEqual(cells[x,y,z]['Name'], 'minecraft:air')
+            for x in (6,end):
+                self.assertEqual(cells[x,1,7], {'Name':'create:gearbox','Properties':{'axis':'z'}})
+                self.assertEqual(cells[x,2,7]['Name'], 'create:shaft')
+                self.assertEqual(cells[x,2,7]['Properties']['axis'], 'y')
+            for x in range(7,end):
+                self.assertEqual(cells[x,1,7]['Name'], 'create:shaft')
+                self.assertEqual(cells[x,1,7]['Properties']['axis'], 'x')
+            if plan == 'horse_mill':
+                self.assertEqual(cells[end,3,7]['Name'], 'create:millstone')
+            else:
+                self.assertEqual(cells[end,3,7], {'Name':'create:gearbox','Properties':{'axis':'x'}})
+                self.assertEqual([cells[x,3,5]['Name'] for x in range(14,19)],
+                                 ['create:depot','create:mechanical_saw'] + ['create:belt']*3)
+                for x in (15,16):
+                    self.assertEqual(cells[x,3,6]['Name'], 'create:cogwheel')
+                    self.assertEqual(cells[x,3,6]['Properties']['axis'], 'z')
 
     def test_workshop_hand_drives(self):
         # Hand work belongs at a bench, not on a rotor, sweep or factory line.

@@ -4565,6 +4565,10 @@ file = "datapacks/wilderness_finds/data/good_content/structures/workshops/cister
 hash = "2577bda425318780a69cf7cc18e8710f98c6b0e86167039a4ebaf2bf1bc0aa08"
 
 [[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/draught_sawmill.nbt"
+hash = "834d1f295f7577a313bede0bbe6141ebe671d457c86d26e284fa7e4adc155c5f"
+
+[[files]]
 file = "datapacks/wilderness_finds/data/good_content/structures/workshops/ember_smithy.nbt"
 hash = "60315c60974eeabf14f94a583931f0355c150fc8057bb24410699a8b8fc1de61"
 
@@ -4583,6 +4587,10 @@ hash = "ee8d5b19de6d9d1f8e878606d624af8bb78ecb2ac62f889a11826e75d5f76353"
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/structures/workshops/horse_gin.nbt"
 hash = "222fc3546032a2d9ce521fae6621273f2f1ee4be6f5c8b0a55e867975ad1bce6"
+
+[[files]]
+file = "datapacks/wilderness_finds/data/good_content/structures/workshops/horse_mill.nbt"
+hash = "2d67df21cb5d09fa9b906d5ffc8d8c69acdd681faaa6fb4f6182c9a77db4d29e"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/structures/workshops/hunter_lodge.nbt"
@@ -4766,7 +4774,7 @@ hash = "5726c176ace814ac7dc9802d64e4b71090e2bf6a28f6ede98a4742b0985a5146"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/workshops/medium.json"
-hash = "4fafa4a94e0029f86516c4d2ddc5f0dd50c78d4fe88e3d8b9ce6fb70b13d47f2"
+hash = "5c46fede4b30aadb1ed7109d57af9fd255f9b3e4486408f1b2150558d023de93"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/structure_set/workshops/small.json"
@@ -4842,7 +4850,7 @@ hash = "c94eb173bab8f67a329a10d9fdb98db01ac379609cb6ddf8250efd63294301a8"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/provisions.json"
-hash = "682aee30d0688ebb8d7f78595b4d710fe973b576b8423f0661e9ea2b90f48699"
+hash = "391746004233cd1ff394c3863526cfa3ceb21240d98aba38309005202322c679"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/stone.json"
@@ -4850,7 +4858,7 @@ hash = "0d5fdfd7e3ea8f3feab1d2a2fd684115964368b4564cfe8cc0decded67d8c6fb"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/timber.json"
-hash = "b3d37a52a1134d5b32afffd986ffbc8e6d19bf121739cab3b0b3057bc789e5fd"
+hash = "6cc09037c9cb8abe0d9f2c39928fc27583337fd2ff2028b6b82e103cb8445fe5"
 
 [[files]]
 file = "datapacks/wilderness_finds/data/good_content/worldgen/template_pool/workshops/water_trade.json"
@@ -17967,6 +17975,10 @@ hash = "e03d4cfc932831d5313a7f569a85d7c36bf03af4971527314089f00d6d2466f6"
 [[files]]
 file = "kubejs/server_scripts/utility/21_starter_hook_loot.js"
 hash = "4453586098be39c49ebcd25dfafddcc60cde477fe780d1ea6d6db8ea66ca72e3"
+
+[[files]]
+file = "kubejs/server_scripts/utility/draught_workshops.js"
+hash = "691af76c68f025be08abc7e5ba3813d65879b510c49702700b0ec22c7b412f81"
 
 [[files]]
 file = "kubejs/server_scripts/utility/hooks_drones_gates.js"
