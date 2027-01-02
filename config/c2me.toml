@@ -27,10 +27,10 @@ globalExecutorParallelism = "default"
 	asyncScheduling = "true"
 
 [ioSystem]
-	# Always switch these together. Requires the DT and pending-read guards
-	# in Cross-Mod Fixes & Tweaks and native shutdown before successor staging.
-	replaceImpl = true
-	async = true
+	# Keep both off after the Build 226 chunk rollback on rapid reload.
+	# Retain threaded world generation separately from storage.
+	replaceImpl = false
+	async = false
 	# Keep the vanilla serializer for Architectury.
 	gcFreeChunkSerializer = false
 	chunkDataCacheSoftLimit = "default"

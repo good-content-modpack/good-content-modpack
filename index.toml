@@ -2190,7 +2190,7 @@ hash = "cd34bf34ff49c47333b435be7523979037df203f9572bfd0ea5b5f961c86445f"
 
 [[files]]
 file = "config/c2me.toml"
-hash = "8e7be11db277e5cd9959f550765c6593c61e21ce7d3e007ba707d861e754b6d8"
+hash = "57a875818202bcbc34b4bc93e558c02b4a8ba990f5ddf00bfad368f61b2373f7"
 
 [[files]]
 file = "config/coldsweat/client.toml"
