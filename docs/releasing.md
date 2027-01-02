@@ -43,6 +43,13 @@ freeze sources, package or consume versions. The fourth needs a sealed pair and 
 
 ## Local workflow (shadow validation, publication disabled)
 
+For a time-limited terminal, after the same preflight and admission review, use
+`python3 -B scripts/pt_detach.py test --force-test` or
+`python3 -B scripts/pt_detach.py retry --suite NAME --attempt ID`. This starts one ordinary
+launcher in a separate session with a private log. Return from the helper means **started**, not
+admitted or passed. Monitor separately with `status --brief` (add `--diagnostics` for retry).
+Use the runner's stop command, not a shell timeout. Never count an orphan native log as a pass.
+
 Choose build scope and test scope separately. Report expected provider rebuilds, checks to run
 or potentially inherit, and version consumption **before** launch. `plan --explain` gives the
 ordered checks and dependencies. `verify-changes --json` estimates diagnostics, not a fresh RC.
