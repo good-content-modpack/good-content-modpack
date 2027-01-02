@@ -120,6 +120,21 @@ final class EnvironmentTrials {
         double read(int index, Temperature.Trait trait) {return Temperature.get(player(level,index),trait);}
         boolean observe() {
             if (tick==0) {
+                // The pad biomes alone don't control Cold Sweat's player WORLD input:
+                // 49 samples at 10-block spacing reach 30 blocks in each direction.
+                // Cover both grids plus biome interpolation margins in loaded chunks,
+                // using strips below the command volume limit in this disposable world.
+                if (sign > 0) {
+                    var server = level.getServer();
+                    for (int x = 15968; x < 16048; x += 16) {
+                        for (int z = 15968; z < 16064; z += 16) {
+                            require(level.getChunkSource().getChunkNow(x >> 4, z >> 4) != null,
+                                "exposure biome control chunk not loaded: " + x + "," + z);
+                        }
+                        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                            "fillbiome " + x + " 280 15968 " + (x + 15) + " 296 16063 minecraft:plains");
+                    }
+                }
                 // Re-establish the independent exposure control after the ambient trial.
                 level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false,level.getServer());
                 level.setDayTime(6000);
@@ -140,6 +155,11 @@ final class EnvironmentTrials {
                 require(!level.isRaining() && level.getDayTime()%24000==6000,"weather/time drift: rain="+level.isRaining()+" dayTime="+level.getDayTime());
             }
             if (tick==100) {
+                for (var p : PAIR) for (int dx=-30; dx<=30; dx+=10) for (int dz=-30; dz<=30; dz+=10) {
+                    var at = p.north(2).offset(dx,0,dz);
+                    require(level.isLoaded(at) && level.getBiome(at).is(net.minecraft.world.level.biome.Biomes.PLAINS),
+                        "unmatched exposure biome at " + at);
+                }
                 baseline=read(0,WORLD)-read(1,WORLD);
                 sample("baseline","worldA",read(0,WORLD),"worldB",read(1,WORLD),"pipeA",h(A),"pipeB",h(B));
                 near(baseline,0,.08,"unmatched player baselines");
