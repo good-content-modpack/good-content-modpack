@@ -116,6 +116,7 @@ final class EnvironmentTrials {
     static final class Exposure extends Trial {
         final int sign;
         double baseline;
+        weather2.weathersystem.wind.WindManager wind;
         Exposure(int sign) { super(sign>0?"player_hot":"player_cold",360); this.sign=sign; }
         double read(int index, Temperature.Trait trait) {return Temperature.get(player(level,index),trait);}
         boolean observe() {
@@ -139,6 +140,12 @@ final class EnvironmentTrials {
                 level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false,level.getServer());
                 level.setDayTime(6000);
                 level.setWeatherParameters(18000,0,false,false);
+                // Clear vanilla weather does not fix Weather2 wind. Cold Sweat
+                // samples positional speed on each player's own update cadence.
+                wind = weather2.ServerTickHandler.getWeatherManagerFor(level.dimension()).getWindManager();
+                float previousWind = wind.windSpeedGlobal;
+                onClose(() -> wind.windSpeedGlobal = previousWind);
+                wind.windSpeedGlobal = 1f;
             }
             if (tick==0) for (int i=0;i<2;i++) {
                 var p=PAIR.get(i); var player=player(level,i);
@@ -161,7 +168,14 @@ final class EnvironmentTrials {
                         "unmatched exposure biome at " + at);
                 }
                 baseline=read(0,WORLD)-read(1,WORLD);
-                sample("baseline","worldA",read(0,WORLD),"worldB",read(1,WORLD),"pipeA",h(A),"pipeB",h(B));
+                sample("baseline","worldA",read(0,WORLD),"worldB",read(1,WORLD),"pipeA",h(A),"pipeB",h(B),
+                    "windA",wind.getWindSpeedPositional(A.north(2)),"windB",wind.getWindSpeedPositional(B.north(2)));
+                for (int i=0;i<2;i++) {
+                    for (var modifier : Temperature.getModifiers(player(level,i),WORLD)) {
+                        System.out.println("BC_HEAT baseline " + i + " " + modifier.getClass().getSimpleName()
+                            + " " + modifier.getLastInput(WORLD) + " -> " + modifier.getLastOutput(WORLD));
+                    }
+                }
                 near(baseline,0,.08,"unmatched player baselines");
                 near(h(A),h(B),.05,"unmatched pipes");
                 for (var p : PAIR) {

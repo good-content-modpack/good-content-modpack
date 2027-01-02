@@ -127,7 +127,10 @@ public final class HeatFixture {
         // Supply the same noon input before both players sample Cold Sweat; the
         // independent END-tick checks still reject any subsequent drift or rain.
         if (event.phase == TickEvent.Phase.START && level != null && event.player.level() == level
-                && active instanceof EnvironmentTrials.Exposure) level.setDayTime(6000);
+                && active instanceof EnvironmentTrials.Exposure exposure) {
+            level.setDayTime(6000);
+            exposure.wind.windSpeedGlobal = 1f;
+        }
     }
 
     private void activate(Setup s) {

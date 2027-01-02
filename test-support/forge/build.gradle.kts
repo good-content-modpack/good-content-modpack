@@ -14,7 +14,7 @@ val heatFixture by sourceSets.creating {
     providers.gradleProperty("heatApiDir").orNull?.let { directory ->
         compileClasspath += fileTree(directory) {
             include("create-heat-pipes-and-coolant-loops-*.jar", "tinkers-construct-and-create-machine-parts-and-performance-*.jar", "create-1.20*.jar",
-                "powergrid-*.jar", "pneumaticcraft-repressurized-*.jar", "ColdSweat-*.jar",
+                "powergrid-*.jar", "pneumaticcraft-repressurized-*.jar", "ColdSweat-*.jar", "weather2-*.jar",
                 "appliedenergistics2-*.jar", "TConstruct-*.jar", "Mantle-*.jar", "hexerei-*.jar",
                 "thirst-was-taken-water-collection-and-purification-*.jar", "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning-*.jar", "kaleidoscopecookery-*.jar",
                 "curios-forge-*.jar", "FarmersDelight-*.jar", "ubesdelight-*.jar")
