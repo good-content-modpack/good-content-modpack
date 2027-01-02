@@ -1,6 +1,7 @@
 package com.goodcontent.tests
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -352,6 +353,22 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
 
     private fun prepareDisplay() {
         check(display == null) { "display may only launch once per boot" }
+        // Cold llvmpipe demand paging can stall both Xvfb and the first GLX context.
+        // Stream installed libraries sequentially before either process faults them in.
+        // This is charged to the same boot deadline, not a second GL probe or retry.
+        val mesa = Path.of("/usr/lib/x86_64-linux-gnu")
+        if (Files.isDirectory(mesa)) {
+            val start = System.nanoTime()
+            var bytes = 0L
+            Files.newDirectoryStream(mesa, "{libLLVM.so.*,libgallium-*.so,libGLX_mesa.so.0}").use { libraries ->
+                for (library in libraries) if (Files.isRegularFile(library) && Files.isReadable(library)) {
+                    startupDeadline.requireOpen("Mesa library preparation")
+                    bytes += Files.newInputStream(library).use { it.transferTo(OutputStream.nullOutputStream()) }
+                }
+            }
+            evidence.event("mesa_libraries_read", mapOf("bytes" to bytes, "elapsed_ms" to (System.nanoTime()-start)/1_000_000))
+            startupDeadline.requireOpen("Mesa library preparation")
+        }
         // TCP + an explicit cookie avoids X11 sockets/lock files in /tmp.
         display = ManagedProcess("display", listOf("Xvfb", ":$displayNumber", "-screen", "0", "${resolution}x24",
             "-nolisten", "unix", "-listen", "tcp", "-nolock", "-noreset", "-auth", authority.toString()), fixture,

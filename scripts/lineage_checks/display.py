@@ -9,6 +9,7 @@ import zipfile
 
 def probe_context(glfw, load_gl):
     glfw.glfwGetError.argtypes = [c.POINTER(c.c_char_p)]
+    print('Initializing GLFW', flush=True)
     if not glfw.glfwInit():
         message = c.c_char_p()
         code = glfw.glfwGetError(c.byref(message))
@@ -20,9 +21,11 @@ def probe_context(glfw, load_gl):
         glfw.glfwWindowHint(0x22003, 6)
         glfw.glfwWindowHint(0x22008, 0x32001)
         glfw.glfwCreateWindow.restype = c.c_void_p
+        print('Creating GLX window', flush=True)
         window = glfw.glfwCreateWindow(800, 600, b'Lineage check', None, None)
         if not window:
             raise RuntimeError('GLFW window unavailable')
+        print('Binding OpenGL context', flush=True)
         glfw.glfwMakeContextCurrent(c.c_void_p(window))
         gl = load_gl()
         gl.glGetString.restype = c.c_char_p
@@ -56,9 +59,11 @@ def main(inst):
             if time.monotonic() >= deadline:
                 raise RuntimeError('X11 display did not accept an authenticated connection')
             time.sleep(0.25)
-        x11.XCloseDisplay(c.c_void_p(display))
-        print('Probing GLFW context', flush=True)
-        print('OpenGL', *probe_context(glfw, lambda: c.CDLL('libGL.so.1')), flush=True)
+        try:
+            print('Probing GLFW context', flush=True)
+            print('OpenGL', *probe_context(glfw, lambda: c.CDLL('libGL.so.1')), flush=True)
+        finally:
+            x11.XCloseDisplay(c.c_void_p(display))
 
 
 if __name__ == '__main__':
