@@ -6,6 +6,9 @@ import com.goodcontent.heatpipes.api.event.BodyTemperatureEpisodeEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import java.util.ArrayList;
+import com.momosoftworks.coldsweat.api.temperature.modifier.BiomeTempModifier;
+import com.momosoftworks.coldsweat.api.temperature.modifier.BlockTempModifier;
+import com.momosoftworks.coldsweat.api.temperature.modifier.compat.StormTempModifier;
 import com.momosoftworks.coldsweat.api.util.Temperature;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
@@ -155,22 +158,26 @@ final class EnvironmentTrials {
                 Temperature.set(player,CORE,0);
                 for (int x=0;x<6;x++) if (x!=3) put(p.east(x),PIPE);
             }
-            // Cold Sweat caches the storm function on each player's own tick cadence.
-            // Equal wind now need not mean equal wind when those functions were built.
-            // Refresh just this environmental input one tick before each measurement;
-            // leave the actual WORLD calculation and pipe/block response to the next tick.
+            // The players joined at different ticks. A cached biome can predate fillbiome,
+            // and a cached block scan can see a different round of pipe cooling. Sample
+            // the live environment at the same tick, then let Cold Sweat compute WORLD
+            // normally on the next player tick. Never copy one player's inputs to the other.
             if (tick==99 || tick==359) {
                 wind.windSpeedGlobal = 1f;
                 for (int i=0;i<2;i++) {
                     var subject = player(level,i);
-                    int storms = 0;
+                    require(subject.blockPosition().equals(PAIR.get(i).north(2)), "player moved before environment scan");
+                    int storms = 0, biomes = 0, blocks = 0;
                     for (var modifier : Temperature.getModifiers(subject,WORLD)) {
-                        if (modifier instanceof com.momosoftworks.coldsweat.api.temperature.modifier.compat.StormTempModifier) {
-                            modifier.update(modifier.getLastInput(WORLD),subject,WORLD);
-                            storms++;
-                        }
+                        if (modifier instanceof StormTempModifier) storms++;
+                        else if (modifier.getClass() == BiomeTempModifier.class) biomes++;
+                        else if (modifier.getClass() == BlockTempModifier.class) blocks++;
+                        else continue;
+                        modifier.update(modifier.getLastInput(WORLD),subject,WORLD);
+                        System.out.println("BC_HEAT scan " + tick + " " + i + " " + modifier.getClass().getSimpleName()
+                            + " " + modifier.getLastInput(WORLD) + " -> " + modifier.getLastOutput(WORLD));
                     }
-                    require(storms==1,"expected one live Weather2 storm modifier per player");
+                    require(storms==1 && biomes==1 && blocks==1, "missing or duplicate live exposure modifiers");
                 }
             }
             if (tick<100) return false;
