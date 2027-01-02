@@ -155,6 +155,24 @@ final class EnvironmentTrials {
                 Temperature.set(player,CORE,0);
                 for (int x=0;x<6;x++) if (x!=3) put(p.east(x),PIPE);
             }
+            // Cold Sweat caches the storm function on each player's own tick cadence.
+            // Equal wind now need not mean equal wind when those functions were built.
+            // Refresh just this environmental input one tick before each measurement;
+            // leave the actual WORLD calculation and pipe/block response to the next tick.
+            if (tick==99 || tick==359) {
+                wind.windSpeedGlobal = 1f;
+                for (int i=0;i<2;i++) {
+                    var subject = player(level,i);
+                    int storms = 0;
+                    for (var modifier : Temperature.getModifiers(subject,WORLD)) {
+                        if (modifier instanceof com.momosoftworks.coldsweat.api.temperature.modifier.compat.StormTempModifier) {
+                            modifier.update(modifier.getLastInput(WORLD),subject,WORLD);
+                            storms++;
+                        }
+                    }
+                    require(storms==1,"expected one live Weather2 storm modifier per player");
+                }
+            }
             if (tick<100) return false;
             for (int i=0;i<2;i++) {
                 var p=PAIR.get(i);
