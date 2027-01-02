@@ -118,7 +118,7 @@ def gradle(env, offline):
              ['flock', '--wait', '1800', str(Path.home() / '.tmp/better-content-gradle.lock')])
     return [*owner, './gradlew',
             '--no-daemon', '--max-workers=2', '-Pkotlin.compiler.execution.strategy=in-process',
-            '--continue', '--no-build-cache', '--rerun-tasks',
+            '--continue', *(['--build-cache'] if env.get('GC_PT_COMPILE_CACHE') else ['--no-build-cache', '--rerun-tasks']),
             *(['--offline'] if offline else []), *(['-I', init] if init else [])]
 
 
@@ -221,6 +221,16 @@ def results(repo, log, native, expected, *, compile_only=False, unit_proofs=None
     text = log.read_text(errors='replace')
     if 'BUILD SUCCESSFUL' not in text or 'Failed to start the minecraft server' in text:
         raise ValueError('missing completed build or server failed to start')
+    if compile_only and 'ptVerifyCompiledMain' in expected:
+        # A cached status alone is not evidence. Require a fresh local check of
+        # the signed class inventory, including a positive class population.
+        restored = re.findall(r'^PT_MAIN_VERIFIED :compileJava$', text, re.M)
+        mode = 'restored' if restored else 'executed'
+        status = ' SKIPPED' if restored else ''
+        witnesses = re.findall(r'^PT_COMPILE_WITNESS ([^\n]*)$', text, re.M)
+        if (len(restored) > 1 or re.findall(r'^> Task :compileJava([^\n]*)$', text, re.M) != [status]
+                or len(witnesses) != 1 or not re.fullmatch(rf'{mode} [1-9][0-9]*', witnesses[0])):
+            raise ValueError('missing or ambiguous Java compilation witness')
     for task in expected:
         if not re.search(rf'^> Task :{re.escape(task)}\s*$', text, re.M):
             raise ValueError(f'no executed {task} task in fresh log')
@@ -379,7 +389,7 @@ class Checks:
         for mod_id in MOD_INPUTS['typedProviders']:
             repo = self.by_id[mod_id]
             target = repo / 'build/classes/java/main'
-            source = Path(item['work']) / 'mod_source' / repo.name / 'build/classes/java/main'
+            source = Path(item.get('typed_work', item['work'])) / 'mod_source' / repo.name / 'build/classes/java/main'
             if tree(source) != item['typed'][repo.name]:
                 raise ValueError(f'typed provider changed: {mod_id}')
             dest = work / 'typed' / mod_id
@@ -390,6 +400,14 @@ class Checks:
     def repository(self, mid, log, unit=False):
         repo = self.by_id[mid]
         env = {**self.env, **self.workers}
+        review = self.reviews.get('repo-' + mid, {})
+        compile_only = review.get('pre_native') == 'compileJava'
+        # The Goety lane has no JUnit tests. It must freshly verify signed,
+        # nonempty production classes or execute the real compiler on a miss.
+        cache = getattr(self, 'compiler_cache', None)
+        if unit and compile_only:
+            env['GC_PT_COMPILE_WITNESS'] = str(repo.resolve())
+        dest = cache.prepare(repo.name, env) if cache and not (unit and compile_only) else None
         args = gradle(env, self.offline)
         providers = self.work / 'typed'
         props = {}
@@ -445,10 +463,8 @@ class Checks:
                 raise ArtifactDrift('native solver changed after preflight')
             env['LD_LIBRARY_PATH'] = str(self.solver)
         definition = next(repo.glob('build.gradle*')).read_text()
-        review = self.reviews.get('repo-' + mid, {})
-        compile_only = review.get('pre_native') == 'compileJava'
         if unit:
-            expected = ['compileJava' if compile_only else 'test']
+            expected = ['ptVerifyCompiledMain' if compile_only else 'test']
         else:
             expected = [t for t in self.graph[repo.name]['tasks'] if t != 'stageRuntimeJar']
         native = None if unit else review.get('native')
@@ -473,9 +489,8 @@ class Checks:
             if any(not p.is_file() or jar_hash(p) != sha for p, sha in proofs.items()):
                 raise ArtifactDrift('unit evidence changed before native verification')
             env['GC_PT_COMPLETED_UNIT'] = str(repo.resolve())
-            # Only this paired native invocation may use Gradle's local input/output
-            # checks for compilation. The init script forces all other work afresh.
-            args.remove('--rerun-tasks')
+            if '--rerun-tasks' in args:
+                args.remove('--rerun-tasks')
         if mid == 'machine_parts' and (unit or proofs):
             args.extend(['-I', str(self.pack / 'scripts/pt-machine-owners.gradle')])
             if proofs:
@@ -495,6 +510,8 @@ class Checks:
             if 'Using 1 threads for parallel mod-loading' not in debug.read_text(errors='replace'):
                 raise ValueError('missing serialized Forge fixture startup witness')
             xml.append(debug)
+        if dest is not None:
+            cache.save(repo.name, dest, log)
         if unit:
             # verifyFull may re-run :test. Keep the first lane's actual evidence immutable.
             copies = []
@@ -534,16 +551,26 @@ class Checks:
             scenario, palette = CITY[name]
             root = self.work / name
             env.update(ABYSSAL_WORK_ROOT=str(root), ABYSSAL_ACCEPT_EULA='true', ABYSSAL_SHARED_GRADLE_CACHE='true')
+            city = self.by_id['underwater_city']
+            cache = getattr(self, 'compiler_cache', None)
+            dest = cache.prepare(city.name, env) if cache else None
+            # The existing City launcher selects pt-city.gradle via the cohort.
+            # Without a verified planner proof, use a distinct, non-reusable cohort.
+            env['GC_PT_CITY_COHORT'] = str(root)
             planner = self.city_planner if scenario != 'bootstrap' else None
             if planner:
                 city_planner_evidence(planner)
                 env['GC_PT_CITY_COHORT'] = str(self.work)
+                env['GC_PT_CITY_VERIFIED'] = '1'
             run(['python3', 'scripts/run_metropolis_native.py', '--scenario', scenario, '--seed', '7182',
                  '--palette-profile', palette], self.by_id['underwater_city'], env, log,
                 watch=(root, root / 'metropolis-structure.log') if scenario == 'structure' else None)
             proofs = city_proofs(root, scenario, palette)
+            native_logs = proofs[1:]
             if planner:
-                proofs.append(city_planner_evidence(planner, proofs[1:]))
+                proofs.append(city_planner_evidence(planner, native_logs))
+            if dest is not None:
+                cache.save(city.name, dest, *native_logs)
             return proofs
         if name not in RUNTIME and name != 'server-kit':
             raise ValueError('unknown runtime suite')

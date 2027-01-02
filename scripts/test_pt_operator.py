@@ -102,7 +102,7 @@ class OperatorTests(unittest.TestCase):
         state = self.root / '.local/state/good-content/pt'
         records = Records(state)
         records.put('packages/00000001.json', {'serial': 1, 'previous': None,
-                                               'components': {PACK: {'version': '0.0.0'}}})
+                                               'typed': {}, 'components': {PACK: {'version': '0.0.0'}}})
         report = {'components': {PACK: {'commit': 'head'}}}
         output = io.StringIO()
         with patch.object(Path, 'home', return_value=self.root), patch('pt_release.launch') as launch:
@@ -130,14 +130,16 @@ class OperatorTests(unittest.TestCase):
         graph = {'a': {'modId': 'a'}, 'b': {'modId': 'b', 'dependsOn': ['a']}, 'c': {'modId': 'c'}}
         prior = {'serial': 14, 'components': {n: {'commit': 'old', 'compiled_commit': 'old'} for n in graph}}
         def advice(same):
-            return '\n'.join(op.workflow(self.records, prior, graph, dict(a='new', b='old', c='old'), same, 'shadow', 5))
+            selection = {n: {'mode': 'build' if n == 'a' and not same else 'sealed'} for n in graph}
+            return '\n'.join(op.workflow(self.records, prior, graph, dict(a='new', b='old', c='old'), same, 'shadow', 5,
+                                         selection=selection))
         same = advice(True)
         self.assertIn('0/3 planned provider rebuilds', same)
         self.assertIn('test --force-test runs all 5 checks with 0 mod rebuilds', same)
         self.assertIn('original packaged mod commits', same)
-        self.assertIn('diff falls back to full (3 mod rebuilds, 5 fresh checks)', same)
+        self.assertIn('diff uses incremental providers and 5 fresh checks', same)
         changed = advice(False)
-        self.assertIn('2/3 planned provider rebuilds', changed)
+        self.assertIn('1/3 planned provider rebuilds', changed)
         self.assertIn('no dist, PT version or RC credit', changed)
         self.assertIn('build incrementally before exact-pair tests', changed)
         self.assertNotIn('test --force-test', changed)
@@ -163,16 +165,17 @@ class OperatorTests(unittest.TestCase):
         self.assertIn('no mod rebuild', output.getvalue())
         launch.assert_not_called()
 
-    def test_cost_projects_dependents_and_only_times_passing_attempts(self):
+    def test_cost_excludes_reused_dependents_and_only_times_passing_attempts(self):
         self.result('attempts/1', 'failed')
         report = {'new_candidate': True, 'selected': {self.name: {}}}
-        graph = {'a': {'modId': 'a'}, 'b': {'modId': 'b', 'dependsOn': ['a']}}
-        prior = {'components': {n: {'compiled_commit': 'old'} for n in graph}}
-        preview_cost(self.records, report, graph, {'a': 'new', 'b': 'old'}, prior)
-        self.assertEqual(report['provider_rebuild'], ['a', 'b'])
+        selection = {'a': {'mode': 'build'}, 'b': {'mode': 'sealed'}}
+        preview_cost(self.records, report, selection)
+        self.assertEqual(report['provider_rebuild'], ['a'])
         self.assertEqual(report['unknown_duration'], [self.name])
         self.result('attempts/2', 'passed')
-        preview_cost(self.records, report, graph, {'a': 'new', 'b': 'old'}, prior)
+        selection['a']['mode'] = 'cached'
+        preview_cost(self.records, report, selection)
+        self.assertEqual(report['provider_rebuild'], [])
         self.assertEqual(report['unknown_duration'], [])
 
     def test_diagnostics_choose_latest_per_suite_without_launching_runtime(self):

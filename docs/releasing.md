@@ -39,7 +39,7 @@ freeze sources, package or consume versions. The fourth needs a sealed pair and 
   can refer to different serials.
 - **First build on this host?** Check [dependencies](#dependencies), [source pins](#pt-source-planning)
   and the [storage ceiling](#storage-and-retention). Without a prior package, even `build` must
-  rebuild all active mods. Without an RC plan there is no change comparison to run.
+  compile each mod without a verified checkpoint. Without an RC plan there is no change comparison to run.
 
 ## Local workflow (shadow validation, publication disabled)
 
@@ -55,7 +55,7 @@ Use `./release.main.kts --help` for PT options and `./release.main.kts plan --he
 | Package changed shipping inputs only | `build` | Reuses eligible outputs from the latest sealed package, even before promotion. New packages consume versions even if checks later fail. Identical inputs return the existing serial. |
 | Retest the latest unchanged pair **fresh** | `test --force-test` | All applicable checks requested fresh, no distribution rebuild or inherited passes. `test` alone follows policy. |
 | Continue on unchanged bytes, inheritance acceptable | `resume SERIAL` | Latest serial only; starts a new attempt and may inherit matching verified passes. Not fresh. Check publication policy first. |
-| Compare against a promoted baseline | `diff` | Rebuilds changed providers and dependents since promotion. Shadow runs every check. **Without a promotion this becomes Full.** |
+| Compare against a promoted baseline | `diff` | Builds incrementally against sealed providers. Promotion controls test comparison only. Without a promotion every check runs fresh; `full` is still the explicit rebuild-all command. |
 | Explicitly rebuild all mods **and** run all checks fresh | `full` | Forces both, not just fresh tests. For rebuild only use `build --force-build`. Same-version reproduction requires original packaged mod commits. |
 
 For new shipping bytes and fresh tests without a blanket rebuild, use `build`, verify the new
@@ -245,7 +245,7 @@ is unrun, never a pass. There is no automatic retry.
 2. With any open failure, use **only** `retry --suite NAME --attempt ID` for one pending suite.
    Follow the current retry reference, not an old log. An ID here is an attempt, not a serial or
    invocation. Unchanged shipping inputs use sealed providers. [`providers`](../scripts/pt_retry.py)
-   can rebuild changed and typed providers plus dependents for shipping edits without packaging.
+   use the same runtime selection as packaging. A second confirmation can reuse matching compiler outputs, never the first pass.
 3. Inspect `status --diagnostics --brief`, then `plan --brief` again. At `1/2`, use the new
    reference for a **separate** confirmation on the same commits and inputs, including offline
    mode. Both compare with the original failure. At `0/2`, investigate; do not loop. A later
@@ -283,14 +283,36 @@ Diff or release. `release --force-all` forces both and still requests publicatio
 `--offline` requests offline Gradle resolution for mod builds, repository tests and the Industrial Heat fixture. It is **not** a
 network sandbox. Do not claim offline qualification without testing all external tools and caches.
 
-[`versions`, `contingent_versions` and `build`](../scripts/pt_candidate.py) resolve proposals
-against sealed inputs. `plan` gives an upper bound for provider changes through `dependsOn`.
-[ReleasePipeline.kt](../src/main/kotlin/com/goodcontent/tests/release/ReleasePipeline.kt) stages
-`stageRuntimeJar` outputs in dependency waves. A contingent dependent retains its version only
-when recompilation under its existing label yields **exactly** the previous JAR digest. That edge
-stops propagating. Typed class providers stay conservative. On a new distribution, even a test-only
-change to a compiled mod's commit can require a direct version because the source stamp changes.
-The packaged ledger, not the preview, records actual versions.
+[`decisions`](../scripts/pt_providers.py) selects each runtime independently. Start with the latest signed
+package, compare its **compiled** revision with committed production inputs, then look for a verified
+provider cache entry or an intact matching successful diagnostic on that serial. Test-only changes
+preserve the original compiled stamp, including when other mods ship. Unknown paths count as
+production. Runtime resources, licenses, build pins and the nuclear data generator's GameTest input
+are production even when a name suggests otherwise. A `none` trailer cannot authorize a shipping edit.
+
+`dependsOn` orders builds and affects verification, not version bumps or recompilation. Direct
+incompatible JVM references from a reused consumer block staging for a source repair; this guard
+cannot replace native, reflective or gameplay tests. A label-only change restamps a private copy
+and verifies every non-stamp member, never editing a sealed file. Forced builds of an unchanged
+version compile from source and must reproduce the original stamp **and** entire JAR hash. New
+packages still consume versions.
+
+The private `provider-cache/` stores signed build identities, runtime hashes and any required typed
+class trees. A missing or invalid disposable entry rebuilds only its owner. A missing typed tree
+must reproduce the signed digest for the same seal. Damaged ledger records or sealed distribution
+proofs remain blockers. Neither a cache hit nor a diagnostic provides qualification credit.
+`plan --explain` distinguishes `build`, `sealed` and `cached`; provider counts do not include
+verification compilation, temporary test JARs or fixture construction. Each successful incremental
+provider [checkpoints its private output](../scripts/pt_provider_io.py) immediately, without waiting
+for its siblings. The wave still has to finish before outputs become inputs to the next wave.
+Failed or interrupted checks never give credit; intact compiler products may survive independently.
+Standalone packaging consults the same signed inventory before the indexed checkout. Local outputs
+are stored separately and never become PT inputs. Dirty production edits block ordinary staging.
+
+The pack owns build selection and injects compiler and archive reuse at invocation time. It never
+installs scripts, settings hooks or CI actions in a provider checkout. Mod build scripts and settings
+are production inputs. Independent mod CI (including Threads' pinned API preparation), IDE builds
+and standalone scripts follow the mod's own build rules, not PT policy. They cannot issue PT receipts.
 
 A test-only retry still uses the existing distribution. For a forced reproduction use the original
 packaged mod commits, then a separate clean verification checkout for test-only revisions. Both
@@ -509,20 +531,51 @@ harness change. Unknown policy fields remain global. Solver and Pillow identitie
 their respective aggregate suites. Changed, missing or incomplete start/result pairs cannot be reused.
 
 Repositories with native profiles first get a separate `test` lane. Dynamic Trees for
-Goety has no JVM tests at the reviewed revision, so its early lane verifies actual `compileJava`
-execution rather than crediting `:test NO-SOURCE`. Both native cases remain mandatory. For other
+Goety has no JVM tests at the reviewed revision. Its early lane runs `ptVerifyCompiledMain` fresh,
+checking a signed, nonempty Java class tree and class headers after a real compile or authenticated
+restore. A bare skipped task, Gradle cache status or `:test NO-SOURCE` cannot pass. Both native
+cases remain mandatory. For other
 owners an executed `:test` and non-skipped JUnit evidence are required. Only when the same
 workspace has just passed that root test does the aggregate suppress its duplicate execution;
 the earlier log and copied XML are rehashed and retained as proofs. Failed or inherited unit
 results never authorize this. Gradle still resolves test dependencies, `check`, JaCoCo and
-all manifest verification tasks. Only this paired native invocation can use Gradle's local
-up-to-date checks for main/test compilation, resource processing and Forge mappings. Its other
-tasks are forced, and build-cache loading stays disabled. Standalone checks, fresh unit lanes,
-coverage-sensitive aggregates and source builds keep their original execution policies.
-For Machine Parts, the unit phase also fingerprints the four nested owner commands and their
-inputs and output trees under the sibling lease. Only the paired native phase with intact unit
-proofs and matching fingerprints may omit those nested launches. Missing or changed state runs
-all four producers again. This does not replace their own unit or native checks.
+all manifest verification tasks.
+
+[Production class reuse](../scripts/pt-main.gradle) verifies signed class trees and Mixin processor
+outputs by owner, subproject, source set, committed production inputs and actual source files. A
+consumer classpath change alone does not select a production compiler. `PT_MAIN_VERIFIED` identifies
+a restore; a missing or damaged product is logged and repaired for that owner. A sealed runtime JAR
+alone cannot supply development-mapped classes or annotation-processor outputs. Explicit fresh PT
+provider builds bypass restoration but retain new classes for verification.
+
+[PT Gradle initialization](../gradle/pt-inputs.gradle) and standalone source-aware packaging load
+[the pack's compiler guard](../scripts/pt-main.gradle) and [archive guard](../scripts/gc-outputs.gradle).
+The pack passes the init script to nested owner builds too. For manual use from a sibling mod root,
+add `-I ../../good-content-modpack/scripts/pt-main.gradle` to the usual locked Gradle invocation.
+No global init script is required. Local builds can read verified PT compiler outputs, never the
+reverse. `--rerun-tasks` alone does not force production recompilation under the guard.
+
+`PT_ARCHIVE_VERIFIED` identifies restored JAR and Forge remapping outputs. Reuse checks the
+manifest, actual inputs and mapping bytes as applicable, including both files from in-place
+remapping. The task graph, surrounding actions, staging and artifact checks still execute. A
+changed Gradle or Forge producer action must be reviewed rather than silently bypassed.
+
+For pack-managed Underwater City builds, the init script shares the planner subproject's class
+tree with the mod. The standalone Java checker, tests and proof drivers compile separately. Threads' Physiology source
+compatibility probe, the in-memory treasure urn predicate check and the typed/pseudo coconut
+annotation-processor controls deliberately compile disposable verification inputs. These check
+compiler behavior, never populate shipping output directories and cannot supply production receipts.
+
+[Compiler reuse](../scripts/pt_compile.py) also primes private Gradle caches from signed entries for
+the same environment. Gradle still matches inputs and classpaths for test compilation. Tests,
+native launches, temporary JAR staging and verification guards still run. No test reports are restored;
+an unexpected `FROM-CACHE` verification task fails the suite.
+
+For Machine Parts, nested Gradle commands can reuse verified compiler products from the four sibling
+projects even when the parent is selected for an incremental build. Explicit full builds do not seed these caches. The unit phase also fingerprints the four
+commands, inputs and outputs under the sibling lease. Only the paired native phase with intact
+unit proofs and matching fingerprints may omit those launches. Missing or changed state runs
+all four commands again. This does not replace their own unit or native checks.
 The aggregate explicitly requests each native entry point, even where `verifyFull` omits it. The reviewed native
 minimums are lower bounds from actual required GameTest summaries, not claimed passes. Heat requires
 separate summaries before and after its no-Cold-Sweat task, whose nested Gradle process inherits

@@ -34,9 +34,15 @@ class Records:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         secret = root / '.receipt-key'
         if not secret.exists():
-            if list(root.glob('**/*.json')):
+            if any(root.glob('**/*.json')) and not secret.exists():
                 raise ValueError('missing local receipt key; restore state from backup')
-            store(secret, secrets.token_hex(32))
+            try:
+                store(secret, secrets.token_hex(32))
+            except FileExistsError:
+                # Another independent owner may have initialized this store first.
+                # store() links the complete file atomically; validate the winner below.
+                if not secret.is_file():
+                    raise
         if secret.is_symlink() or secret.stat().st_mode & 0o077:
             raise ValueError('receipt key must be private')
         self.secret = bytes.fromhex(json.loads(secret.read_text()))

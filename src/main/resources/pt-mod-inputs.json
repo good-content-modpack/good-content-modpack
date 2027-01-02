@@ -1,6 +1,11 @@
 {
   "testTrees": ["test", "tests", "gametest", "gameTest", "testFixtures"],
-  "metadata": [".gitignore", ".gitattributes", "LICENSE", "LICENSE.txt"],
+  "metadata": [".gitignore"],
+  "productionOnly": {
+    "nuclearcraft-neohaul-fork-create-fission-reactors-and-turbines": [
+      "src/gameTest/resources/reference/reactor-grids.json"
+    ]
+  },
   "verificationOnly": {
     "dynamic-trees-and-serene-seasons-seasonal-foliage": [
       "src/chunkFixture/java/com/goodcontent/seasonalfoliage/gametest/SeasonalChunkGameTests.java",

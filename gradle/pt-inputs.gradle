@@ -1,4 +1,8 @@
 // Applied only via -I to frozen mod builds. No global Gradle init script.
+// Even an explicit rebuild must seed verified classes for the following test run.
+if (System.getenv('GC_PT_QUEUE') == '1') {
+    apply from: new File(System.getenv('GC_PT_RELEASE_ROOT'), 'scripts/pt-main.gradle')
+}
 def local = System.getenv('GC_PT_MAVEN')
 if (!local || !new File(local).isDirectory()) throw new GradleException('Missing pinned PT Maven inputs')
 gradle.beforeProject { p ->

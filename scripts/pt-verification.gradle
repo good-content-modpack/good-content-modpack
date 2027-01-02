@@ -2,7 +2,7 @@
 gradle.beforeProject { p ->
     // Only a completed same-workspace unit lane supplies this flag.
     def paired = System.getenv('GC_PT_COMPLETED_UNIT') == p.rootProject.projectDir.canonicalPath
-    p.tasks.configureEach { task ->
+    if (!System.getenv('GC_PT_COMPILE_CACHE')) p.tasks.configureEach { task ->
         // Even a false upToDateWhen predicate makes Gradle fingerprint these
         // outputless tasks. ForgeGradle holds a live RunConfig and MixinGradle
         // holds the remapped Jar task itself. Always execute both without caching.
@@ -29,11 +29,12 @@ gradle.beforeProject { p ->
             mustRunAfter('nativeWitnessTest')
         }
     }
-    // Neither -I nor --offline propagates to Heat's second Gradle invocation.
+    // pt-main.gradle injects -I for nested wrappers. Keep native flags separate.
     if (p.name == 'create-heat-pipes-and-coolant-loops') {
         p.tasks.withType(Exec).matching { it.name == 'headlessGameTestNoColdSweat' }.configureEach { child ->
             child.doFirst {
-                child.args('-I', System.getenv('GC_PT_GRADLE_INIT'), '--no-build-cache', '--max-workers=2')
+                child.args('--max-workers=2')
+                child.args(System.getenv('GC_PT_COMPILE_CACHE') ? '--build-cache' : '--no-build-cache')
                 if (gradle.startParameter.offline) child.args('--offline')
             }
         }

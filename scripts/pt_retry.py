@@ -2,12 +2,12 @@
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 
-from pt_candidate import closure, manifest, MOD_INPUTS
+from pt_candidate import manifest
+from pt_providers import MOD_INPUTS, builds, decisions, remember, stage, checked_tree, verification_only, missing_typed
 from pt_checks import RUNTIME
-from pt_inputs import key, materialize, tree
+from pt_inputs import key, materialize
 from pt_plan import git, PACK
 from pt_snapshot import freeze, jar_hash
 
@@ -159,8 +159,8 @@ def changes_since_attempt(records, pack, commits, history, attempt):
             continue
         root = pack if name == PACK else pack.parent / 'mod_source' / name
         git(root, 'merge-base', '--is-ancestor', before[name], commit)
-        files = git(root, 'diff', '--name-only', '-z', before[name], commit, '--').split('\0')
-        if any(f and not f.startswith('docs/') and not f.endswith('.md') for f in files):
+        files = git(root, 'diff', '--no-renames', '--name-only', '-z', before[name], commit, '--').split('\0')
+        if any(f and (not f.endswith('.md') or (name != PACK and not verification_only(name, f))) for f in files):
             changed.add(name)
     return changed
 
@@ -205,15 +205,8 @@ def affected(records, pack, graph, commits, policy, prior, shipping):
             'full_cohort': any(m.get('full_cohort') for m in graph.values())}
 
 
-def provider_changes(graph, commits, item):
-    changed = {n for n in graph if commits[n] != item['components'][n]['compiled_commit']}
-    changed.update(n for n, row in graph.items() if row['modId'] in MOD_INPUTS['typedProviders'])
-    return changed
-
-
-def preview_cost(records, report, graph, commits, item):
-    changed = provider_changes(graph, commits, item) if report['new_candidate'] and report['selected'] else set()
-    report['provider_rebuild'] = sorted(closure(graph, changed))
+def preview_cost(records, report, selection):
+    report['provider_rebuild'] = builds(selection) if report['selected'] else []
     missing = set(report['selected'])
     seconds = 0
     from pt_operator import attempts
@@ -229,21 +222,18 @@ def preview_cost(records, report, graph, commits, item):
     report.update(estimated_suite_s=int(seconds), unknown_duration=sorted(missing))
 
 
-def providers(pack, report, item, cache, offline, register, *, records=None):
+def providers(pack, report, item, cache, offline, register, *, records=None, compiler_factory=None):
     # Use the ordinary source-aware dependency waves but stop BEFORE dist, PT stamping or ledger consumption.
+    graph = manifest(pack)
+    selection = decisions(records, pack, graph, report, item)
+    if all(row['mode'] == 'sealed' for row in selection.values()) and not missing_typed(item):
+        return item
     work = freeze(pack, report, records=records)
     register(work)
     root = work / PACK
     env = materialize(work, cache)
-    graph = manifest(root)
-    for name, row in graph.items():
-        old = item['components'][name]
-        target = root / 'mods' / row['artifact']
-        shutil.copy2(old['artifact'], target)
-        if jar_hash(target) != old['sha256']:
-            raise ValueError(f'provider changed: {name}')
-    changed = provider_changes(graph, {n: row['commit'] for n, row in report['components'].items()}, item)
-    env.update(GC_PT_REBUILD=','.join(sorted(closure(graph, changed))), GC_PT_PROVIDER_ONLY='1',
+    compiler = stage(work, graph, selection, item, env, compiler_factory=compiler_factory)
+    env.update(GC_PT_PROVIDER_ONLY='1',
                GC_PT_OFFLINE=str(int(offline)))
     subprocess.run(['./release.main.kts', '--runtime-tiers', 'none'], cwd=root, env=env, check=True)
     built = json.loads((work / 'diagnostic-providers.json').read_text())
@@ -252,11 +242,19 @@ def providers(pack, report, item, cache, offline, register, *, records=None):
     typed = {}
     for n, row in built.items():
         path = root / 'mods' / graph[n]['artifact']
-        if (row['commit'] != report['components'][n]['commit'] or jar_hash(path) != row['sha256'] or
-                (n in changed and row['mode'] != 'rebuilt')):
+        bound = selection[n]
+        expected = 'rebuilt' if bound['mode'] == 'build' else 'reused'
+        if (row['commit'] != bound['commit'] or jar_hash(path) != row['sha256'] or row['mode'] != expected or
+                (expected == 'reused' and row['sha256'] != bound['sha256'])):
             raise ValueError(f'unbound diagnostic provider: {n}')
         row['artifact'] = str(path)
         if graph[n]['modId'] in MOD_INPUTS['typedProviders']:
-            typed[n] = tree(work / 'mod_source' / n / 'build/classes/java/main')
+            typed[n] = checked_tree(work / 'mod_source' / n / 'build/classes/java/main')
+            if 'typed' in bound and bound['typed'] != typed[n]:
+                raise ValueError(f'changed typed provider: {n}')
+    if compiler:
+        compiler.save_nested(env)
+    for n in builds(selection):
+        remember(records, work, graph[n], n, selection[n], built[n], typed)
     return dict(item, work=str(work), components=built, typed=typed,
                 proofs={str(root / f): jar_hash(root / f) for f in ('pack.toml', 'index.toml')})

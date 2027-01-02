@@ -52,7 +52,7 @@ data class SourceUpdate(
 private val mapper = jacksonObjectMapper()
 private data class ModInputs(
     val testTrees: Set<String>, val metadata: Set<String>, val verificationOnly: Map<String, Set<String>>,
-    val typedProviders: Set<String>, val lineageProviders: List<String>,
+    val productionOnly: Map<String, Set<String>>, val typedProviders: Set<String>, val lineageProviders: List<String>,
 )
 private val modInputs: ModInputs by lazy {
     requireNotNull(ActiveMod::class.java.getResourceAsStream("/pt-mod-inputs.json")).use { mapper.readValue<ModInputs>(it) }
@@ -70,7 +70,7 @@ private fun requirePinnedKaleidoscopeJar(): Path = pinnedKaleidoscopeJar().also 
         "pinned KC 1.7.0 source input is missing or changed"
     }
 }
-private fun typedSourceClasses(workspace: Path, repository: String, marker: String): Path =
+private fun requiredTypedClasses(workspace: Path, repository: String, marker: String): Path =
     workspace.resolve("mod_source/$repository/build/classes/java/main").also {
         require(Files.isRegularFile(it.resolve(marker))) {
             "fresh $repository typed source output missing $marker"
@@ -144,34 +144,39 @@ fun main(args: Array<String>) {
         require(it.isNotBlank()) { "BC_RELEASE_COMPILE_FIXTURE_DIR must not be blank" }
         Path.of(it).toAbsolutePath().normalize()
     }
-    val providers = seedProviderStaging(root.resolve("mods"), staging, compileFixtures)
-    Files.writeString(evidence.resolve("provider-inputs.tsv"), providers.joinToString("\n", postfix = "\n") {
-        "${it.name}\t${Hashes.sha256(it)}"
-    })
     val ptVersions = System.getenv("GC_PT_VERSIONS")?.let { file ->
         mapper.readValue<Map<String, String>>(Path.of(file).toFile()).also { versions ->
             require(versions.keys == repositories && versions.values.all { it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) })
         }
     }
-    // Only dependent version proposals are contingent. Directly classified changes
-    // and providers with additional class-tree outputs must take their planned version.
-    val contingent = System.getenv("GC_PT_CONTINGENT").orEmpty().split(',').filter(String::isNotEmpty).toSet()
-    require(contingent.isEmpty() || (ptVersions != null && contingent.all { repo ->
-        manifest.mods.any { it.repository == repo && it.dependsOn.isNotEmpty() && it.modId !in modInputs.typedProviders }
-    })) { "invalid contingent PT component" }
-    val rebuild = System.getenv("GC_PT_REBUILD").orEmpty().split(',').filter(String::isNotEmpty).toSet()
     val diagnostic = System.getenv("GC_PT_PROVIDER_ONLY") == "1"
-    require(repositories.containsAll(rebuild) && (!diagnostic || (!useBundledMods && ptVersions == null && tiers.tiers.isEmpty())))
+    require(!diagnostic || (!useBundledMods && ptVersions == null && tiers.tiers.isEmpty()))
+    // PT owns selection. Never expand it via dependency edges or label changes.
+    val ptSelection = System.getenv("GC_PT_SELECTION")
+    require((ptSelection != null) == (diagnostic || ptVersions != null)) { "missing or unexpected PT provider selection" }
+    val standalone = ptSelection == null && !forceRebuildAll
+    val providerTool = listOf("python3", "-B", root.resolve("scripts/pt_provider_io.py").toString())
+    val privateInputs = evidence.resolve("standalone")
+    if (standalone) runLogged(root, providerTool + listOf("select", evidence.toString()), evidence.resolve("provider-selection.log"))
+    val inputRoot = if (standalone) privateInputs.resolve("good-content-modpack") else root
+    val decisionPath = if (standalone) privateInputs.resolve("provider-selection.json") else ptSelection?.let { Path.of(it) }
+    val selection = decisionPath?.let { file ->
+        mapper.readValue<Map<String, Map<String, String>>>(file.toFile()).also {
+            require(it.keys == repositories) { "incomplete provider decisions" }
+        }
+    }
+    val providers = seedProviderStaging(inputRoot.resolve("mods"), staging, compileFixtures)
+    Files.writeString(evidence.resolve("provider-inputs.tsv"), providers.joinToString("\n", postfix = "\n") {
+        "${it.name}\t${Hashes.sha256(it)}"
+    })
     val sourceUpdates = manifest.mods.map { mod ->
         if (useBundledMods) SourceUpdate(mod.repository, mod.artifact, "not-inspected",
             readSourceCommit(root.resolve("mods").resolve(mod.artifact), mod), "bundled-input")
-        else inspectSourceUpdate(root, workspace, mod).let { update ->
+        else inspectSourceUpdate(inputRoot, workspace, mod).let { update ->
+            val decision = selection?.getValue(mod.repository)
             when {
-                (forceRebuildAll || mod.repository in rebuild) && update.status == "same" -> update.copy(status = "forced-rebuild")
-                ptVersions != null && mod.repository !in contingent && readSourceProperties(root.resolve("mods").resolve(mod.artifact), mod)
-                    ?.getProperty("pt_version") != ptVersions[mod.repository] -> update.copy(status = "version-changed")
-                mod.repository == "farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning" && update.status == "same" &&
-                    (ptVersions == null || System.getenv("GC_PT_TYPED_REUSE") != "1") -> update.copy(status = "typed-provider-rebuild")
+                decision != null -> selectedUpdate(inputRoot, mod, update, decision, ptVersions?.get(mod.repository), forceRebuildAll)
+                forceRebuildAll -> update.copy(status = "forced-rebuild")
                 else -> update
             }
         }
@@ -211,12 +216,6 @@ fun main(args: Array<String>) {
             continue
         }
         val completed = built.map { it.definition.repository }.toSet()
-        val changedProviders = built.filter { item ->
-            if (item.mode != "rebuilt") return@filter false
-            val previous = root.resolve("mods").resolve(item.definition.artifact)
-            // An identical verified PT provider is still the same compilation input.
-            ptVersions == null || !Files.isRegularFile(previous) || Hashes.sha256(previous) != item.sha256
-        }.map { it.definition.repository }.toSet()
         val ready = pending.values.filter { mod -> mod.dependsOn.all { it in completed } }
         require(ready.isNotEmpty()) { "active-mod release dependencies contain a cycle: ${pending.keys.sorted()}" }
         val privateOutputs = Files.createTempDirectory(evidence, "mod-wave-")
@@ -224,10 +223,17 @@ fun main(args: Array<String>) {
         val completedWave = withReleaseWorkers(Executors.newFixedThreadPool(minOf(width, ready.size))) { wave ->
             val futures = ready.associateWith { mod ->
                 wave.submit {
-                    build(root, workspace, evidence, staging, privateOutputs, mod, sourceUpdatesByRepository.getValue(mod.repository).let { update ->
-                        if (mod.dependsOn.any { it in changedProviders })
-                            update.copy(status = "dependency-changed") else update
-                    }, ptVersion = ptVersions?.get(mod.repository), contingent = mod.repository in contingent)
+                    val decision = selection?.getValue(mod.repository)
+                    val result = build(root, workspace, evidence, staging, privateOutputs, mod,
+                        sourceUpdatesByRepository.getValue(mod.repository), ptVersion = ptVersions?.get(mod.repository),
+                        reproduce = decision?.get("reproduce"), inputRoot = inputRoot)
+                    // Checkpoint each validated private output immediately. Siblings may still be
+                    // running; the ordinary wave barrier remains the only way to publish inputs.
+                    if (result.mode == "rebuilt" && decision != null && decision["reproduce"] == null && !forceRebuildAll) {
+                        runLogged(root, providerTool + listOf("checkpoint", evidence.toString(), mod.repository,
+                            result.sha256, privateOutputs.name), evidence.resolve("checkpoint-${mod.repository}.log"))
+                    }
+                    result
                 }
             }
             futures.mapNotNull { (mod, future) ->
@@ -247,6 +253,7 @@ fun main(args: Array<String>) {
     if (failures.isNotEmpty()) Files.writeString(evidence.resolve("failures.txt"), failures.joinToString("\n", postfix = "\n"))
     require(failures.isEmpty()) { "custom-mod validation failed; nothing was deployed:\n${failures.joinToString("\n")}" }
 
+    if (selection != null) checkProviderLinkage(built, selection)
     sourceUpdates.filter { it.productionFingerprint != null }.forEach { update ->
         require(productionFingerprint(workspace.resolve("mod_source").resolve(update.repository)) == update.productionFingerprint) {
             "production inputs changed while staging: ${update.repository}; retry after edits settle"
@@ -380,6 +387,27 @@ internal fun runtimeJarBuild(repository: Path, evidence: Path, mod: ActiveMod): 
         else emptyMap())
 }
 
+internal fun selectedUpdate(root: Path, mod: ActiveMod, update: SourceUpdate, decision: Map<String, String>,
+                            version: String?, force: Boolean): SourceUpdate {
+    val mode = decision.getValue("mode")
+    require(decision["sourceCommit"] == null || decision["sourceCommit"] == update.localCommit) {
+        "source changed after provider selection: ${mod.repository}"
+    }
+    if (mode == "build") {
+        require(decision["commit"] == update.localCommit) { "wrong build revision: ${mod.repository}" }
+        return update.copy(status = if (update.status == "same") "forced-rebuild" else update.status)
+    }
+    val jar = root.resolve("mods").resolve(mod.artifact)
+    require(!force && mode in setOf("sealed", "cached") && update.bundledCommit != null &&
+        decision["commit"] == update.bundledCommit && decision["sha256"] == Hashes.sha256(jar)) {
+        "unverified reuse: ${mod.repository}"
+    }
+    // The signed Git-tree selection covers historic JARs whose fingerprint schema predates this policy.
+    val restamp = version != null && (mode == "cached" ||
+        readSourceProperties(jar, mod)?.getProperty("pt_version") != version)
+    return update.copy(status = if (restamp) "restamp" else "same")
+}
+
 internal fun providerGradleFlags(init: String?, offline: Boolean, force: Boolean): List<String> =
     // --no-daemon alone still leaves KotlinCompileDaemon outside the build JVM.
     listOf("--no-daemon", "--max-workers=2", "-Pkotlin.compiler.execution.strategy=in-process") +
@@ -397,30 +425,40 @@ internal fun build(
     sourceUpdate: SourceUpdate,
     nativeLock: Path = Path.of(System.getProperty("user.home"), ".tmp", "better-content-gradle.lock"),
     ptVersion: String? = null,
-    contingent: Boolean = false,
+    reproduce: String? = null,
+    inputRoot: Path = root,
 ): BuiltMod {
     val repository = workspace.resolve("mod_source").resolve(mod.repository)
     val log = evidence.resolve("mod-${mod.repository}.log")
-    val bundled = root.resolve("mods").resolve(mod.artifact)
+    val bundled = inputRoot.resolve("mods").resolve(mod.artifact)
+    fun typedSourceClasses(fallback: Path, owner: String, marker: String): Path {
+        val privateTree = inputRoot.parent.resolve("mod_source").resolve(owner)
+        return requiredTypedClasses(if (Files.isDirectory(privateTree)) inputRoot.parent else fallback, owner, marker)
+    }
     val staged = privateOutputs.resolve(mod.artifact)
     val fingerprint = productionFingerprint(repository)
     require(sourceUpdate.productionFingerprint == null || sourceUpdate.productionFingerprint == fingerprint) {
         "production inputs changed during release preparation: ${mod.repository}"
     }
-    if (sourceUpdate.status == "same") {
+    if (sourceUpdate.status in setOf("same", "restamp")) {
         require(Files.isRegularFile(bundled) && jarDeclaresMod(bundled, mod.modId)) {
             "unchanged ${mod.repository} has no valid bundled artifact to reuse"
         }
         Files.copy(bundled, staged)
         // A test-only commit may be newer than the source that produced these exact bytes.
         val commit = readSourceCommit(staged, mod) ?: error("missing source provenance for ${mod.repository}")
+        if (sourceUpdate.status == "restamp") {
+            annotateJar(staged, mod, commit, fingerprint, requireNotNull(ptVersion))
+            return BuiltMod(mod, commit, staged, Hashes.sha256(staged), "restamped")
+        }
         return BuiltMod(mod, commit, staged, Hashes.sha256(staged), "reused")
     }
     val runtime = runtimeJarBuild(repository, evidence, mod)
     Files.createDirectories(nativeLock.parent)
-    // PT cache hits already returned above. A selected rebuild must really compile.
+    // The JAR needs staging. Only an explicit force also bypasses verified class reuse.
+    val init = if (inputRoot != root) root.resolve("scripts/pt-main.gradle").toString() else System.getenv("GC_PT_GRADLE_INIT")
     val buildCommand = listOf(repository.resolve("gradlew").toString()) + providerGradleFlags(
-        System.getenv("GC_PT_GRADLE_INIT"), System.getenv("GC_PT_OFFLINE") == "1",
+        init, System.getenv("GC_PT_OFFLINE") == "1",
         ptVersion != null || System.getenv("BC_RELEASE_FORCE_REBUILD_ALL") == "1" ||
             System.getenv("GC_PT_PROVIDER_ONLY") == "1") +
         (if (mod.repository == "better-spaceflight") {
@@ -452,7 +490,16 @@ internal fun build(
                 "-PtypedSpiceCompileClasses=$spiceClasses",
                 "-PgameplayNoticesRuntimeJar=${staging.resolve("hud-notification-library-1.0.1.jar")}")
         } else emptyList()
+    val physiology = inputRoot.parent.resolve("mod_source/diet-nutrition-and-metabolism/build/classes/java/main")
+    val typedArgs = if (inputRoot != root && Files.isDirectory(physiology) &&
+        mod.modId in setOf("water_collection", "auto_fading_survival_hud", "machine_parts"))
+        listOf("-PphysiologyCompileClasses=$physiology") else emptyList()
     val buildEnvironment = providerBuildEnvironment(staging) + runtime.environment + when (mod.repository) {
+        // The parent already has its original -I, --no-build-cache and --rerun-tasks.
+        // Machine Parts reads this environment variable for its four nested gradlew commands.
+        "tinkers-construct-and-create-machine-parts-and-performance" -> System.getenv("GC_PT_MACHINE_CACHE")?.let {
+            mapOf("GC_PT_COMPILE_CACHE" to it, "GC_PT_GRADLE_INIT" to root.resolve("scripts/pt-compile.gradle").toString())
+        } ?: (init?.let { mapOf("GC_PT_GRADLE_INIT" to it) } ?: emptyMap())
         "lineage-world-succession-and-inheritance" -> {
             val fixture = evidence.resolve("world-axiom-compile-only").also { Files.createDirectories(it) }
             val manifest = mapper.readValue<ActiveModManifest>(root.resolve("gradle/active-custom-mods.json").toFile())
@@ -472,14 +519,30 @@ internal fun build(
     }
     val worker = if (ptVersion != null && System.getenv("GC_PT_WORKERS") != null)
         root.resolve("scripts/pt_workers.py") else null
-    runLogged(repository, lockedRuntimeCapture(nativeLock, runtime.output, staged, buildCommand, worker), log,
+    runLogged(repository, lockedRuntimeCapture(nativeLock, runtime.output, staged, buildCommand + typedArgs, worker), log,
         buildEnvironment, supervisorRoot = root)
     require(Files.isRegularFile(staged) && jarDeclaresMod(staged, mod.modId)) { "${mod.artifact} does not declare ${mod.modId}" }
     val commit = localSourceIdentity(repository)
     require(commit == sourceUpdate.localCommit) { "source identity changed during build: ${mod.repository}" }
     require(productionFingerprint(repository) == fingerprint) { "production inputs changed during build: ${mod.repository}" }
-    val digest = stampRuntime(staged, mod, commit, fingerprint, ptVersion, bundled.takeIf { contingent })
+    if (reproduce != null) {
+        val original = reproduceRuntime(staged, bundled, mod, requireNotNull(ptVersion), reproduce)
+        return BuiltMod(mod, original, staged, reproduce, "rebuilt")
+    }
+    val digest = stampRuntime(staged, mod, commit, fingerprint, ptVersion, null)
     return BuiltMod(mod, commit, staged, digest, "rebuilt")
+}
+
+// The fresh output must reproduce every byte, including the original source
+// stamp. A newer verifier or fingerprint schema is not a new runtime version.
+internal fun reproduceRuntime(staged: Path, baseline: Path, mod: ActiveMod, version: String, expected: String): String {
+    require(Hashes.sha256(baseline) == expected) { "changed reproduction baseline: ${mod.repository}" }
+    val metadata = requireNotNull(readSourceProperties(baseline, mod))
+    val commit = requireNotNull(metadata.getProperty("commit"))
+    require(metadata.getProperty("pt_version") == version)
+    annotateJar(staged, mod, commit, metadata.getProperty("production_fingerprint"), version)
+    require(Hashes.sha256(staged) == expected) { "${mod.repository}: fresh output differs from immutable PT $version" }
+    return commit
 }
 
 internal fun stampRuntime(staged: Path, mod: ActiveMod, commit: String, fingerprint: String,
@@ -640,13 +703,16 @@ internal fun isProductionInput(path: String): Boolean {
     val testTrees = modInputs.testTrees
     // Runtime resources can themselves be Markdown or reside in a package named tests.
     if (parts.first() == "src") return parts.getOrNull(1) !in testTrees
-    if (parts.first() in setOf("build", ".gradle", ".git", "docs", "generated", "logs", "run", "runs", "native-evidence") + testTrees) return false
-    return !path.endsWith(".md", ignoreCase = true) && !path.endsWith(".log") &&
+    if (parts.first() in setOf("build", ".gradle", ".git", "generated", "logs", "run", "runs", "native-evidence")) return false
+    if (path.startsWith(".github/workflows/")) return false
+    return !((parts.size == 1 || parts.first() == "docs") && path.endsWith(".md", ignoreCase = true)) &&
         path !in modInputs.metadata
 }
 
 internal fun productionFingerprint(repository: Path): String = fingerprintInputs(repository, { path ->
-    isProductionInput(path) && path !in modInputs.verificationOnly[repository.fileName.toString()].orEmpty()
+    val name = repository.fileName.toString()
+    path in modInputs.productionOnly[name].orEmpty() ||
+        (isProductionInput(path) && path !in modInputs.verificationOnly[name].orEmpty())
 })
 
 internal fun sourceVerificationFingerprint(repository: Path): String = fingerprintInputs(repository, { path ->
@@ -1597,7 +1663,8 @@ private fun runFreshSourceRelease(root: Path, jobs: Int, planPath: Path, tiers: 
                     "-Pkotlin.compiler.execution.strategy=in-process",
                     "--no-build-cache", "--rerun-tasks", runtime.task) +
                     freshGradleProperties(source, staging), evidence.resolve("fresh-${mod.repository}.log"),
-                    providerBuildEnvironment(staging) + runtime.environment, supervisorRoot = root)
+                    providerBuildEnvironment(staging) + runtime.environment + ("BC_RELEASE_FORCE_REBUILD_ALL" to "1"),
+                    supervisorRoot = root)
                 validateSource(source) // Includes equality to owner-qualified raw SHA.
                 val jar = staging.resolve(mod.artifact)
                 Files.copy(runtime.output, jar)

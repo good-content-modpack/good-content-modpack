@@ -1,0 +1,43 @@
+// Used only in an isolated PT verification checkout. Nested owner compiles get
+// this same init via GC_PT_GRADLE_INIT. Never consult a shared or remote cache.
+final def home = new File(System.getenv('GC_PT_RELEASE_ROOT'))
+final def directory = new File(System.getenv('GC_PT_COMPILE_CACHE'))
+if (!directory.isDirectory() || directory.canonicalFile != directory ||
+        directory.parentFile != new File(home.parentFile, 'inputs/compiler-cache')) {
+    throw new GradleException('Unbound PT compiler cache')
+}
+apply from: new File(home, 'gradle/pt-inputs.gradle')
+gradle.startParameter.buildCacheEnabled = true
+gradle.settingsEvaluated { settings ->
+    settings.buildCache.local { local ->
+        local.enabled = true
+        local.directory = directory
+        local.push = true
+    }
+    if (settings.buildCache.remote != null) settings.buildCache.remote.enabled = false
+}
+gradle.beforeProject { p ->
+    p.tasks.configureEach { task ->
+        def product = (task instanceof JavaCompile && task.name in ['compileJava','compileTestJava']) ||
+            (task.name in ['compileKotlin','compileTestKotlin'] && task.class.name.startsWith('org.jetbrains.kotlin.')) ||
+            (task instanceof ProcessResources && task.name in ['processResources','processTestResources']) ||
+            task.name in ['extractSrg','createMcpToSrg']
+        if ((task instanceof JavaExec && task.hasProperty('runConfig')) ||
+                (task.name.startsWith('addMixinsTo') && task.hasProperty('remappedJar'))) {
+            task.doNotTrackState('Fresh Forge launch or Mixin wiring')
+        } else if (!product || task instanceof Test || task instanceof JavaExec || task instanceof Exec) {
+            // Never cache verification work (including doLast guards on Jar tasks).
+            task.outputs.doNotCacheIf('PT verification must run locally') { true }
+            task.outputs.upToDateWhen { task.extensions.extraProperties.has('ptVerifiedCityPlanner') }
+        } else {
+            task.inputs.property('ptOwner', p.rootProject.projectDir.name)
+            if (task instanceof JavaCompile && task.name == 'compileJava') {
+                // Forge mixin processors also write outside the ordinary classes directory.
+                for (suffix in ['refmap.json', 'mappings.tsrg']) {
+                    task.outputs.file(p.layout.buildDirectory.file("tmp/compileJava/compileJava-${suffix}"))
+                        .withPropertyName('ptMixin' + suffix.replace('.', '_')).optional()
+                }
+            }
+        }
+    }
+}

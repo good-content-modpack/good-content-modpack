@@ -19,43 +19,44 @@ Develop a fix first (clean commits; no dist, PT version or RC credit):
   are required before packaging or qualification. Only exact-artifact fixes may build first.
   retry --mod ID | retry --closure ID   Check one mod or its verification dependents.
   verify-changes                    Preview affected checks and provider rebuilds; --run executes.
-  Shipping edits rebuild providers and dependents as needed, not a new pack.
+  Build changed runtime inputs or cache misses only. Retest dependents without rebuilding them.
   Verification-only edits use sealed providers. Exact-pair checks need packaged bytes.
 
 Qualify separately:
   build                 Incremental packaging; a new package consumes versions even if tests fail.
   resume SERIAL         Same package; only matching verified passes can carry over. Not fresh.
-  test --force-test     All checks fresh on unchanged packaged bytes; no mod rebuild.
-  diff                  From the last promotion, else Full. Shadow still runs every check.
+  test --force-test     Fresh checks on sealed bytes; no mod rebuild except cache repair. Verification may compile.
+  diff                  Incremental providers; without a promotion all checks run fresh.
   full                  Force every mod rebuild AND every check; not the development loop.
   status --brief        Track progress; add --diagnostics for development runs.'''
 
 
-def workflow(records, prior, graph, commits, same, mode, checks):
+def workflow(records, prior, graph, commits, same, mode, checks, *, selection):
     """Explain work selection, not authority to run or reuse a receipt."""
-    from pt_candidate import closure
-    from pt_retry import pending_repairs, provider_changes, repair_message
+    from pt_providers import builds
+    from pt_retry import pending_repairs, repair_message
     lines = []
     if prior and (pending := pending_repairs(records, commits, prior['serial'])):
         lines.append(repair_message(pending))
         lines.append('After repair only:')
     if prior and not prior.get('rejected') and attempts(records, 'attempts'):
-        providers = closure(graph, provider_changes(graph, commits, prior)) if not same else set()
+        providers = builds(selection)
         lines.append('Dev: retry --suite NAME --attempt ID or preview verify-changes | '
                      f'{len(providers)}/{len(graph)} planned provider rebuilds for non-runtime diagnostics; '
                      'no dist, PT version or RC credit.')
         if same:
-            lines.append(f"Same serial {prior['serial']}: test --force-test runs all {checks} checks with 0 mod rebuilds; "
+            lines.append(f"Same serial {prior['serial']}: test --force-test runs all {checks} checks with {len(providers)} mod rebuilds; "
                          'resume may inherit matching verified passes only (not fresh).')
             if any(commits[n] != prior['components'][n]['commit'] for n in graph):
                 lines.append('Forced reproduction requires the original packaged mod commits, not these verification revisions.')
         else:
             lines.append('Shipping changed: build incrementally before exact-pair tests. Packaging consumes versions; no resume.')
     if not any((records.root / 'promotions').glob('*.json')):
-        lines.append(f'No promotion: diff falls back to full ({len(graph)} mod rebuilds, {checks} fresh checks).')
+        lines.append(f'No promotion: diff uses incremental providers and {checks} fresh checks.')
     else:
-        lines.append('Diff uses the last verified promotion, not the latest package. ' +
+        lines.append('Diff compares tests to the last promotion; builds use the latest sealed providers. ' +
                      (f'Shadow runs all {checks} checks.' if mode == 'shadow' else 'Reuse requires verified evidence.'))
+    lines.append('Provider counts exclude verification compilation and temporary test JARs.')
     return lines
 
 

@@ -1,6 +1,12 @@
-// Only the pure planner programs. The PT repository lane runs these with
-// --rerun-tasks and verifies each completion witness before enabling this init
-// script for native launches in the same frozen workspace. Never use a build cache.
+// Only the pure planner programs. The PT repository lane runs these fresh and
+// verifies each completion witness before enabling local up-to-date checks for
+// native launches in the same frozen workspace. Never cache their results.
+if (!gradle.ext.has('gcClassGuard') && System.getenv('GC_PT_QUEUE') == '1') {
+    apply from: new File(System.getenv('GC_PT_GRADLE_INIT'))
+    // Bootstrap and isolated diagnostics only need compiler policy. They cannot
+    // consume or create the repository lane's same-workspace planner proof.
+    if (System.getenv('GC_PT_CITY_VERIFIED') != '1') return
+}
 final def cohort = System.getenv('GC_PT_CITY_COHORT')
 if (!cohort) throw new GradleException('Missing PT City verification cohort')
 final def pure = ['contracts', 'fluidInterfaceContracts', 'hullContracts', 'metropolisContracts',
@@ -12,6 +18,9 @@ gradle.beforeProject { project ->
             // Include exact class/resource bytes, options and cohort as well. Missing or
             // altered outputs or Gradle history simply force the program to run again.
             def stamp = project.layout.buildDirectory.file("pt-planner/${program.name}.passed")
+            if (System.getenv('GC_PT_CITY_VERIFIED') == '1' && System.getenv('ABYSSAL_PREPARE_TARGET') == 'gametest') {
+                program.extensions.extraProperties.set('ptVerifiedCityPlanner', cohort)
+            }
             program.inputs.property('ptCohort', cohort)
             program.inputs.property('ptJavaOptions', project.provider { program.allJvmArgs })
             program.inputs.files(program.classpath).withPropertyName('ptProgramFiles')

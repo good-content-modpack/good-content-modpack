@@ -145,7 +145,7 @@ class Qualification(unittest.TestCase):
             deps()
 
     @patch('pt_candidate.manifest')
-    def test_version_closure_independent_pack_and_retry(self, manifest):
+    def test_version_changes_only_for_direct_input_and_pack_not_consumers(self, manifest):
         manifest.return_value = self.graph
         names = [PACK, *self.graph]
         prior = {'components': {n: {'version': '0.0.0'} for n in names}}
@@ -156,23 +156,23 @@ class Qualification(unittest.TestCase):
         prior['mod_label'] = 'plain'
         self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.0'))
         report['components']['a']['proposed'] = '0.1.0'
-        self.assertEqual(versions(None, report, prior), {PACK: '0.0.1', 'a': '0.1.0', 'b': '0.0.1', 'c': '0.0.1', 'd': '0.0.0'})
+        self.assertEqual(versions(None, report, prior), {PACK: '0.0.1', 'a': '0.1.0', 'b': '0.0.0', 'c': '0.0.0', 'd': '0.0.0'})
         report['blockers'] = {'a': 'dirty'}
         with self.assertRaises(ValueError):
             versions(None, report, prior)
 
     @patch('pt_candidate.manifest')
-    def test_forced_stamp_changes_only_reserve_versions_for_new_distributions(self, manifest):
+    def test_verification_commits_retain_labels_even_on_new_distributions(self, manifest):
         manifest.return_value = self.graph
         names = [PACK, *self.graph]
         prior = {'mod_label': 'plain', 'components': {n: {'version': '0.0.0', 'compiled_commit': 'old'} for n in names}}
         report = {'iteration': 0, 'blockers': {}, 'components': {
             n: {'proposed': '0.0.0', 'changes': [], 'commit': 'new' if n == 'b' else 'old'} for n in names}}
         self.assertEqual(versions(None, report, prior), dict.fromkeys(names, '0.0.0'))
-        expected = {PACK: '0.0.1', 'a': '0.0.0', 'b': '0.0.1', 'c': '0.0.1', 'd': '0.0.0'}
+        expected = {PACK: '0.0.1', 'a': '0.0.0', 'b': '0.0.1', 'c': '0.0.0', 'd': '0.0.0'}
         self.assertEqual(versions(None, report, dict(prior, rejected={'b': {}})), expected)
         report['components'][PACK]['proposed'] = '0.0.1'
-        self.assertEqual(versions(None, report, prior), expected)
+        self.assertEqual(versions(None, report, prior), dict(expected, b='0.0.0'))
 
     def test_stamp_conflict_never_authorizes_use_or_masks_a_payload_change(self):
         def jar(name, commit, payload=b'original', version='0.0.0'):

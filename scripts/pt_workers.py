@@ -125,16 +125,17 @@ def acquire(pool, count, stack):
         return free, None
 
 
+MACHINE = 'tinkers-construct-and-create-machine-parts-and-performance'
+MACHINE_COMPILERS = ('farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning',
+                     'thirst-was-taken-water-collection-and-purification', 'create-heat-pipes-and-coolant-loops',
+                     'rail-beetle-automatic-track-layer')
+
+
 def sibling_lease(stack, repo):
-    # Machine Parts runs nested gradlew commands inside these sibling projects.
-    # Their build/ and project .gradle/ directories are not private Gradle homes.
-    machine = 'tinkers-construct-and-create-machine-parts-and-performance'
-    owners = {'farmers-delight-and-dynamic-trees-spices-sauces-and-seasoning',
-              'thirst-was-taken-water-collection-and-purification', 'create-heat-pipes-and-coolant-loops',
-              'rail-beetle-automatic-track-layer', 'diet-nutrition-and-metabolism'}
-    if repo == machine or repo in owners:
+    # Nested Gradle writers and the Diet API reader share real project output trees.
+    if repo in (MACHINE, *MACHINE_COMPILERS, 'diet-nutrition-and-metabolism'):
         handle = stack.enter_context((POOL / 'machine-parts-owners.lock').open('a'))
-        mode = fcntl.LOCK_EX if repo == machine else fcntl.LOCK_SH
+        mode = fcntl.LOCK_EX if repo == MACHINE else fcntl.LOCK_SH
         fcntl.flock(handle, mode | fcntl.LOCK_NB)
 
 

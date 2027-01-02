@@ -19,7 +19,9 @@ import sys
 from threading import Event
 import time
 
-from pt_candidate import build, closure, manifest, recover, validate_files, versions
+from pt_candidate import build, manifest, recover, validate_files, versions
+from pt_providers import decisions, missing_typed, payload_digest
+from pt_compile import CompilerCache
 from pt_checks import ArtifactDrift, Checks, PrerequisiteError, RUNTIME, inputs_for, suites
 from pt_inputs import art_profile, key, materialize, preflight, tree
 from pt_graph import verification_graph
@@ -134,6 +136,10 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
         raise ValueError('duplicate suite')
     profile = environment_key(pack, options.offline)
     common, specific = profile
+
+    def compiler_cache(frozen):
+        return CompilerCache(records, common, frozen)
+
     inputs = {n: inputs_for(n, graph, commits, hashes, item['pair'], [common, specific.get(n)], policy) for n in names}
     harness = harness_keys(pack, commits[PACK])
     projected = policy.get('reviewed_language_only') is True and all(row['review_matches'] for row in graph.values())
@@ -160,25 +166,37 @@ def qualify(records, pack, report, item, cache, options, policy, control, baseli
             changes = pt_retry.changes_since_attempt(records, pack, commits, list(records.history()), reference_id)
             names, source = pt_retry.select(records, options, graph, names, inputs, changes)
         print(f'Dev: {len(names)} checks; no packaging, PT version or RC credit. ' +
-              ('Preparing changed providers and dependents.' if options.shipping else 'Reusing sealed providers.'), flush=True)
+              ('Checking production inputs and signed provider cache.' if options.shipping else 'Reusing sealed providers.'), flush=True)
         if options.shipping:
             if set(names).intersection((*RUNTIME, 'server-kit')):
                 raise ValueError('exact pair diagnostics require a packaged fix; build first')
             providers = pt_retry.providers(pack, report, item, cache, options.offline,
                                            lambda path: pt_retention.register(records, control, path, 'provider'),
-                                           records=records)
+                                           records=records, compiler_factory=compiler_cache)
             for data in inputs.values():
                 for owner, row in data.get('dependencies', {}).items():
                     row[1] = providers['components'][owner]['sha256']
+    # A class-tree cache miss is not authority to replace any sealed JAR or ZIP.
+    if providers is item and (missing := missing_typed(item)):
+        print('Reconstructing missing typed providers only:', sorted(missing), flush=True)
+        restored = pt_retry.providers(pack, report, item, cache, options.offline,
+                                      lambda path: pt_retention.register(records, control, path, 'provider'),
+                                      records=records, compiler_factory=compiler_cache)
+        if (restored['typed'] != item['typed'] or any(
+                payload_digest(Path(restored['components'][n]['artifact'])) !=
+                payload_digest(Path(item['components'][n]['artifact'])) for n in missing)):
+            raise ArtifactDrift('reconstructed provider differs from signed package; repair required')
+        providers = dict(item, typed_work=restored['work'])
     materialize(work, cache)
     checks = Checks(work, providers, options.offline, options.tests)
+    checks.compiler_cache = compiler_cache(pack)
     checks.workers = getattr(control, 'workers', {})
     reference = {'launch_id': control.state['id'], 'launched': control.state['started'],
                  'serial': item['serial'], 'work': str(work), 'owned': pt_storage.identity(work),
                  'order': names, 'graph': graph, 'inputs': inputs, 'commits': commits, 'policy': key(policy),
                  'action': options.action, 'baseline': baseline and baseline['attempt'], 'source': source,
                  'providers': providers['components'], 'typed': providers['typed'], 'tests': options.tests,
-                 'provider_work': providers['work'] if providers is not item else None,
+                 'provider_work': providers.get('typed_work', providers['work']) if providers is not item else None,
                  'metadata': {name: jar_hash(pack / name) for name in ('index.toml', 'pack.toml')},
                  'incident': options.incident, 'flake': options.flake, 'offline': options.offline}
     records.put(base / 'plan.json', reference)
@@ -245,10 +263,12 @@ def dispatch(opts, pack, records, control):
         return
     prior = history[-1] if history else None
     baseline = pt_baseline.latest(records, history)
-    if opts.action == 'full' or (opts.action == 'diff' and not baseline):
+    if opts.action == 'full':
         opts.force_build = opts.force_test = True
-        reason = 'Full qualification' if opts.action == 'full' else 'No canonical baseline: bootstrapping Diff with Full'
-        print(reason + ': forcing every mod rebuild and every check. For development use retry or verify-changes.', flush=True)
+        print('Full qualification: explicitly rebuilding all providers and running every check.', flush=True)
+    elif opts.action == 'diff' and not baseline:
+        opts.force_test = True
+        print('No promotion: incremental providers, every check fresh.', flush=True)
     capacity(records.root, 48 if opts.action in ('full', 'diff', 'build', 'release') else 32)
     report = plan(pack, prior, history=history, promoted=baseline is not None)
     if report['blockers']:
@@ -284,15 +304,10 @@ def dispatch(opts, pack, records, control):
             raise ValueError('select the latest packaged candidate; previous failures remain immutable')
         item = prior
     else:
-        rebuild = set()
-        if opts.action == 'diff' and baseline:
-            graph = manifest(pack)
-            rebuild = closure(graph, {n for n in graph if baseline['components'][n]['compiled_commit'] !=
-                                      report['components'][n]['commit']})
-            print(f"Diff from passing serial {baseline['serial']}; rebuild closure: {sorted(rebuild)}", flush=True)
         control.boundary('packaging', work=str(pack.parent), proposed=planned[PACK])
-        item = build(records, pack, report, cache, opts.force_build, opts.offline, rebuild,
-                     workers=getattr(control, 'workers', {}), package_only=package_only)
+        item = build(records, pack, report, cache, opts.force_build, opts.offline,
+                     workers=getattr(control, 'workers', {}), package_only=package_only,
+                     compiler_factory=lambda root: CompilerCache(records, environment_key(root, opts.offline)[0], root))
         if not prior or prior['serial'] != item['serial']:
             try:
                 with pt_retention.maintenance(records.root, owner=control):
@@ -396,7 +411,8 @@ def main():
             graph = verification_graph(pack, source_graph, commits, policy)
             result = pt_retry.affected(records, pack, graph, commits, policy, prior,
                                        planned[PACK] != prior['components'][PACK]['version'])
-            pt_retry.preview_cost(records, result, source_graph, commits, prior)
+            selection = decisions(records, pack, source_graph, report, prior) if (result['new_candidate'] or missing_typed(prior)) else {}
+            pt_retry.preview_cost(records, result, selection)
             if pending := pt_retry.pending_repairs(records, commits, prior['serial']):
                 result['pending_repairs'] = pending
             print(pt_operator.change_text(result) if human else json.dumps(result, indent=2))

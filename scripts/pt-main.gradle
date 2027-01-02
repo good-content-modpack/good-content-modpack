@@ -1,0 +1,132 @@
+// Frozen PT and local developer outputs live in separate stores. Development
+// classes are not runtime JARs. Never restore a Test, JavaExec or stage task.
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+if (gradle.ext.has('gcClassGuard')) return
+gradle.ext.gcClassGuard = true
+final def frozen = System.getenv('GC_PT_QUEUE') == '1'
+final def force = System.getenv('BC_RELEASE_FORCE_REBUILD_ALL') == '1'
+final def home = frozen ? new File(System.getenv('GC_PT_RELEASE_ROOT')) :
+    new File(gradle.startParameter.projectDir ?: gradle.startParameter.currentDir, '../../good-content-modpack').canonicalFile
+final def tool = new File(home, 'scripts/pt_main.py')
+if (!tool.isFile()) throw new GradleException('Missing production output authority')
+final def handled = new java.util.concurrent.ConcurrentHashMap()
+final def request = { spec, action ->
+    def proc = new ProcessBuilder('python3', '-B', tool.absolutePath, frozen ? 'pt' : 'local')
+        .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    proc.outputStream.withWriter('UTF-8') { it << JsonOutput.toJson(spec + [action: action]) }
+    def result = proc.inputStream.getText('UTF-8').trim()
+    if (proc.waitFor() != 0 || !(result in ['verified', 'miss', 'saved'])) {
+        throw new GradleException("Production output check failed: ${spec.repo} ${action}")
+    }
+    result
+}
+
+gradle.ext.gcProductRequest = request
+gradle.ext.gcModSources = new File(home.parentFile, 'mod_source')
+if (frozen || !force) apply from: new File(home, 'scripts/gc-outputs.gradle')
+gradle.beforeProject { p ->
+    def root = p.rootProject.projectDir.canonicalFile
+    if (root.parentFile != new File(home.parentFile, 'mod_source')) return
+    if (!frozen && force) return
+    // City normally compiles its pure planner both as mod sources and as a
+    // subproject. Keep one compiler owner, but mount its classes as mod code
+    // for Forge and the runtime JAR, not as a separate library dependency.
+    if (p == p.rootProject && root.name == 'underwater-city-dimension') {
+        p.afterEvaluate {
+            def main = p.sourceSets.main
+            def sources = p.file('planner/src/main/java')
+            if (!main.java.srcDirs.contains(sources)) return
+            def planner = p.project(':planner')
+            def classes = p.files(planner.layout.buildDirectory.dir('classes/java/main')).builtBy(':planner:compileJava')
+            main.java.setSrcDirs(main.java.srcDirs - sources)
+            main.compileClasspath += classes
+            main.output.classesDirs.from(classes)
+            p.tasks.named('classes').configure { dependsOn(':planner:compileJava') }
+        }
+    }
+    // Nested wrapper processes don't inherit -I. Machine Parts also takes the
+    // init from its environment; never install a second resolver or test policy.
+    p.tasks.withType(Exec).matching { it.name in ['compileSpiceApiOwner', 'compileWaterApiOwner',
+            'compileIndustrialHeatOwner', 'compileRailBeetleOwner', 'headlessGameTestNoColdSweat'] }.configureEach { child ->
+        child.doFirst {
+            def command = child.commandLine
+            if (command && new File(command[0]).name in ['gradlew', 'gradlew.bat'] &&
+                    !command.any { new File(it.toString()).name in ['pt-main.gradle', 'pt-compile.gradle', 'pt-inputs.gradle'] }) {
+                child.args('-I', frozen ? System.getenv('GC_PT_GRADLE_INIT') : new File(home, 'scripts/pt-main.gradle').path)
+            }
+        }
+    }
+    // -Pfixture replaces main entirely with a disposable screenshot driver.
+    if (root.name == 'first-person-particle-culling' && p.hasProperty('fixture')) return
+    p.tasks.configureEach { task ->
+        def extra = root.name == 'cross-mod-fixes-and-tweaks' ? [
+            compileChoppingMixinsJava: 'choppingMixins', compileCaravanMixinsJava: 'caravanMixins',
+            compileUrnMixinsJava: 'urnMixins', compileChunkIoMixinsJava: 'chunkIoMixins'
+        ][task.name] : null
+        def javaMain = (task.name == 'compileJava' || extra) && task instanceof JavaCompile
+        def kotlinMain = task.name == 'compileKotlin' && task.class.name.startsWith('org.jetbrains.kotlin.')
+        if (!javaMain && !kotlinMain) return
+        def language = javaMain ? 'java' : 'kotlin'
+        // A cold or damaged entry must not be replaced with unverified local build/ output.
+        task.outputs.upToDateWhen { false }
+        task.outputs.doNotCacheIf('Main classes require an owner-bound receipt') { true }
+        task.onlyIf('no verified main classes for this production revision') {
+            def output = task.destinationDirectory.get().asFile
+            if (output != new File(p.projectDir, "build/classes/${language}/${extra ?: 'main'}")) {
+                throw new GradleException("Unreviewed main output directory: ${output}")
+            }
+            // Source files include generated sources and profile-specific exclusions,
+            // but NOT a consumer's dependency classpath. Check linkage separately.
+            def files = (javaMain ? task.source : task.sources).files.findAll { it.isFile() }
+            if (files.empty) return true
+            def sources = new TreeMap()
+            files.each { f ->
+                def path = root.toPath().relativize(f.canonicalFile.toPath()).toString()
+                sources[path] = MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()
+            }
+            def spec = [repo: root.path, project: p.projectDir.canonicalPath, language: language,
+                        sourceSet: extra ?: 'main', sources: sources]
+            def hit = !force && request(spec, 'restore') == 'verified'
+            // Recheck the AP contracts normally asserted inside the compiler's doLast.
+            if (hit && javaMain && (extra || root.name in ['auto-fading-survival-hud',
+                    'thirst-was-taken-water-collection-and-purification', 'lineage-world-succession-and-inheritance',
+                    'tinkers-construct-and-create-machine-parts-and-performance'])) {
+                def required = ['refmap.json']
+                if (extra in ['choppingMixins', 'caravanMixins']) required += 'mappings.tsrg'
+                required.each { suffix ->
+                    def file = new File(p.projectDir, "build/tmp/${task.name}/${task.name}-${suffix}")
+                    if (!file.isFile()) throw new GradleException("Missing verified Mixin AP output: ${file}")
+                }
+            }
+            handled[task.path] = [spec: spec, restored: hit]
+            if (hit) task.logger.lifecycle("PT_MAIN_VERIFIED ${task.path}")
+            !hit
+        }
+    }
+    if (p == p.rootProject && System.getenv('GC_PT_COMPILE_WITNESS') == root.path) {
+        p.tasks.register('ptVerifyCompiledMain') { proof ->
+            proof.dependsOn('compileJava')
+            proof.doLast {
+                def main = handled[':compileJava']
+                if (!main || request(main.spec, 'verify') != 'verified') throw new GradleException('No Java compilation proof')
+                def classes = p.fileTree('build/classes/java/main') { include '**/*.class' }.files
+                if (classes.empty || classes.any { !it.withDataInputStream { input -> input.readInt() == (int) 0xcafebabe } }) {
+                    throw new GradleException('Expected valid compiled Java classes')
+                }
+                proof.logger.lifecycle("PT_COMPILE_WITNESS ${main.restored ? 'restored' : 'executed'} ${classes.size()}")
+            }
+        }
+    }
+}
+gradle.taskGraph.afterTask { task, state ->
+    def main = handled[task.path]
+    if (!main || state.failure || state.noSource) return
+    if (main.restored) {
+        if (!state.skipped) throw new GradleException("Unexpected recompile: ${task.path}")
+    } else {
+        if (state.skipped) throw new GradleException("No authenticated output or fresh compilation: ${task.path}")
+        request(main.spec, 'save')
+    }
+}

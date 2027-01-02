@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tomllib
 import zipfile
@@ -13,7 +12,7 @@ from pt_records import store
 from pt_snapshot import freeze, jar_hash
 from pt_storage import identity
 
-MOD_INPUTS = json.loads((Path(__file__).resolve().parents[1] / 'src/main/resources/pt-mod-inputs.json').read_text())
+from pt_providers import MOD_INPUTS, bind_reproductions, decisions, payload_digest, production_changed, stage
 
 UPSTREAM = {
     'staaaaaaaaaaaack-fork-dynamic-item-load-management': 'frank89722/Staaaaaaaaaaaack@04bf4f52185012f5d87e2b21d52953de6074499c',
@@ -48,12 +47,16 @@ def versions(pack, report, prior):
         if planned[name] != last[name]['version'] or not row['changes']:
             continue
         root = pack if name == PACK else pack.parent / 'mod_source' / name
+        if name != PACK:
+            if production_changed(root, last[name]['commit'], row['commit'], last[name].get('artifact')):
+                raise ValueError(f'{name}: PT-Change none does not cover production inputs; classify before packaging')
+            continue
         diff = git(root, 'diff', '--no-renames', '--name-only', '-z', last[name]['commit'], row['commit'], '--')
         nonshipping = ('docs/', *(prefix + tree + '/' for tree in MOD_INPUTS['testTrees'] for prefix in ('', 'src/')))
         if name == PACK:
             nonshipping += ('src/', 'scripts/', 'test-support/')
         for path in filter(None, diff.split('\0')):
-            if name == PACK and path in ('release.main.kts', 'test.main.kts', 'pack-test-lock.main.kts', 'gradle/pt-policy.json'):
+            if path in ('release.main.kts', 'test.main.kts', 'pack-test-lock.main.kts', 'gradle/pt-policy.json', 'build.gradle.kts'):
                 continue
             if path in MOD_INPUTS['verificationOnly'].get(name, ()):
                 continue
@@ -69,15 +72,11 @@ def versions(pack, report, prior):
                     or ('/' not in path and path.endswith('.md'))):
                 continue
             raise ValueError(f'{name}: PT-Change none does not cover {path}; classify the change before packaging')
-    # Removing old version suffixes requires fresh bytes even for unchanged mods.
+    # Build order and test reachability are not source changes. Preserve the original
+    # compiled stamp for reviewed verification-only edits, even in a later package.
     direct = {n for n in graph if planned[n] != last[n]['version'] or prior.get('mod_label') != 'plain'}
-    if direct or planned[PACK] != last[PACK]['version'] or prior.get('rejected'):
-        # A forced build embeds the current commit, even for test-only edits.
-        # Reserve a direct version only when making a new distribution.
-        direct.update(n for n in graph if last[n].get('compiled_commit') != components[n].get('commit'))
-    changed = closure(graph, direct)
-    # Changed compile inputs are a new component revision even when its own Git HEAD stayed put.
-    for name in changed | ({PACK} if changed else set()):
+    direct.update(prior.get('rejected', {}))
+    for name in direct | ({PACK} if direct else set()):
         if planned[name] == last[name]['version']:
             planned[name] = proposal(last[name]['version'], report['iteration'], ['marginal'])
     return planned
@@ -113,7 +112,7 @@ def stamp_only(old, new, old_commit, new_commit):
                 and all(a.read(n) == b.read(n) for n in names if n != stamp))
 
 
-def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
+def packaged(pack, report, planned, prior, work, marker, *, quarantine=False, selection=None):
     receipt = json.loads(marker.read_text())
     if receipt['schema'] != 'bc.package_ready.v1' or receipt['status'] != 'packaged':
         raise ValueError('no verified package')
@@ -137,7 +136,8 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
             provenance['runtime_inputs'] != 'source-aware' or provenance['candidates'] != pair):
         raise ValueError('incomplete source build')
     planned = planned.copy()
-    for name in contingent_versions(graph, report, planned, prior):
+    # Only recovery of an already pending old-style package uses contingent versions.
+    for name in (contingent_versions(graph, report, planned, prior) if selection is None else ()):
         if mods[name]['sha256'] == prior['components'][name]['sha256']:
             planned[name] = prior['components'][name]['version']
     components, rejected = {}, {}
@@ -169,8 +169,20 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
                     fields['mod_id'] != graph[name]['modId'] or mod['mod_id'] != fields['mod_id'] or
                     mod['artifact'] != file.name or mod['commit'] != fields['commit']):
                 raise ValueError(f'{name}: wrong PT stamp')
-            if mod['mode'] == 'rebuilt':
-                if fields['commit'] != row['commit']:
+            decision = selection[name] if selection is not None else None
+            if decision and ((decision['mode'] == 'build') != (mod['mode'] == 'rebuilt') or
+                             fields['commit'] != decision.get('stamp_commit', decision['commit'])):
+                raise ValueError(f'{name}: build diverged from signed selection')
+            if mod['mode'] == 'restamped':
+                if (not decision or decision['mode'] not in ('cached', 'sealed') or
+                        payload_digest(file) != decision['payload']):
+                    raise ValueError(f'{name}: relabeling changed runtime payload')
+            elif mod['mode'] == 'rebuilt':
+                if decision and 'reproduce' in decision:
+                    if (mod['sha256'] != decision['reproduce'] or decision['commit'] != row['commit'] or
+                            decision['reproduce'] != prior['components'][name]['sha256']):
+                        raise ValueError(f'{name}: immutable rebuild did not reproduce signed bytes')
+                elif fields['commit'] != row['commit']:
                     raise ValueError(f'{name}: wrong compiled commit')
             elif (mod['mode'] != 'reused' or not prior or prior['components'][name]['sha256'] != mod['sha256']
                   or planned[name] != prior['components'][name]['version']):
@@ -189,13 +201,16 @@ def packaged(pack, report, planned, prior, work, marker, *, quarantine=False):
         components[name] = prior['components'][name] if name in rejected else component
     typed = {name: tree(work / 'mod_source' / name / 'build/classes/java/main') for name, m in graph.items()
              if m['modId'] in MOD_INPUTS['typedProviders']}
+    if selection and any('typed' in selection[n] and selection[n]['typed'] != digest for n, digest in typed.items()):
+        raise ValueError('typed provider changed during packaging')
     return {'schema': 'gc.pt.packaged.v1', 'mod_label': 'plain', 'typed': typed, 'components': components, 'work': str(work), 'pair': pair,
             **({'rejected': rejected} if rejected else {}),
             'serial': prior['serial'] + 1 if prior else 1, 'previous': key(prior) if prior else None,
             'proofs': {str(p): jar_hash(p) for p in artifacts}, 'evidence': str(evidence)}
 
 
-def build(records, pack, report, cache, force=False, offline=False, rebuild=(), *, workers=None, package_only=False):
+def build(records, pack, report, cache, force=False, offline=False, *, workers=None, package_only=False,
+          compiler_factory=None):
     history = list(records.history())
     prior = history[-1] if history else None
     planned = versions(pack, report, prior)
@@ -211,7 +226,7 @@ def build(records, pack, report, cache, force=False, offline=False, rebuild=(), 
     pending = records.root / 'pending.json'
     if pending.exists():
         raise ValueError(f'interrupted package; inspect and recover {pending} before another build')
-    if identical and not force and not rebuild:
+    if identical and not force:
         return prior
     if identical and any(c['commit'] != prior['components'][n]['commit'] for n, c in report['components'].items() if n != PACK):
         raise ValueError('forced rebuild of an existing PT version requires its original mod revisions')
@@ -229,44 +244,33 @@ def build(records, pack, report, cache, force=False, offline=False, rebuild=(), 
     env = materialize(work, cache)
     env.update(workers or {})
     frozen = work / PACK
-    if prior:
-        if not force:
-            for name, digest in prior['typed'].items():
-                if name in rebuild or planned[name] != prior['components'][name]['version']:
-                    continue
-                relative = Path('mod_source') / name / 'build/classes/java/main'
-                source = Path(prior['work']) / relative
-                if not source.is_dir() or tree(source) != digest:
-                    raise ValueError(f'cached typed output changed: {name}; force rebuild required')
-                target = work / relative
-                if target.exists():
-                    target.rename(work / 'bootstrap-before-reuse')
-                shutil.copytree(source, target)
-                if tree(target) != digest:
-                    raise ValueError(f'typed provider changed during reuse: {name}')
-            env['GC_PT_TYPED_REUSE'] = '1'
-        for name, row in manifest(frozen).items():
-            component = prior['components'][name]
-            dst = frozen / 'mods' / row['artifact']
-            shutil.copy2(component['artifact'], dst)
-            if jar_hash(dst) != component['sha256']:
-                raise ValueError('baseline artifact changed during copy')
+    graph = manifest(frozen)
+    selection = decisions(records, frozen, graph, report, prior, force=force)
+    bind_reproductions(selection, prior, planned)
+    compiler = stage(work, graph, selection, prior, env,
+                     compiler_factory=compiler_factory if prior and not force else None)
+    for name, row in selection.items():
+        if row['mode'] == 'cached' or (row['mode'] == 'sealed' and planned[name] != prior['components'][name]['version']):
+            row['payload'] = payload_digest(frozen / 'mods' / graph[name]['artifact'])
     store(work / 'versions.json', {k: v for k, v in planned.items() if k != PACK})
     number = int(re.search(r'\d+$', tomllib.loads((frozen / 'pack.toml').read_text())['version'])[0])
     if prior:
         number = max(number, prior['build'])
     number = prior['build'] if identical else number + 1
-    contingent = contingent_versions(manifest(frozen), report, planned, prior)
-    env.update(GC_PT_REBUILD=','.join(sorted(rebuild)), GC_PT_CONTINGENT=','.join(sorted(contingent)), GC_PT_VERSIONS=str(work / 'versions.json'),
+    env.update(GC_PT_VERSIONS=str(work / 'versions.json'),
                GC_PT_VERSION=planned[PACK], GC_PT_BUILD=str(number),
-               GC_PT_OFFLINE=str(int(offline)), BC_RELEASE_FORCE_REBUILD_ALL=str(int(force or not prior)))
-    records.put('pending.json', {'work': str(work), 'planned': planned, 'build': number, 'report': report})
+               GC_PT_OFFLINE=str(int(offline)), BC_RELEASE_FORCE_REBUILD_ALL=str(int(force)))
+    records.put('pending.json', {'work': str(work), 'planned': planned, 'build': number, 'report': report,
+                                 'selection': selection})
     result = subprocess.run(['./release.main.kts', '--runtime-tiers', 'none'], cwd=frozen, env=env)
     if result.returncode:
         if not list((frozen / 'dist').glob('*/package-ready.json')):
             pending.rename(work / 'failed-request.json')
         raise ValueError(f'build failed; retained {work}')
-    return recover(records, pack, quarantine=False)
+    item = recover(records, pack, quarantine=False)
+    if compiler:
+        compiler.save_nested(env)
+    return item
 
 
 def record_reproduction(records, prior, item):
@@ -307,7 +311,8 @@ def recover(records, pack, *, quarantine=True):
         raise ValueError('package marker does not match requested PT and build number')
     if prior:
         validate_files(prior, ledger_only=True)
-    item = packaged(work / PACK, pending['report'], pending['planned'], prior, work, marker, quarantine=quarantine)
+    item = packaged(work / PACK, pending['report'], pending['planned'], prior, work, marker,
+                    quarantine=quarantine, selection=pending.get('selection'))
     item['build'] = pending['build']
     if prior and prior['components'][PACK]['version'] == item['components'][PACK]['version']:
         if any(item['pair'][s] != prior['pair'][s] for s in ('client_sha256', 'server_sha256')):

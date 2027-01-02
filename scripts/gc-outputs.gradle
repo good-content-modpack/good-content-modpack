@@ -1,0 +1,70 @@
+// Pack-only init script. Replace just the archive transformation, never the
+// surrounding doFirst/doLast checks, staging, or tests. Fail on unknown producers.
+import java.security.MessageDigest
+
+final def request = gradle.ext.gcProductRequest
+final def workspace = gradle.ext.gcModSources
+final def force = System.getenv('BC_RELEASE_FORCE_REBUILD_ALL') == '1'
+final def digest = { bytes -> MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString() }
+final def pending = [:]
+
+gradle.taskGraph.whenReady { graph ->
+    graph.allTasks.each { task ->
+        def project = task.project
+        def owner = project.rootProject.projectDir.canonicalFile
+        if (owner.parentFile != workspace || !task.enabled) return
+        if (owner.name == 'first-person-particle-culling' && project.hasProperty('fixture')) return
+        if (task.name == 'stageRuntimeJar') {
+            task.outputs.upToDateWhen { false }
+            task.outputs.doNotCacheIf('Always run runtime staging checks') { true }
+        }
+        def jar = task.name in ['jar', 'jarJar', 'mappedDevJar'] && task instanceof Jar
+        def remap = task.name in ['reobfJar', 'reobfJarJar'] &&
+            task.class.name.startsWith('net.minecraftforge.gradle.userdev.tasks.RenameJarInPlace')
+        if (!jar && !remap) return
+        def label = jar ? 'Execute copy' : 'Execute apply'
+        def actions = task.actions.findAll { a ->
+            a.class.simpleName == 'StandardTaskAction' && a.hasProperty('displayName') && a.displayName == label
+        }
+        if (actions.size() != 1) throw new GradleException("Review changed archive producer: ${task.path}")
+        def original = actions.first()
+        task.outputs.upToDateWhen { false }
+        task.outputs.doNotCacheIf('Use only verified owner archives') { true }
+        task.actions.set(task.actions.indexOf(original), { t ->
+            def base = project.layout.buildDirectory.get().asFile
+            def primary = jar ? t.archiveFile.get().asFile : t.input.get().asFile
+            if (base != new File(project.projectDir, 'build') || primary.canonicalFile != primary ||
+                    !primary.toPath().startsWith(base.toPath())) throw new GradleException("Unsafe output: $primary")
+            def outputs = [base.toPath().relativize(primary.toPath()).toString()]
+            def inputs = []
+            if (jar) {
+                if (t.name == 'jarJar' && t.hasProperty('includedDependencies')) {
+                    inputs.add(t.includedDependencies.files.collect { [it.name, digest(it.bytes)] }.sort { it[0] })
+                }
+                def manifest = new ByteArrayOutputStream()
+                t.manifest.effectiveManifest.writeTo(manifest)
+                inputs.add(digest(manifest.toByteArray()))
+                t.source.visit { entry ->
+                    if (!entry.directory) inputs.add([entry.relativePath.pathString, digest(entry.file.bytes)])
+                }
+            } else {
+                outputs.add("${t.name}/output.jar".toString())
+                inputs.add(digest(primary.bytes))
+                inputs.add(digest(t.mappings.get().asFile.bytes))
+                t.extraMappings.files.each { f -> inputs.add(digest(f.bytes)) }
+            }
+            def spec = [repo: owner.path, project: project.projectDir.canonicalPath,
+                        archive: t.name, outputs: outputs, inputs: inputs]
+            if (!force && request(spec, 'restore') == 'verified') {
+                t.logger.lifecycle("PT_ARCHIVE_VERIFIED ${t.path}")
+                return
+            }
+            original.execute(t)
+            pending[t.path] = spec
+        } as Action)
+    }
+}
+gradle.taskGraph.afterTask { task, state ->
+    def spec = pending.remove(task.path)
+    if (spec && !state.failure && !state.skipped && !state.noSource) request(spec, 'save')
+}
