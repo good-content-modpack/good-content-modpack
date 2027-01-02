@@ -80,6 +80,15 @@ class PackLockAdmissionUnit(unittest.TestCase):
         self.assertEqual(75, result.returncode, result.stderr)
         self.assertIn('outstanding children', result.stderr)
 
+    def test_single_use_gradle_can_finish_cache_cleanup_after_normal_drain(self):
+        wrapper = self.root / 'gradlew'
+        wrapper.write_text('#!/bin/sh\npython3 -c "import time; time.sleep(5.5); open(\'swept\', \'w\').close()" '
+                           'org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.8 &\n')
+        wrapper.chmod(0o700)
+        result = self.execute('python3', self.root / 'scripts/pack_test_children.py', wrapper, '--no-daemon')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.root / 'swept').is_file())
+
     def test_signaled_lock_owner_retains_lock_until_detached_writer_is_reaped(self):
         writer = self.root / 'writer.py'
         writer.write_text(textwrap.dedent('''

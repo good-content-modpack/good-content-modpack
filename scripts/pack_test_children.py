@@ -12,6 +12,7 @@ import time
 # Single-use Gradle VMs can take more than a second to close their caches
 # under a full rebuild. Cancellation still interrupts this success-only wait.
 DRAIN_SECONDS = 5
+GRADLE_DRAIN_SECONDS = 30
 GRACE_SECONDS = 3
 FORCE_SECONDS = 5
 POLL_SECONDS = .025
@@ -84,6 +85,18 @@ class Workload:
             time.sleep(POLL_SECONDS)
         return warned
 
+    def draining_gradle(self, command):
+        # A successful wrapper can disconnect before the single-use VM finishes
+        # its periodic cache sweep. Never grant extra time to unrelated children.
+        if Path(command[0]).name != 'gradlew' or '--no-daemon' not in command:
+            return False
+        try:
+            pid, = self.children.read_text().split()
+            args = Path(f'/proc/{int(pid)}/cmdline').read_bytes().split(b'\0')
+            return b'org.gradle.launcher.daemon.bootstrap.GradleDaemon' in args
+        except (OSError, ValueError):
+            return False
+
     def run(self, command):
         for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(signum, self.cancel)
@@ -99,8 +112,12 @@ class Workload:
                 # A single-use Gradle daemon may still be exiting after its
                 # launcher succeeds. Keep ownership until ECHILD or cleanup.
                 if self.leader.returncode == 0:
-                    deadline = time.monotonic() + DRAIN_SECONDS
-                    while self.signal is None and time.monotonic() < deadline and self.reap():
+                    started = time.monotonic()
+                    while self.signal is None and self.reap():
+                        elapsed = time.monotonic() - started
+                        if elapsed >= DRAIN_SECONDS and (elapsed >= GRADLE_DRAIN_SECONDS or
+                                                        not self.draining_gradle(command)):
+                            break
                         time.sleep(POLL_SECONDS)
         finally:
             orphaned = self.reap()
