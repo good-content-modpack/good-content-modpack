@@ -367,7 +367,7 @@ BC_RELEASE_COMPILE_FIXTURE_DIR="$HOME/.cache/good-content/pt/fixtures" BC_RELEAS
   ./release.main.kts --runtime-tiers smoke
 ```
 
-Omit `BC_RELEASE_FORCE_REBUILD_ALL=1` for an incremental source-aware dist; omit `--runtime-tiers smoke` for package-only. Additional runtime tiers may be selected explicitly, e.g. `--runtime-tiers smoke,overworld-tele-soak,tele-soak`.
+Omit `BC_RELEASE_FORCE_REBUILD_ALL=1` for an incremental source-aware dist; use `--runtime-tiers none` for package-only. Bare invocation prints help. Additional runtime tiers may be selected explicitly, e.g. `--runtime-tiers smoke,overworld-tele-soak,tele-soak`.
 
 Incremental release preparation [selects verified custom JARs by committed production inputs](releasing.md) and stages changed providers in dependency order. Signed PT outputs take precedence over stale bundled fingerprints; standalone products remain separate from PT receipts. Building uses `stageRuntimeJar`, not `clean`, `verifyFull` or a blanket repository test sweep. Native staging uses the shared `$HOME/.tmp/better-content-gradle.lock` and caps each Gradle invocation at two workers; the preparation job count does not bypass Forge/MCP cache serialization. Local verification belongs to the owning repository and is deliberately separate from release acceptance.
 

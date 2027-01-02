@@ -11,6 +11,10 @@ val root = System.getenv("GC_PT_RELEASE_ROOT")?.let { java.io.File(it).canonical
     ?: invocation?.let { java.io.File(it) }?.takeIf { it.name == "release.main.kts" && it.isFile }?.canonicalFile?.parentFile
     ?: error("Run the checkout's release.main.kts directly or set GC_PT_RELEASE_ROOT")
 require(root.resolve("release.main.kts").isFile && root.resolve("pack-test-lock.main.kts").isFile) { "Not a release checkout: $root" }
+if (args.isEmpty()) {
+    println("Usage: ./release.main.kts COMMAND [options]\n  plan --brief | build | test --force-test | retry | status --brief | stop --attempt ID\n  --help for details. No operation started.")
+    exitProcess(0)
+}
 val internalDispatch = args.firstOrNull() == "--lock-dispatch"
 val request = if (internalDispatch) args.drop(1) else args.toList()
 val normalized = request.toMutableList()

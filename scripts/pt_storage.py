@@ -31,7 +31,7 @@ def duplicate_inputs(records, item, cache, *, apply=False, protected=(), check=N
     return verified_copies(records, work, cache, protected, apply, check)
 
 
-def verified_copies(records, work, cache, protected, apply, check, *, cutoff=None):
+def verified_copies(records, work, cache, protected, apply, check, *, cutoff=None, dependencies_only=False):
     downloads = Path(os.getenv('BC_PACKAGE_ARTIFACT_CACHE', Path.home() / '.cache/bc/packwiz-downloads'))
     report = {'files': 0, 'bytes': 0, 'skipped': {}}
 
@@ -49,7 +49,11 @@ def verified_copies(records, work, cache, protected, apply, check, *, cutoff=Non
         if local.resolve() != local:
             raise ValueError('linked package cache')
         for path in local.rglob('*.jar'):
-            source = original / path.relative_to(local)
+            relative = path.relative_to(local)
+            if dependencies_only and (relative.parts[0] not in (('maven', 'libraries') if local.name == 'inputs' else ('mods',))
+                                      or path.resolve() != path or any(part.lower() in {'world', 'saves', 'backups', 'logs', 'evidence', '.git'} for part in relative.parts)):
+                continue
+            source = original / relative
             if path in protected:
                 skip('protected')
                 continue

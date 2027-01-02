@@ -5,12 +5,20 @@ from pathlib import Path
 import subprocess
 import time
 
-from pt_control import active, birth, failure_excerpt, retry_command
+from pt_control import StopRun, active, birth, brief, failure_excerpt, retry_command, status
 from pt_plan import PACK
 
 
 WORKFLOW_HELP = '''PT workflow: ./release.main.kts COMMAND (see docs/releasing.md)
   plan --brief                   Read-only: compare committed sources to the latest package.
+  build --detach                 Package changed inputs; no qualification or publication.
+  test --force-test --detach     Fresh qualification on the sealed pair.
+  retry --suite NAME --attempt ID --detach    One repair confirmation.
+  status --brief                 Current owner, candidate, repair state and next action.
+  stop --attempt ID              Drain the named owner (add --diagnostics for a retry).
+Omit --detach for synchronous exit codes. Competing launches never replace or queue.
+
+Advanced commands:
   failures --brief               Inspect failures and their exact retry commands.
 
 Develop a fix first (clean commits; no dist, PT version or RC credit):
@@ -69,7 +77,8 @@ def invocation(records, control, action):
     try:
         yield
     except BaseException as exc:
-        result = {'status': 'failed', 'reason': str(exc)[:1000] or type(exc).__name__}
+        result = {'status': 'stopped' if isinstance(exc, StopRun) and str(exc) == 'stopped' else 'failed',
+                  'reason': str(exc)[:1000] or type(exc).__name__}
         raise
     finally:
         records.put(base / 'end.json', dict(result, finished=time.time(), phase=control.state['phase'],
@@ -225,6 +234,9 @@ def overview(records, pack, result, diagnostics):
         result['launch'] = latest
     if result['active']:
         return
+    if latest and latest['status'] == 'in progress':
+        result['starting_or_cleaning'] = latest
+        return
     if result.get('attempt'):
         area = 'diagnostics' if diagnostics else 'attempts'
         base = Path(area) / result['attempt']
@@ -244,6 +256,9 @@ def overview(records, pack, result, diagnostics):
     if diagnostics:
         return
     result['diagnostic_launch'] = latest_launch(records, True)
+    if not result.get('diagnostic') and (result['diagnostic_launch'] or {}).get('status') == 'in progress':
+        result['starting_or_cleaning'] = result['diagnostic_launch']
+        return
     recent = attempts(records, 'diagnostics')
     if recent:
         base = recent[0]
@@ -268,7 +283,8 @@ def overview(records, pack, result, diagnostics):
     history = list(records.history())
     prior = history[-1] if history else None
     if prior:
-        result['package'] = {'serial': prior['serial'], 'version': prior['components'][PACK]['version']}
+        result['package'] = {'serial': prior['serial'], 'version': prior['components'][PACK]['version'],
+                             'build': prior.get('build'), 'rejected': bool(prior.get('rejected'))}
     try:
         from pt_baseline import latest
         report = plan(pack, prior, history=history, promoted=latest(records, history) is not None)
@@ -291,15 +307,72 @@ def overview(records, pack, result, diagnostics):
     elif not result['same_distribution']:
         result['next_action'] = ('Dev: preview verify-changes or retry a relevant suite without packaging. '
                                  'Shipping changed: build before exact-pair checks; no resume.')
-    elif result.get('reproduced') or result.get('failures'):
-        result['next_action'] = ('Review failures --brief and incident evidence; retry targeted fixes first (no RC credit). '
-                                 'Same package: test --force-test for fresh checks without rebuilding mods.')
+    elif result.get('serial') != prior['serial']:
+        result['next_action'] = 'Review plan --brief for fresh qualification of the latest package'
+    elif result.get('reproduced'):
+        result['next_action'] = 'Review reproduced incident evidence before qualification'
+    elif result.get('failures'):
+        result['next_action'] = 'Review plan --brief before fresh qualification; diagnostics give no RC credit'
     elif result.get('outcome') == 'incomplete':
         result['next_action'] = 'Inspect incomplete attempt; check recovery eligibility'
-    elif not result.get('promoted') or result.get('serial') != prior['serial']:
+    elif not result.get('promoted'):
         result['next_action'] = 'Latest package has no confirmed promotion here; review qualification status'
     else:
         result['next_action'] = 'Review promoted evidence; publication is separate'
+
+
+def dashboard(records, report):
+    """Short default view. Never transfer counts between candidates or evidence lanes."""
+    live = report.get('active') or report.get('diagnostic')
+    if live:
+        diagnostic = not report.get('active')
+        view = status(records, diagnostics=True) if diagnostic else report
+        if (view.get('active') or {}).get('id') != live['id']:
+            return 'Owner changed; refresh status --brief'
+        flag = ' --diagnostics' if diagnostic else ''
+        text = f"Running: {live['action']} | owner {live['id']} | {live['phase']}\n" + brief(view)
+        if live['phase'] == 'finalizing' or live.get('request'):
+            return text + '\nNext: wait for the owner to finish'
+        return text + f"\nStop: ./release.main.kts stop{flag} --attempt {live['id']}"
+    if owner := report.get('starting_or_cleaning'):
+        return f"Running: {owner['action']} | owner {owner['id']} | preflight or cleanup"
+    lines = ['Runner: idle']
+    package = report.get('package')
+    if package:
+        label = 'Rejected' if package['rejected'] else 'Sealed'
+        lines.append(f"{label}: PT {package['version']} | Build {package['build']} | serial {package['serial']}")
+        if not package['rejected'] and report.get('serial') != package['serial']:
+            lines.append('Qualification: not attempted on this candidate')
+    if 'attempt' in report:
+        previous = package and report['serial'] != package['serial']
+        counts = ', '.join(f'{v} {k}' for k, v in report['counts'].items() if v)
+        label = 'Previous qualification' if previous else 'Qualification'
+        outcome = report['outcome'] or 'incomplete'
+        lines.append(f"{label} (serial {report['serial']}): {outcome} | {counts} | {report['attempt']}")
+        if report['outcome'] in ('qualified', 'shadow') and not report['promoted']:
+            lines.append('Promotion not confirmed; do not use as a baseline')
+        for blocker in report['reproduced'].values():
+            lines.append('Qualification blocked: ' + blocker['signature'])
+        failures = [row for rows in report['failures'].values() for row in rows]
+        for row in failures[:3]:
+            reason = row['excerpt'][0][:200] if row['excerpt'] else row['log']
+            lines.append(f"  {row['suite']}: {reason}")
+        if len(failures) > 3:
+            lines.append(f'  {len(failures)-3} more; see failures --brief')
+    for key in ('launch', 'diagnostic_launch'):
+        launch = report.get(key)
+        if launch and not launch.get('attempt') and launch['status'] != 'finished':
+            state = 'stopped' if launch.get('reason') == 'stopped' else launch['status']
+            lines.append(f"Last {launch['action']} launch: {state} during {launch['phase']} (no attempt)")
+            if state == 'failed' and launch.get('reason'):
+                lines.append('  ' + launch['reason'].splitlines()[0][:180])
+    if diag := report.get('latest_diagnostic'):
+        lines.append(f"Last diagnostic attempt: {diag['status']} | {diag['attempt']} (no RC credit)")
+    if report.get('blockers'):
+        lines.append('Source blockers: ' + ', '.join(report['blockers']) + ' | repair eligibility unknown')
+    if report.get('next_action'):
+        lines.append('Next: ' + report['next_action'])
+    return '\n'.join(lines)
 
 
 def storage_summary(records, report):

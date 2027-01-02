@@ -42,10 +42,13 @@ println("{\"agent\":\"${json(value)}\",\"command\":\"${json(value)}\"}")
             lock = root / 'pack-test-lock.main.kts'
             lock.write_text('#!/bin/bash\n[[ "$1" = run && "$2" = release && "$4" = -- ]] || exit 78\nprintf "%s\\n" "$3"\n')
             lock.chmod(0o700)
-            cases = [([], 'package-only'), (['--runtime-tiers', 'smoke,tele-soak'], 'smoke,tele-soak'),
+            cases = [(['--runtime-tiers', 'none'], 'package-only'), (['--runtime-tiers', 'smoke,tele-soak'], 'smoke,tele-soak'),
                      (['--visual-tier','unopened.json','--visual-review','unopened-review.json'], 'visual-tier'),
                      (['--finalize-visual','pending.json','--visual-review','unopened-review.json'], 'finalize-visual')]
             env = dict(os.environ, GC_PT_RELEASE_ROOT=tmp, KOTLIN_MAIN_KTS_COMPILED_SCRIPTS_CACHE_DIR=str(root/'scripts-cache'))
+            bare = subprocess.run(['kotlin', release], text=True, capture_output=True, env=env, timeout=65, check=True)
+            self.assertIn('No operation started', bare.stdout)
+            self.assertNotIn('package-only', bare.stdout)
             for argv, expected in cases:
                 result = subprocess.run(['kotlin', release, *argv], text=True, capture_output=True,
                                         env=env, timeout=65, check=True)

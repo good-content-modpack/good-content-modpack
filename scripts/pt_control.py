@@ -74,6 +74,27 @@ class StopRun(Exception):
     pass
 
 
+@contextmanager
+def operation(root):
+    """Single non-queued CLI owner, including preflight and automatic retirement.
+
+    This is outside the two evidence lanes: maintenance still needs their individual locks.
+    Close (never explicitly unlock) so a detached child retains the lease.
+    """
+    with (root / 'operation.lock').open('a') as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            busy = True
+        else:
+            busy = False
+        owner = active(root) or active(root / 'diagnostics')
+        if busy or owner:
+            label = f"{owner['action']} {owner['id']}" if owner else 'launch or cleanup'
+            raise StopRun(f'PT busy: {label}; see status --brief. Request not queued')
+        yield
+
+
 class Control:
     def __init__(self, root, action):
         self.root = root
@@ -82,8 +103,8 @@ class Control:
                       'phase': 'planning', 'started': time.time()}
 
     @contextmanager
-    def own(self, replace=False):
-        held = self.acquire(replace)
+    def own(self):
+        held = self.acquire()
         try:
             yield self
         finally:
@@ -93,22 +114,15 @@ class Control:
             finally:
                 os.close(held)
 
-    def acquire(self, replace):
-        # Keep a single writer even when several replacement requests arrive.
-        with mutex(self.root / 'admission.lock'):
-            if replace and active(self.root):
-                try:
-                    signal_run(self.root, 'superseded')
-                except ValueError:
-                    pass  # previous owner is exiting or finishing its atomic promotion
-            with (self.root / 'release.lock').open('a') as owner:
-                queue = replace or self.state['action'] == 'retry'
-                fcntl.flock(owner, fcntl.LOCK_EX | (0 if queue else fcntl.LOCK_NB))
-                with mutex(self.root / 'control.lock'):
-                    atomic(self.path, self.state)
-                # Release admission while retaining ownership of the release lock.
-                # The context below owns a duplicate descriptor for the same flock.
-                return os.dup(owner.fileno())
+    def acquire(self):
+        with (self.root / 'release.lock').open('a') as owner:
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise BlockingIOError('PT lane busy or under maintenance; request not queued') from None
+            with mutex(self.root / 'control.lock'):
+                atomic(self.path, self.state)
+            return os.dup(owner.fileno())
 
     def boundary(self, phase, **fields):
         with mutex(self.root / 'control.lock'):
@@ -198,12 +212,15 @@ def brief(report):
     live = report['active'] or {}
     phase = report.get('outcome') or live.get('phase', 'idle')
     lines = [f"PT {phase} | {report['free_gib']} GiB free"]
+    if live and report.get('diagnostic_view'):
+        lines.append('Diagnostic only; no RC credit')
     for worker in report.get('workers', []):
         slot = 'waiting: ' + worker['waiting'] if 'waiting' in worker else 'cache ' + worker['worker']
         lines.append(f"  {worker['repository']}: {slot}")
     launch = report.get('launch')
     if launch and not live and not launch.get('attempt') and launch['status'] != 'finished':
-        lines.insert(0, f"Latest {launch['action']}: {launch['status']} ({launch['phase']}) "
+        state = 'stopped' if launch.get('reason') == 'stopped' else launch['status']
+        lines.insert(0, f"Latest {launch['action']}: {state} ({launch['phase']}) "
                      + launch.get('reason', '') + ' | previous attempt below')
     if 'preparation_s' in report:
         lines.append(f"Preparation {report['preparation_s']}s | checks and finalization {report['testing_s']}s")
@@ -251,8 +268,7 @@ def brief(report):
         names = report['unrun']
         lines.append('Unrun: ' + ', '.join(names[:8]) + (f' and {len(names)-8} more' if len(names) > 8 else ''))
     if not report['outcome'] and report['pending']:
-        lines.append(f"Queued: {report['pending']} (~{report['pending_known_estimate_s']//60} min known work + "
-                     f"{report['pending_unknown']} untimed, excluding current); next: {', '.join(report['next'])}")
+        lines.append(f"Queued: {report['pending']}; next: {', '.join(report['next'])}")
     shown = 0
     for why, rows in report['failures'].items():
         for row in rows:

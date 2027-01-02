@@ -471,6 +471,49 @@ def reproduction_scratch(records, history, live, protected, apply, report):
             report[str(work)] = f'retained: {error}'
 
 
+def spare_inputs(records, work, owner, receipt, protected, apply):
+    """Only pre-terminal dependency copies, never runtime installations or outputs."""
+    def check():
+        if (work.resolve() != work or identity(work) != owner['owned'] or str(work) != owner['work']
+                or work.stat().st_uid != os.getuid() or work.stat().st_mode & 0o077
+                or not re.fullmatch(r'pt-sources-[\w-]+', work.name) or busy(work, {})):
+            raise ValueError('unrecognized or busy cache owner')
+
+    check()
+    return verified_copies(records, work, Path.home() / '.cache/good-content/pt', protected,
+                           apply, check, cutoff=(records.root / receipt).stat().st_mtime_ns, dependencies_only=True)
+
+
+def failed_build_inputs(records, managed, protected, apply, report):
+    import hmac
+    prefix = 'build failed; retained '
+    for end in (records.root / 'invocations/attempts').glob('*/end.json'):
+        receipt = end.relative_to(records.root)
+        event = records.get(receipt)
+        reason = event.get('reason') or ''
+        if (event.get('phase') != 'packaging' or event.get('status') != 'failed'
+                or not reason.startswith(prefix)):
+            continue
+        work = Path(reason[len(prefix):])
+        if (work.parent != records.root / 'candidates' or str(work) in managed
+                or not work.exists() or work.resolve() != work):
+            continue
+        try:
+            prep = records.get(f'preparations/{work.name}.json')
+            request = work / 'failed-request.json'
+            if request.resolve() != request:
+                raise ValueError('linked failed request')
+            # pt_candidate renames the original signed request without re-signing it.
+            doc = json.loads(request.read_text())
+            if (not hmac.compare_digest(doc['mac'], records.sign('pending.json', doc['data']))
+                    or doc['data']['work'] != str(work)):
+                raise ValueError('unbound failed request')
+            stats = spare_inputs(records, work, prep, receipt, protected, apply)
+            report[str(work)] = dict(stats, retained='retained: failed packaging evidence')
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            report[str(work)] = f'retained: {error}'
+
+
 def _sweep(records, live, apply, *, report_unmanaged=False):
     if (records.root / 'pending.json').exists():
         return {'pending': 'retained: recover pending package first'}
@@ -498,6 +541,7 @@ def _sweep(records, live, apply, *, report_unmanaged=False):
     managed.update(str(records.root / 'candidates' / p.stem) for p in (records.root / 'reproductions').glob('*.json'))
     known = managed | {plan['work'] for _, plan in pt_lifecycle.plans(records)}
     unfinished_freezes(records, live, protected, known, apply, report)
+    failed_build_inputs(records, known, protected, apply, report)
     if report_unmanaged:
         # List unmatched names only. Neither a legacy plan nor a directory prefix
         # authorizes inspecting its payload or assuming ownership.
@@ -556,6 +600,14 @@ def _sweep(records, live, apply, *, report_unmanaged=False):
                         old['components'][PACK]['version'] != latest_pair['components'][PACK]['version']):
                     replacement = latest_pair
             if retired:
+                if owner['role'] == 'provider' and plan:
+                    prior = records.get(marker)
+                    if prior['owned'] != owner['owned'] or prior['work'] != location:
+                        raise ValueError('provider retirement identity changed')
+                    check_root(work, owner)
+                    stats = spare_inputs(records, work, owner, marker, protected, apply)
+                    if stats['files']:
+                        report[location] = stats
                 if not replacement or (records.root / rollover).exists():
                     continue
                 prior = records.get(marker)
@@ -572,6 +624,13 @@ def _sweep(records, live, apply, *, report_unmanaged=False):
                 if completion is None:
                     report[location] = 'retained unresolved fixture'
                     serial = plan['serial']
+                    terminal = base / 'summary.json'
+                    if (not retired and (records.root / terminal).is_file()
+                            and not os.path.lexists(records.root / 'pins' / str(serial))
+                            and records.get(terminal)['status'] == 'failed'):
+                        stats = spare_inputs(records, work, owner, terminal, protected, apply)
+                        if stats['files']:
+                            report[location] = dict(stats, retained='retained unresolved fixture')
                     done = Path('stopped-installs') / (work.name + '.json')
                     if (not retired and owner['role'] == 'verification' and location == plan['work'] and
                             1 <= serial <= len(history) and not (records.root / done).exists() and
@@ -613,7 +672,7 @@ def _sweep(records, live, apply, *, report_unmanaged=False):
                         raise ValueError('retired checkout replaced')
                 else:
                     clones[repo] = inspect_clone(repo, live.parent / rel, commit, metadata, protected)
-            row = {'checkouts': len(clones), 'tracked_files': sum(map(len, clones.values()))}
+            row = dict(report.get(location, {}), checkouts=len(clones), tracked_files=sum(map(len, clones.values())))
             extra = {}
             if plan and not orphaned:
                 if replacement:
@@ -649,6 +708,8 @@ def automatic(records, live):
     try:
         report = sweep(records, live, apply=True)
         if report:
-            print('PT checkout retirement:', report, flush=True)
+            retained = sum(isinstance(row, str) or 'retained' in row for row in report.values())
+            print(f'PT retirement: {len(report)} entries reported, {retained} retained; '
+                  'see storage --json when idle', flush=True)
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
         print(f'PT retention deferred: {error}', file=sys.stderr, flush=True)

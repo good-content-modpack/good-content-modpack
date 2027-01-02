@@ -7,7 +7,7 @@ import pt_storage
 import pt_retention
 import pt_lifecycle
 import pt_workers
-from pt_control import (Control, StopRun, brief, capacity, failure_excerpt, mutex, recovery_commands,
+from pt_control import (Control, StopRun, brief, capacity, failure_excerpt, mutex, operation, recovery_commands,
                         retry_command, signal_run, status)
 import json
 import os
@@ -355,7 +355,12 @@ def main():
     exception.add_argument('--flake')
     for flag in ('force-build', 'force-test', 'force-all', 'offline'):
         parser.add_argument('--' + flag, action='store_true')
+    parser.add_argument('--detach', action='store_true', help='run build, test or retry independently of this terminal')
     opts = parser.parse_args()
+    if opts.detach and opts.action not in ('build', 'test', 'retry'):
+        parser.error('--detach requires build, test or retry')
+    if opts.action == 'stop' and (opts.attempt is None or opts.attempt <= 0):
+        parser.error('stop requires --attempt ID from status --brief')
     if opts.run and opts.action != 'verify-changes':
         parser.error('--run requires verify-changes')
     if (opts.brief or opts.json) and (opts.action not in ('status', 'storage', 'failures', 'verify-changes') or opts.run):
@@ -384,7 +389,7 @@ def main():
     pack = Path(__file__).resolve().parents[1]
     if opts.action == 'stop':
         signal_run(state / 'diagnostics' if opts.diagnostics else state, 'stopped',
-                   str(opts.attempt) if opts.attempt else None)
+                   str(opts.attempt))
         return
     opts.auto_select = opts.action == 'verify-changes'
     if opts.auto_select and opts.run:
@@ -451,41 +456,47 @@ def main():
                 print(pt_operator.storage_text(summary, opts.apply) if human else
                       json.dumps({'summary': summary, 'workspaces': result}, indent=2))
                 return
-        print(brief(result) if human else json.dumps(result, indent=2))
+        if human and opts.action == 'status' and opts.attempt is None and not opts.diagnostics:
+            print(pt_operator.dashboard(records, result))
+        else:
+            print(brief(result) if human else json.dumps(result, indent=2))
         return
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    replace = opts.action in ('build', 'release', 'full', 'diff')
+    packaging = opts.action in ('build', 'release', 'full', 'diff')
     cleanup = opts.action not in ('recover', 'review')
     lane = state / 'diagnostics' if opts.action == 'retry' else state
     if opts.action == 'retry' and not (state / '.receipt-key').is_file():
         raise ValueError('diagnostics require a sealed package')
     lane.mkdir(mode=0o700, exist_ok=True)
-    with mutex(state / 'init.lock'):
-        records = Records(state)
-    control = Control(lane, opts.action)
-    with pt_operator.invocation(records, control, 'verify-changes' if opts.auto_select else opts.action):
-        launch(opts, pack, records, control, replace, cleanup)
+    with operation(state):
+        if opts.detach:
+            from pt_detach import detach
+            if detach():
+                return
+        with mutex(state / 'init.lock'):
+            records = Records(state)
+        control = Control(lane, opts.action)
+        with pt_operator.invocation(records, control, 'verify-changes' if opts.auto_select else opts.action):
+            launch(opts, pack, records, control, packaging, cleanup)
 
 
-def launch(opts, pack, records, control, replace, cleanup):
+def launch(opts, pack, records, control, packaging, cleanup):
     state = records.root
     if cleanup:
-        # Refuse before supersession, retention, private cache seeding or snapshotting.
+        # Refuse before retention, private cache seeding or snapshotting.
         history = list(records.history())
         prior = history[-1] if history else None
         admission = plan(pack, prior, history=history, promoted=pt_baseline.latest(records, history) is not None)
         if admission['blockers']:
             raise ValueError(json.dumps(admission['blockers']))
         repair_admission(opts, records, admission, prior)
-        if replace:
+        if packaging:
             capacity(state, 48)
             preflight(pack, Path.home() / '.cache/good-content/pt')
         pt_retention.automatic(records, pack)
-    # A diagnostic is a reader of an immutable sealed package, not a release writer.
-    # Serialize diagnostics with one another, then queue at the actual Gradle and
-    # runtime locks. Never hold the RC admission lock for an entire retry.
+    # Preserve independent evidence and workload locks inside the operation lease.
     try:
-        with control.own(replace=replace):
+        with control.own():
             if opts.action in ('build', 'release', 'full', 'diff', 'test', 'resume'):
                 control.boundary('checking storage budget')
                 while True:

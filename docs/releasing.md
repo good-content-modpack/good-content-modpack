@@ -9,7 +9,7 @@ a suggested next command or an old handoff is not permission to run, stop, clean
 
 Work from the `good-content-modpack/` checkout beside `../mod_source/`, not a retained candidate.
 Use the checkout's [launcher](../release.main.kts) directly; check that `GC_PT_RELEASE_ROOT` is
-unset or points here. **Bare `./release.main.kts` starts packaging.** Named PT commands use
+unset or points here. **Bare `./release.main.kts` prints help and does no work.** Named PT commands use
 [the planner](../scripts/pt_plan.py) or [the PT runner](../scripts/pt_release.py). The
 [flag-only route](testing.md#fresh-distributions-explicit-optional-runtime-tiers), including
 `--runtime-tiers` and `--fresh-source-plan`, and standalone `test.main.kts` runs are not PT qualification.
@@ -43,12 +43,24 @@ freeze sources, package or consume versions. The fourth needs a sealed pair and 
 
 ## Local workflow (shadow validation, publication disabled)
 
-For a time-limited terminal, after the same preflight and admission review, use
-`python3 -B scripts/pt_detach.py test --force-test` or
-`python3 -B scripts/pt_detach.py retry --suite NAME --attempt ID`. This starts one ordinary
-launcher in a separate session with a private log. Return from the helper means **started**, not
-admitted or passed. Monitor separately with `status --brief` (add `--diagnostics` for retry).
-Use the runner's stop command, not a shell timeout. Never count an orphan native log as a pass.
+The ordinary controls are `plan`, `build`, `test`, `retry`, `status` and `stop`. After the
+read-only checks above, choose **one** authorized action. For unattended work use `build --detach`,
+`test --force-test --detach` or `retry --suite NAME --attempt ID --detach`. Omit `--detach` for
+synchronous automation that needs a final exit code. Detachment reserves the operation before
+returning, then runs in a separate session with a private log. Acknowledgement means **started**,
+not admitted or passed. Check `status --brief` for either lane. Use the named stop command it
+shows, never a shell timeout. Never count an orphan native log as a pass.
+
+### Candidate cutoff
+
+Agree on the shipping commits before packaging. Batch unrelated edits for the next candidate;
+coordinate separate development checkouts rather than leaving uncommitted changes in the operator
+checkout. During repairs integrate necessary fixes only. Replace a sealed pair only for required
+shipping changes under the repair rules below. Never bypass clean-source checks or carry a
+confirmation across an invalidation. A new pack commit can reset confirmations even without
+changing the ZIPs. Recheck `plan --brief` after any change.
+
+### Advanced commands and selection
 
 Choose build scope and test scope separately. Report expected provider rebuilds, checks to run
 or potentially inherit, and version consumption **before** launch. `plan --explain` gives the
@@ -171,23 +183,23 @@ checkout, not Forge dependency ranges or a change to upstream identity.
 ## Running and stopping
 
 [`launch` and `dispatch`](../scripts/pt_release.py) check source and repair blockers before
-expensive execution and recheck after taking ownership. `build`, `full`, `diff` and `release` can
-**supersede an active owner**: they request a stop, drain its current workload and take the lock.
-Do not use them to probe availability. Full and Diff are RC requests, not publication requests.
-A checkout edit does not change a run's detached commits, policy, harness or pins.
+expensive execution and recheck after taking lane ownership. A single nonblocking PT operation
+lock covers launch through cleanup across both lanes. Competing requests fail without queueing,
+stopping the owner or creating an attempt. This does not serialize independent mod workers.
+Full and Diff are RC requests, not publication requests. A checkout edit does not change a
+run's detached commits, policy, harness or pins.
 
-When asked to stop, identify the owner with `status --json` and use `stop --attempt ID` (add
-`--diagnostics` to both commands for that lane). The [control code](../scripts/pt_control.py)
-accepts the live `active.id` before an attempt exists or `active.attempt` once assigned. Omitting
-the ID targets the current owner. A stop request is not a terminal result: wait for the current
-workload to drain and recheck status. Finalization cannot be interrupted this way.
+When asked to stop, use the live owner from `status --brief`: `stop --attempt ID` (add
+`--diagnostics` for that lane). The [control code](../scripts/pt_control.py) requires the live
+`active.id` or `active.attempt` once assigned. A missing or stale ID cannot stop another job.
+Wait for the current workload to drain and recheck status. Finalization cannot be interrupted this way.
 
 [`pt_workers.py`](../scripts/pt_workers.py) governs concurrency.
 PT builds and repository checks can overlap independent mods. Each worker leases its own
 `~/.cache/good-content/gradle-workers/<number>` Gradle home and temp directory. The runner
 seeds separate copies from idle dependencies, never a shared worker cache. Admission considers
 CPU, available memory, storage headroom and live pressure. `status --brief` shows cache slots
-and waits. Before budgeting private caches, `test` and `resume` on sealed distributions reserve
+and waits while active. Before budgeting private caches, `test` and `resume` on sealed distributions reserve
 40 GiB (32 GiB verification capacity plus 8 GiB contingency); build-capable runs reserve 48 GiB.
 Both physical free space and the remaining 300 GB allocation budget must accommodate the reserve,
 private seeds and 2 GiB per worker for generated files. `GC_PT_SERIAL=1` selects the serial path,
@@ -280,8 +292,8 @@ Use `--attempt ID` for the reference attempt, otherwise the most recent plan is 
 relevant fix first. Only use `--incident 'evidence ...'` for demonstrated infrastructure trouble
 or `--flake 'investigation ...'` for intentional flakiness diagnosis. Unpackaged shipping changes
 use a provider-only build; exact-pair diagnostics require a packaged fix. `diagnostics/` consumes
-no serial and confers no credit. The diagnostic lane has a separate owner but shares workload
-locks with qualification. Do not overlap performance-sensitive sessions.
+no serial and confers no credit. The diagnostic lane retains separate records and its own stop
+target. It cannot run concurrently with PT qualification.
 
 ## Packaging and reproduction
 
@@ -379,8 +391,13 @@ match an independent cache copy by SHA-256, never staged/proof JARs. Idle sweeps
 package cleanup from signed history. The `storage` preview reports eligible file counts, logical
 bytes and skip reasons, not measured disk savings. After a completed attempt
 [session cleanup](../scripts/pt_storage.py) removes allowlisted payloads and generated worlds
-only from successful owned PT sessions. Shared verification caches and build intermediates require
-overall success or verified retirement. Automatic sweeps and per-run disposal defer when a peer is
+only from successful owned PT sessions. Shared verification caches and build intermediates normally
+require overall success or verified retirement. The idle sweep also removes duplicate private
+Packwiz mod, Maven and library JARs in signed terminal failures and retired providers. It requires
+an independent SHA-256 match, original workspace identity, pre-terminal file timestamps and no
+proof reference. Failed packaging additionally requires the original signed request and failed
+packaging invocation. This exception never touches a runtime installation, world or incident
+record; an interrupted run without a summary is not a terminal failure. Automatic sweeps and per-run disposal defer when a peer is
 active. Keep bulk inventories and external cleanup under both idle lane locks.
 At startup and exit, PT sweeps registered temporary clones and
 signed attempts with an authenticated workspace identity. Successful, superseded and abandoned

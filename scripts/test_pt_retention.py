@@ -268,6 +268,60 @@ class Retirement(unittest.TestCase):
         self.assertEqual(self.sweep(), {})
         self.assertTrue((self.live / '.git').is_dir())
 
+    def dependency(self, work, name='input'):
+        for prefix in (self.home, work):
+            jar = prefix / f'.cache/bc/packwiz-downloads/mods/{name}.jar'
+            jar.parent.mkdir(exist_ok=True, parents=True)
+            jar.write_bytes(b'dependency')
+        return jar
+
+    def test_failed_summary_releases_only_matching_preexisting_dependency(self):
+        jar = self.dependency(self.work)
+        protected = self.dependency(self.work, 'proof')
+        self.result['proofs'][str(protected)] = jar_hash(protected)
+        self.result['status'] = 'failed'
+        self.seal('failed')
+        self.records.put(self.base / 'summary.json', dict(status='failed', attempt='1', serial=1))
+        late = self.dependency(self.work, 'late')
+        self.assertEqual(1, self.sweep(False)[str(self.work)]['files'])
+        self.assertTrue(jar.exists())
+        self.assertEqual('retained unresolved fixture', self.sweep()[str(self.work)]['retained'])
+        self.assertFalse(jar.exists())
+        self.assertTrue(protected.exists() and late.exists() and self.clone.is_dir())
+        self.assertEqual('retained unresolved fixture', self.sweep()[str(self.work)])
+
+    def test_failed_packaging_requires_signed_original_request_and_terminal_invocation(self):
+        work = self.records.root / 'candidates/pt-sources-failed'
+        work.mkdir(mode=0o700, parents=True)
+        jar = self.dependency(work)
+        self.records.put(f'preparations/{work.name}.json', dict(work=str(work), owned=identity(work)))
+        self.records.put('pending.json', dict(work=str(work)))
+        request = work / 'failed-request.json'
+        (self.records.root / 'pending.json').rename(request)
+        self.sweep()
+        self.assertTrue(jar.exists())
+        self.records.put('invocations/attempts/123/end.json', dict(status='failed', phase='packaging',
+                         reason=f'build failed; retained {work}'))
+        original = request.read_bytes()
+        request.write_text('{}')
+        self.sweep()
+        self.assertTrue(jar.exists())
+        request.write_bytes(original)
+        self.assertEqual(1, self.sweep()[str(work)]['files'])
+        self.assertFalse(jar.exists())
+        self.assertEqual(original, request.read_bytes())
+
+    def test_retired_provider_still_releases_private_downloads(self):
+        jar = self.dependency(self.work)
+        self.plan.update(provider_work=str(self.work), work=str(self.home / 'verification'))
+        self.records.put('workspaces/1/provider.json', dict(role='provider', work=str(self.work),
+                         owned=identity(self.work)))
+        self.seal()
+        self.sweep()
+        self.assertTrue(jar.exists())
+        self.assertEqual(1, self.sweep()[str(self.work)]['files'])
+        self.assertFalse(jar.exists())
+
     def test_failure_and_interrupted_suite_are_retained(self):
         self.result['status'] = 'failed'
         self.seal()
