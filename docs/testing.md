@@ -20,8 +20,8 @@ The flag-only distribution route offers three runtime tiers: Smoke and the two T
 dedicated server and real clients concurrently. The disposable [join script](../src/main/resources/session_join.js)
 waits at the title screen until the harness verifies server readiness and, for the soaks,
 records the pre-join dimension registry. It then requests one loopback login, never a reconnect.
-On each Heat boot the peer starts as soon as the primary launcher hands off to Forge; its login
-waits for the primary's first heartbeat. No startup time counts toward a soak.
+On each Heat boot the peer starts after both primary JVM handoff and server readiness, before
+primary login is released. Its login waits for the primary's first heartbeat. No startup time counts toward a soak.
 
 | Tier | Acceptance |
 | --- | --- |

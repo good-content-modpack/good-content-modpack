@@ -323,6 +323,17 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         evidence.event("server_ready", mapOf("marker" to marker, "loopback_status_pong" to true))
         if (request.tier.isTeleSoak) captureDimensionRegistry()
         checkStartingClients()
+        if (heat != null) {
+            // Don't start a third full pack JAR scan while the server watchdog is
+            // timing Forge's synchronous language load after the Done message.
+            val phase = checkNotNull(pendingHeatPhase)
+            check(peer == null && server!!.alive)
+            startupDeadline.requireOpen("heat peer launch")
+            peer = launchClient(heat.peerRoot, "HeatPeer", heat.peerLog, resolution)
+            pendingHeatPhase = null
+            evidence.event("heat_peer_started", launchIdentity(peer!!) + mapOf("phase" to phase))
+            checkStartingClients()
+        }
         while (!connection.poll()) startupDeadline.requireOpen("pre-login log drain")
         check(!connection.witness.online) { "client joined before login was released" }
         setSessionJoinPort(clientRoot, port)
@@ -350,22 +361,23 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         }
     }
 
+    private var pendingHeatPhase: String? = null
+
     override fun startClients(heatPhase: String?) {
-        check(client == null && peer == null) { "clients may only launch once per boot" }
+        check(client == null && peer == null && pendingHeatPhase == null) { "clients may only launch once per boot" }
         check((heatPhase != null) == (heat != null)) { "incorrect client population" }
         check(display!!.alive) { "display exited before client launch" }
         client = launchClient(clientRoot, username, clientLog, resolution)
         evidence.event("client_started", launchIdentity(client!!) + mapOf("username" to username))
         if (heat != null) {
-            // PortableMC may populate the launcher cache. Wait only for JVM handoff, not for
-            // Forge loading, server publication, the primary's login or its first heartbeat.
+            // PortableMC may populate the shared launcher cache. Require JVM handoff
+            // as well as a playable server tick before starting the peer.
             val launch = LogCursor(clientLog)
             client!!.waitUntil(startupDeadline.requireOpen("primary launcher"), "primary Forge launch") {
                 check(server!!.alive && display!!.alive) { "server or display exited during client launch" }
                 launch.anyLine { "ModLauncher running:" in it }
             }
-            peer = launchClient(heat.peerRoot, "HeatPeer", heat.peerLog, resolution)
-            evidence.event("heat_peer_started", launchIdentity(peer!!) + mapOf("phase" to heatPhase))
+            pendingHeatPhase = checkNotNull(heatPhase)
         }
     }
 
