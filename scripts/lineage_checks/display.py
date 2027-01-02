@@ -44,18 +44,21 @@ def main(inst):
         with zipfile.ZipFile(jar) as archive:
             lib = Path(tmp, 'libglfw.so')
             lib.write_bytes(archive.read(next(n for n in archive.namelist() if Path(n).name == lib.name)))
+        print('Loading GLFW', flush=True)
         glfw = c.CDLL(str(lib))
         # A live Xvfb process may not yet accept authenticated connections. Wait only
         # for display readiness; never retry the GL context check or a game connection.
         x11 = c.CDLL('libX11.so.6')
         x11.XOpenDisplay.restype = c.c_void_p
+        print('Opening authenticated X11 display', flush=True)
         deadline = time.monotonic() + 15
         while not (display := x11.XOpenDisplay(None)):
             if time.monotonic() >= deadline:
                 raise RuntimeError('X11 display did not accept an authenticated connection')
             time.sleep(0.25)
         x11.XCloseDisplay(c.c_void_p(display))
-        print('OpenGL', *probe_context(glfw, lambda: c.CDLL('libGL.so.1')))
+        print('Probing GLFW context', flush=True)
+        print('OpenGL', *probe_context(glfw, lambda: c.CDLL('libGL.so.1')), flush=True)
 
 
 if __name__ == '__main__':

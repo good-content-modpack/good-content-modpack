@@ -287,6 +287,10 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
     override fun startServer() {
         check(server == null) { "server may only start once" }
         startupDeadline = bounded(startupTimeout)
+        // Keep the graphics probe inside the startup budget, but don't race it
+        // against Forge's parallel class loading and memory allocation on either boot.
+        prepareDisplay()
+        startupDeadline.requireOpen("display preflight")
         server = ManagedProcess("server", listOf("./run.sh", "nogui"), serverRoot, serverLog,
             mapOf("BC_JAVA" to java.toString()))
         tickObserver = TickStallMonitor(server!!.pid, serverRoot.resolve("gc-fixture-ticks.bin"),
@@ -330,9 +334,8 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         check(peer?.alive != false) { "HeatPeer exited during startup; see peer.log" }
     }
 
-    override fun startClients(heatPhase: String?) {
-        check(client == null && peer == null) { "clients may only launch once per boot" }
-        check((heatPhase != null) == (heat != null)) { "incorrect client population" }
+    private fun prepareDisplay() {
+        check(display == null) { "display may only launch once per boot" }
         // TCP + an explicit cookie avoids X11 sockets/lock files in /tmp.
         display = ManagedProcess("display", listOf("Xvfb", ":$displayNumber", "-screen", "0", "${resolution}x24",
             "-nolisten", "unix", "-listen", "tcp", "-nolock", "-noreset", "-auth", authority.toString()), fixture,
@@ -345,6 +348,12 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
             Commands.run(listOf("python3", root.resolve("scripts/lineage_checks/display.py").toString(), clientMain.toString()),
                 fixture, evidence.directory.resolve("display-preflight.log"), displayEnvironment, Duration.ofSeconds(90))
         }
+    }
+
+    override fun startClients(heatPhase: String?) {
+        check(client == null && peer == null) { "clients may only launch once per boot" }
+        check((heatPhase != null) == (heat != null)) { "incorrect client population" }
+        check(display!!.alive) { "display exited before client launch" }
         client = launchClient(clientRoot, username, clientLog, resolution)
         evidence.event("client_started", launchIdentity(client!!) + mapOf("username" to username))
         if (heat != null) {
