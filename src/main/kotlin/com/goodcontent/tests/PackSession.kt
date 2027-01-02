@@ -391,7 +391,19 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         // A busy server bootstrap can starve Forge's ten-second GLFW window
         // initialization. For the two-client fixture, serialize just the startup
         // barriers, not the connected trial, without resetting the boot deadline.
-        if (heat != null) awaitPlayableServer { check(display!!.alive) { "display exited before Heat startup" } }
+        if (heat != null) {
+            awaitPlayableServer { check(display!!.alive) { "display exited before Heat startup" } }
+            // First ShipSavedData serialization loads Jackson/Kotlin reflection classes.
+            // Exercise it under the normal watchdog before two cold Forge resource reloads
+            // can overlap it. Do not flush, suppress autosaves or credit this as restart proof.
+            val response = LogCursor(serverLog, Files.size(serverLog))
+            server!!.send("save-all")
+            server!!.waitUntil(startupDeadline.requireOpen("Heat initial save"), "Heat initial save") {
+                check(display!!.alive) { "display exited during Heat initial save" }
+                response.anyLine { "[Server thread/INFO]" in it && "Saved the game" in it }
+            }
+            evidence.event("heat_initial_save_complete")
+        }
         check(display!!.alive) { "display exited before client launch" }
         client = launchClient(clientRoot, username, clientLog, resolution)
         evidence.event("client_started", launchIdentity(client!!) + mapOf("username" to username))
@@ -427,7 +439,7 @@ internal class PackSession(private val evidence: SessionEvidence, private val re
         // and stalled the first login until Minecraft's 30-second network read timeout fired.
         // Use the existing Tele Soak heap for every tier; no continuity or TPS gate changes.
         val jvm = "-Xms2G -Xmx8G -XX:+UseG1GC -Dfile.encoding=UTF-8 -Djava.net.preferIPv6Addresses=false" +
-            (if (heat != null) " -Dbc.heat.fixture=true" else "")
+            (if (heat != null) " -Dbc.heat.fixture=true -XX:ActiveProcessorCount=4" else "")
         val launcher = listOf("pipx", "run", "--spec", "portablemc==4.4.1", "portablemc")
         return ManagedProcess(if (username == "HeatPeer") "heat-peer" else "client", launcher + listOf(
             "--main-dir", clientMain.toString(), "--work-dir", clientRoot.toString(), "--timeout", "120", "start", "--jvm", java.toString(),
