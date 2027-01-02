@@ -373,8 +373,10 @@ const field = {
 }
 const rod = 'starcatcher:starcatcher_rod'
 const bowl = 'thirst:terracotta_water_bowl'
+const crank = 'create:hand_crank'
 let wear, quantity
 const Item = {exists: () => false, of(id, count, tag) {
+  if (id === crank && count === 1 && tag === undefined) return {kind: id}
   if (id === bowl) {
     if (count !== quantity || tag !== '{Purity:3}') throw Error([id,count,tag])
     return {kind: id}
@@ -385,6 +387,15 @@ const Item = {exists: () => false, of(id, count, tag) {
 vm.runInNewContext(script, {LootJS: {modifiers: fn => fn(event)}, Java: {loadClass: () => field}, Item})
 tools.push(rod, bowl)
 if (Object.keys(rules).length !== 178 + surface.length) throw Error('field coverage')
+for (const [id, rolls] of [...cases.map(([id]) => [id, 42]), ...surface.map(id => [id, 18])]) {
+  for (const roll of [.009999, .01]) {
+    let draws = 0
+    const got = []
+    rules[id]({getLevel: () => 'overworld', getRandom: () => ({nextFloat: () => draws++ === rolls ? roll : .99}),
+      getLoot: () => ({size: () => 0, add: s => got.push(s.kind)})})
+    if (String(got) !== (roll < .01 ? crank : '')) throw Error([id,roll,got])
+  }
+}
 for (const id of surface) {
   for (const [level, filled, roll, count] of [['overworld',0,.029,18], ['overworld',0,.031,0], ['overworld',11,0,16], ['overworld',10,0,17],
       ['overworld',26,0,1], ['overworld',27,0,0], ['nether',0,0,0]]) {
@@ -419,11 +430,12 @@ for (const [id, rate] of cases) {
     let draws = 0
     wear = 13
     quantity = 1
-    const random = {nextFloat: () => rate + (pass(draws++) ? -1 : 1) * 1e-7, nextInt: () => 0}
+    const random = {nextFloat: () => (draws === 42 ? .01 : rate) + (pass(draws++) ? -1 : 1) * 1e-7, nextInt: () => 0}
     const got = []
     rules[id]({getRandom: () => random, getLoot: () => ({add: s => got.push(s.kind)})})
     const want = types.filter((_,i) => pass(i))
-    if (draws !== 42 || String(got) !== String(want)) throw Error([id,got,want])
+    if (pass(42)) want.push(crank)
+    if (draws !== 43 || String(got) !== String(want)) throw Error([id,got,want])
   }
   for (quantity = 1; quantity <= 4; quantity++) {
     let i = 0
@@ -684,6 +696,8 @@ console.log(JSON.stringify(Object.fromEntries(Object.entries(rules).map(([id,g])
                     expected.append(['thirst:terracotta_water_bowl', 1])
                 if general and not high:
                     expected.extend([f'global:{i}', 1] for i in range(24))
+                if field_roll and (general or len(expected) < 27):
+                    expected.append(['create:hand_crank', 1])
                 if not high and len(expected) < 27:
                     for kind, _ in self.local_supplies(field).get(key, []):
                         expected.append(['starcatcher:starcatcher_rod' if kind == 'rod' else 'thirst:terracotta_water_bowl', 1])

@@ -291,6 +291,7 @@ def projections(source, owners, design):
                              for block in modifier_groups(tables))
     drinks = ',\n'.join(f"        'water_collection:{name}'" for name in general['drinks'])
     js = (source / 'rewards.js.in').read_text().replace('@assignments@', '\n'.join(lines + additions))
+    js = js.replace('@hand_crank_chance@', chance(field['hand_crank_chance']))
     js = js.replace('@drinks@', drinks).replace('@drink_chance@', chance(general['drink_chance']))
     final = [group + '.apply(addDrink)' for group in modifier_groups(keys)]
     if keys or surface:

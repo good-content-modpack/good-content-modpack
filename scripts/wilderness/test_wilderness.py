@@ -219,7 +219,8 @@ class Finds(unittest.TestCase):
         locked = load(ROOT/'scripts/loot/inputs.lock.json')['source']['other_pack_data']
         self.assertEqual({k:v for k,v in locked.items() if '/structures/workshops/' in k},
                          {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files})
-        forbidden = {'create:'+name for name in ('water_wheel','large_water_wheel','windmill_bearing',
+        wind = {'cistern_house': (8,105), 'redcap_windmill': (10,86), 'kingfisher_mill': (9,91)}
+        forbidden = {'create:'+name for name in ('water_wheel','large_water_wheel',
             'steam_engine','creative_motor','mechanical_crafter','crushing_wheel','deployer','precision_mechanism')}
         forbidden.update({'createsifter:sifter','createsifter:brass_sifter','minecraft:diamond',
                           'minecraft:wheat','minecraft:wheat_seeds','minecraft:lava','minecraft:water','tconstruct:pickaxe'})
@@ -232,13 +233,55 @@ class Finds(unittest.TestCase):
                 self.assertTrue(all(0 <= n < limit <= 32 for pos in blocks for n,limit in zip(pos,t['size'])))
                 counts = Counter(blocks.values())
                 self.assertEqual(counts['minecraft:barrel'], 1)
+                if path.stem == 'honey_bottling_house':
+                    self.assertEqual(counts['complicated_bees:apiary'], 2)
+                    for x in (2,4):
+                        self.assertEqual(blocks[x,2,9], 'complicated_bees:apiary')
+                        self.assertEqual(blocks[x,1,9], 'minecraft:stripped_spruce_log')
+                        self.assertEqual(blocks[x,2,10], 'minecraft:air')
+                    for z in (10,11):
+                        self.assertEqual(blocks[3,1,z], 'minecraft:air')
+                        for x in (1,2,4,5):
+                            self.assertEqual(blocks[x,0,z], 'minecraft:grass_block')
+                            self.assertIn(blocks[x,1,z], {'minecraft:cornflower','minecraft:poppy',
+                                                        'minecraft:dandelion','minecraft:oxeye_daisy'})
+                for part in ('create:windmill_bearing','create:radial_chassis'):
+                    self.assertEqual(counts[part], int(path.stem in wind))
+                if path.stem in wind:
+                    radius, size = wind[path.stem]
+                    states = {tuple(b['pos']): t['palette'][b['state']] for b in t['blocks']}
+                    tags = {tuple(b['pos']): b.get('nbt') for b in t['blocks']}
+                    x,y,z = next(p for p,v in blocks.items() if v == 'create:radial_chassis')
+                    self.assertEqual(tags[x,y,z], {'id':'create:chassis','ScrollValue':radius})
+                    self.assertEqual(states[x,y,z]['Properties'], dict(axis='z', sticky_east='true',
+                        sticky_west='true', sticky_north='true', sticky_south='true'))
+                    self.assertEqual(states[x,y,z-1]['Properties'], {'facing':'south'})
+                    self.assertEqual(tags[x,y,z-1], {'id':'create:windmill_bearing','QueueAssembly':1})
+                    self.assertEqual(states[x,y,z-2]['Name'], 'create:shaft')
+                    self.assertEqual(states[x,y,z-2]['Properties']['axis'], 'z')
+                    # The entire chassis disk must be authored, including air to clear vegetation.
+                    disk = {(a,h,z) for a in range(x-radius,x+radius+1) for h in range(y-radius,y+radius+1)
+                            if (a-x)**2+(h-y)**2 <= (radius+.5)**2}
+                    rotor = {p for p in disk if blocks[p] != 'minecraft:air'}
+                    self.assertEqual(len(rotor), size)
+                    self.assertGreaterEqual(sum(blocks[p].endswith('_sail') for p in rotor), 8)
+                    todo = [(x,y,z)]
+                    while todo:
+                        a,h,k = todo.pop()
+                        if (a,h,k) in rotor:
+                            rotor.remove((a,h,k))
+                            todo.extend([(a+1,h,k),(a-1,h,k),(a,h+1,k),(a,h-1,k)])
+                    self.assertFalse(rotor)
                 items = Counter()
                 for b in t['blocks']:
                     if 'nbt' not in b:
                         continue
                     be = b['nbt']
-                    self.assertEqual(set(be), {'id','Items'})  # no runtime state, loot rolls or coordinates
                     block = blocks[tuple(b['pos'])]
+                    if block in ('create:windmill_bearing','create:radial_chassis'):
+                        self.assertEqual(tuple(b['pos']), (x,y,z-1 if block.endswith('bearing') else z))
+                        continue
+                    self.assertEqual(set(be), {'id','Items'})  # no runtime state, loot rolls or coordinates
                     self.assertIn(block, {'minecraft:barrel','tconstruct:part_builder',
                                           'tconstruct:seared_table','tconstruct:scorched_table'})
                     self.assertEqual(be['id'], 'tconstruct:table' if block.endswith('_table') else block)
@@ -249,13 +292,19 @@ class Finds(unittest.TestCase):
                         if 'tag' in stack:
                             self.assertEqual(stack['tag'], {'Material':'tconstruct:wood'})
                 self.assertFalse(forbidden.intersection(counts.keys() | items.keys()))
+                self.assertFalse({'create:windmill_bearing','create:radial_chassis'}.intersection(items))
                 for material in ('seared','scorched'):
                     prefix = 'tconstruct:'+material+'_'
                     self.assertNotIn(prefix+'faucet', counts)  # installed faucets do not rotate in 1.20.1
                     self.assertEqual(items[prefix+'faucet'], counts[prefix+'table']+counts[prefix+'basin'])
                 if counts['create:mechanical_press']:
                     x,y,z = next(p for p,b in blocks.items() if b == 'create:mechanical_press')
-                    self.assertEqual(blocks[x-1,y,z], 'create:hand_crank')
+                    if path.stem == 'ember_smithy':
+                        self.assertEqual(blocks[x-1,y,z], 'create:hand_crank')
+                        self.assertEqual(blocks[x-2,y-2,z], 'minecraft:polished_andesite')
+                    else:
+                        self.assertEqual(blocks[x-1,y,z], 'create:shaft')
+                        self.assertEqual(blocks[x-2,y,z], 'create:cogwheel')
                     self.assertEqual(blocks[x,y-2,z], 'create:depot')
                 if path.stem in ('assay_cabin','prospectors_assay_house'):
                     for key in ('tconstruct:part_builder','tconstruct:tinker_station','create:millstone',
@@ -265,6 +314,154 @@ class Finds(unittest.TestCase):
                                 'tconstruct:tool_handle','tconstruct:tool_binding'):
                         self.assertEqual(items[key], 1)
                     self.assertGreaterEqual(items['tconstruct:pattern'], 1)
+
+    def test_workshop_hand_drives(self):
+        # Hand work belongs at a bench, not on a rotor, sweep or factory line.
+        stations = {
+            'millwrights_hall':1, 'ember_smithy':1, 'granary_mill':2,
+            'marigold_bakery':1, 'orchid_dyeworks':1, 'honey_bottling_house':1,
+            'assay_cabin':1, 'masons_yard':1, 'bell_kiln_pottery':2,
+            'carpenter':1, 'prospectors_assay_house':1,
+        }
+        for path in (DATA/'structures/workshops').glob('*.nbt'):
+            t = NbtReader(gzip.decompress(path.read_bytes())).root()
+            blocks = {tuple(b['pos']):t['palette'][b['state']] for b in t['blocks']}
+            cranks = [p for p,b in blocks.items() if b['Name']=='create:hand_crank']
+            self.assertEqual(len(cranks), stations.get(path.stem,0), path.stem)
+            for x,y,z in cranks:
+                self.assertEqual(y, 3 if path.stem=='ember_smithy' else 2, path.stem)
+                if path.stem in ('marigold_bakery','bell_kiln_pottery','honey_bottling_house'):
+                    self.assertIn(blocks[x,y,z]['Properties']['facing'], ('east','west','north','south'))
+            if path.stem == 'carpenter':
+                self.assertEqual(cranks, [(13,2,8)])
+                self.assertEqual(blocks[13,2,7]['Properties']['axis'], 'z')
+                self.assertEqual(blocks[10,2,6]['Name'], 'minecraft:barrel')
+                self.assertEqual(blocks[11,2,6]['Name'], 'create:depot')
+                self.assertEqual(blocks[12,2,6]['Name'], 'create:mechanical_saw')
+                for x,part in enumerate(('start','middle','end'), 13):
+                    segment = blocks[x,2,6]
+                    self.assertEqual(segment['Name'], 'create:belt')
+                    self.assertEqual(segment['Properties']['part'], part)
+                    self.assertEqual(segment['Properties']['slope'], 'horizontal')
+                    self.assertEqual(segment['Properties']['facing'], 'east')
+                    self.assertEqual(blocks[x,3,6]['Name'], 'minecraft:air')
+                # Opposite shaft rotation carries stock through the saw, not back onto the belt.
+                for x in (12,13):
+                    self.assertEqual(blocks[x,2,5]['Name'], 'create:cogwheel')
+                    self.assertEqual(blocks[x,2,5]['Properties']['axis'], 'z')
+            if path.stem in ('redcap_windmill','kingfisher_mill'):
+                (x,y,z), = [p for p,b in blocks.items() if b['Name']=='create:millstone']
+                self.assertEqual(blocks[x,y-1,z]['Name'], 'create:gearbox')
+                self.assertEqual(blocks[x+1,y,z]['Name'], 'minecraft:air')
+
+    def test_no_single_site_smeltery_or_foundry(self):
+        # Count the entire site, not just the visible vessel. Drains and chutes
+        # double as floors and two matching ones melt into a controller's metal.
+        melter = Counter(seared_melter=1, seared_heater=1, seared_table=1, seared_faucet=1)
+        stripped = Counter(seared_drain=1, seared_table=1, seared_faucet=1)
+        salvage = {
+            'armourer':melter, 'weaponsmith':melter, 'prospectors_assay_house':melter,
+            'village_smithy':stripped, 'great_smelting_works':stripped,
+            'refractory_brickworks':Counter(seared_bricks=1, grout=2),
+            'scorched_foundry':Counter(scorched_drain=1, scorched_alloyer=1, scorched_anvil=2,
+                scorched_ingot_gauge=2, scorched_fuel_tank=1, scorched_table=2, scorched_faucet=2),
+        }
+        for path in (DATA/'structures/workshops').glob('*.nbt'):
+            t = NbtReader(gzip.decompress(path.read_bytes())).root()
+            stock = Counter(t['palette'][b['state']]['Name'] for b in t['blocks'])
+            for b in t['blocks']:
+                for item in b.get('nbt',{}).get('Items',[]):
+                    stock[item['id']] += item['Count']
+            self.assertFalse({'tconstruct:smeltery_controller','tconstruct:foundry_controller'} & stock.keys(), path.stem)
+            parts = Counter({k.split(':')[1]:v for k,v in stock.items() if k.startswith(
+                ('tconstruct:seared_', 'tconstruct:scorched_', 'tconstruct:grout', 'tconstruct:nether_grout'))})
+            self.assertEqual(parts, salvage.get(path.stem, Counter()), path.stem)
+            # Even with unlimited lining, each clay ball makes three grout.
+            clay = 4 * stock['minecraft:clay'] + stock['minecraft:clay_ball']
+            self.assertLessEqual(clay, 2 if path.stem == 'bell_kiln_pottery' else 0, path.stem)
+
+    def test_workshop_casting_access(self):
+        # Authored fronts face south. Faucets are loose stock: the mounting spaces
+        # must be free and every outlet must actually face its receiving vessel.
+        outlets = Counter()
+        for path in (DATA/'structures/workshops').glob('*.nbt'):
+            with self.subTest(plan=path.stem):
+                t = NbtReader(gzip.decompress(path.read_bytes())).root()
+                blocks = {tuple(b['pos']):t['palette'][b['state']] for b in t['blocks']}
+                def name(x,y,z):
+                    return blocks[x,y,z]['Name']
+                receivers = set()
+                for (x,y,z), state in blocks.items():
+                    key = state['Name']
+                    if not key.startswith('tconstruct:'):
+                        continue
+                    if key.endswith(('_drain','_melter','_alloyer')):
+                        self.assertEqual(state['Properties']['facing'], 'south')
+                        self.assertEqual(name(x,y,z+1), 'minecraft:air')
+                        receivers.add((x,y-1,z+1))
+                        outlets[path.stem] += 1
+                    if key.endswith('_chute') or (key.endswith('_fuel_tank') and y == 2):
+                        if key.endswith('_chute'):
+                            self.assertEqual(state['Properties']['facing'], 'east')
+                        for h in (y-1,y):
+                            self.assertEqual(name(x+1,h,z), 'minecraft:air', (key,x,h,z))
+                self.assertEqual(receivers, {p for p,b in blocks.items() if b['Name'] in {
+                    'tconstruct:seared_table','tconstruct:scorched_table','tconstruct:seared_basin'}})
+                # No gold platform is supplied for a scorched basin.
+                self.assertNotIn('tconstruct:scorched_basin', {v['Name'] for v in blocks.values()})
+        self.assertEqual(outlets, {'village_smithy':1, 'great_smelting_works':1, 'scorched_foundry':2,
+                                   'prospectors_assay_house':1, 'armourer':1, 'weaponsmith':1})
+
+    def test_workshop_pipe_runs(self):
+        # Follow actual open ports, not just adjacent blocks. A branch which reaches
+        # a decorative tank shell, or exceeds pump range, is not a working feed.
+        limit = tomllib.loads((ROOT/'defaultconfigs/create-server.toml').read_text())['fluids']['mechanicalPumpRange']
+        directions = {'east':(1,0,0), 'west':(-1,0,0), 'up':(0,1,0), 'down':(0,-1,0),
+                      'north':(0,0,-1), 'south':(0,0,1)}
+        def step(p,d):
+            return tuple(a+b for a,b in zip(p,d))
+        for path in (DATA/'structures/workshops').glob('*.nbt'):
+            with self.subTest(plan=path.stem):
+                t = NbtReader(gzip.decompress(path.read_bytes())).root()
+                blocks = {tuple(b['pos']):t['palette'][b['state']] for b in t['blocks']}
+                pipes = {p:{step(p,d) for k,d in directions.items() if b['Properties'][k]=='true'}
+                         for p,b in blocks.items() if b['Name']=='create:fluid_pipe'}
+                pumps = {p:b['Properties']['facing'] for p,b in blocks.items() if b['Name']=='create:mechanical_pump'}
+                seen = set()
+                def ends(start, first):
+                    pending = [(start,first,1)]
+                    result = set()
+                    while pending:
+                        previous,p,dist = pending.pop()
+                        self.assertLessEqual(dist, limit, p)
+                        if p not in pipes:
+                            result.add((p,blocks[p]['Name']))
+                            continue
+                        self.assertNotIn(p, seen, p)
+                        seen.add(p)
+                        self.assertIn(previous, pipes[p], p)
+                        self.assertGreaterEqual(len(pipes[p]), 2, p)
+                        pending.extend((p,q,dist+1) for q in pipes[p] if q != previous)
+                    return result
+                tank = 'create:fluid_tank'
+                spout = 'create:spout'
+                expected = {
+                    'honey_bottling_house': {(3,1,5): ({((3,4,4),'create:item_drain')}, {((4,3,6),spout)})},
+                    'cistern_house': {
+                        (15,2,9): ({((1,0,9),'minecraft:air')}, {((15,7,9),tank)}),  # dry collector
+                        (17,2,9): ({((17,7,9),tank)}, {((6,1,7),tank), ((9,1,7),tank)}),
+                        **{(x,1,9): ({((x,1,7),tank)}, {((x,3,11),spout)}) for x in (6,9)},
+                    },
+                }.get(path.stem, {})
+                self.assertEqual(pumps.keys(), expected.keys())
+                for p,facing in pumps.items():
+                    d = directions[facing]
+                    self.assertEqual(ends(p,step(p,tuple(-v for v in d))), expected[p][0])
+                    self.assertEqual(ends(p,step(p,d)), expected[p][1])
+                if path.stem == 'old_engine_house':  # stripped pump, intact header and jacket
+                    self.assertEqual(blocks[8,4,4]['Name'],tank)
+                    self.assertEqual(ends((8,4,4),(9,4,4)), {((4,7,6),tank)})
+                self.assertEqual(seen, pipes.keys())
 
     def test_candidate_density_vs_build_190(self):
         sets = {row['name']:row for row in load(gen.CONFIG)['structure_sets']}

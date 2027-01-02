@@ -42,7 +42,7 @@
     "minecraft:windswept_savanna",
     "minecraft:wooded_badlands"
   ],
-  "step": "surface_structures",
+  "step": "top_layer_modification",
   "spawn_overrides": {},
   "start_pool": "good_content:workshops/wind",
   "size": 1,

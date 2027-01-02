@@ -140,6 +140,9 @@ LootJS.modifiers(event => {
                     for (let i = 0; i < parts.size(); i++) budget.add(parts.get(i))
                 }
             }
+            if (budget.left() > 0 && random.nextFloat() < 0.01) {
+                budget.add(Item.of('create:hand_crank', 1))
+            }
         }
     }
     event.addLootTableModifier(

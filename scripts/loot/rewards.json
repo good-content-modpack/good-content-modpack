@@ -33,6 +33,7 @@
     ]
   },
   "field_equipment": {
+    "hand_crank_chance": 0.01,
     "magic": {
       "parchment_chance": 0.15,
       "implement_chance": 0.05,

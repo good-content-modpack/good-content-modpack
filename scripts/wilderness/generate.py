@@ -289,7 +289,9 @@ def workshops():
         yield DATA/f'worldgen/template_pool/workshops/{family}.json', dict(
             name=key, fallback='minecraft:empty', elements=elements)
         yield DATA/f'worldgen/structure/workshops/{family}.json', dict(type='minecraft:jigsaw',
-            biomes=sorted(biomes), step='surface_structures', spawn_overrides={}, start_pool=key,
+            # Place rotor clearance after trees: a radial chassis can collect branches.
+            biomes=sorted(biomes), step='top_layer_modification' if family == 'wind' else 'surface_structures',
+            spawn_overrides={}, start_pool=key,
             size=1, start_height={'absolute': 0}, project_start_to_heightmap='WORLD_SURFACE_WG',
             max_distance_from_center=32, terrain_adaptation='beard_thin', use_expansion_hack=False)
     for name, (spacing, separation, salt, _) in SHOP_GRIDS.items():
